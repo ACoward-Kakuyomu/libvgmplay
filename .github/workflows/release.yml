@@ -1,0 +1,57 @@
+name: Tagged release
+on:
+  push:
+    tags: ['v[0-9]+.[0-9]+.[0-9]+', 'v[0-9]+.[0-9]+.[0-9]+-rc.[0-9]+']
+permissions:
+  actions: read
+  contents: read
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  plan:
+    if: ${{ !github.event.deleted }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    outputs:
+      run: ${{ steps.select.outputs.run }}
+    steps:
+      - name: Run release checks from the tagged commit
+        id: select
+        shell: pwsh
+        env:
+          RELEASE_TOKEN: ${{ github.token }}
+        run: |
+          $headers = @{ Authorization = "Bearer $env:RELEASE_TOKEN"; Accept = 'application/vnd.github.raw+json' }
+          $url = "$env:GITHUB_API_URL/repos/$env:GITHUB_REPOSITORY/contents/ci/release.ps1?ref=$env:GITHUB_SHA"
+          Invoke-WebRequest -Uri $url -Headers $headers -OutFile release.ps1
+          ./release.ps1 -Mode Plan
+  build:
+    needs: plan
+    if: needs.plan.outputs.run == 'build'
+    uses: ./.github/workflows/build.yml
+    with:
+      save: true
+  publish:
+    needs: [plan, build]
+    if: >-
+      !cancelled() && needs.plan.result == 'success' &&
+      ((needs.plan.outputs.run == 'build' && needs.build.result == 'success') ||
+       (needs.plan.outputs.run != 'build' && needs.build.result == 'skipped'))
+    permissions:
+      actions: read
+      contents: write
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      SELECTED_RUN: ${{ needs.plan.outputs.run }}
+    steps:
+      - name: Run release checks from the tagged commit
+        shell: pwsh
+        env:
+          RELEASE_TOKEN: ${{ github.token }}
+        run: |
+          $headers = @{ Authorization = "Bearer $env:RELEASE_TOKEN"; Accept = 'application/vnd.github.raw+json' }
+          $url = "$env:GITHUB_API_URL/repos/$env:GITHUB_REPOSITORY/contents/ci/release.ps1?ref=$env:GITHUB_SHA"
+          Invoke-WebRequest -Uri $url -Headers $headers -OutFile release.ps1
+          ./release.ps1 -Mode Publish

@@ -1,0 +1,121 @@
+name: Build packages
+on:
+  workflow_call:
+    inputs:
+      save:
+        type: boolean
+        required: true
+permissions:
+  contents: read
+jobs:
+  verify:
+    name: verify-${{ matrix.platform }}
+    outputs:
+      windows: ${{ steps.pack.outputs.windows }}
+      linux: ${{ steps.pack.outputs.linux }}
+      macos: ${{ steps.pack.outputs.macos }}
+      source: ${{ steps.pack.outputs.source }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {runner: windows-2025, os: windows, platform: windows-x64}
+          - {runner: ubuntu-24.04, os: linux, platform: linux-x64}
+          - {runner: macos-15, os: macos, platform: macos-arm64}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 25
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - name: Supply checkout and fixed GoogleTest separately
+        env:
+          CHECKOUT_TOKEN: ${{ github.token }}
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          git init --quiet
+          $auth = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes("x-access-token:$env:CHECKOUT_TOKEN"))
+          Remove-Item Env:CHECKOUT_TOKEN
+          $env:GIT_CONFIG_COUNT = '1'
+          $env:GIT_CONFIG_KEY_0 = "http.$env:GITHUB_SERVER_URL/.extraheader"
+          $env:GIT_CONFIG_VALUE_0 = "AUTHORIZATION: basic $auth"
+          try {
+            git fetch --no-tags --depth 1 "$env:GITHUB_SERVER_URL/$env:GITHUB_REPOSITORY.git" $env:GITHUB_SHA
+          } finally {
+            Remove-Item Env:GIT_CONFIG_COUNT, Env:GIT_CONFIG_KEY_0, Env:GIT_CONFIG_VALUE_0
+          }
+          git checkout --detach FETCH_HEAD
+          $pin = '52eb8108c5bdec04579160ae17225d66034bd723'
+          git init --quiet third_party/googletest
+          git -C third_party/googletest fetch --no-tags --depth 1 https://github.com/google/googletest.git $pin
+          git -C third_party/googletest checkout --detach $pin
+      - name: Build, test and relocate
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          if ($IsWindows) {
+            $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio/Installer/vswhere.exe'
+            $vs = & $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+            Import-Module (Join-Path $vs 'Common7/Tools/Microsoft.VisualStudio.DevShell.dll')
+            Enter-VsDevShell -VsInstallPath $vs -Arch amd64 -HostArch amd64 -SkipAutomaticLocation
+          }
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DVGM_BUILD_TESTS=ON -DVGM_DISTRIBUTION=ON
+          cmake --build build --parallel 2
+          ./ci/verify.ps1 -Build build -Tests
+          ./ci/package.ps1 -Build build -Platform '${{ matrix.platform }}'
+      - name: Hash archives from the tested revision
+        id: pack
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          $out = 'build/distribution'
+          $file = @(Get-ChildItem $out -File)
+          if ($file.Count -ne 1) { throw 'Expected one runtime archive' }
+          $hash = (Get-FileHash $file[0].FullName).Hash.ToLowerInvariant()
+          "${{ matrix.os }}=$hash  $($file[0].Name)" >> $env:GITHUB_OUTPUT
+          "binary=$out/$($file[0].Name)" >> $env:GITHUB_OUTPUT
+          if ($IsLinux) {
+            $version = (Get-Content build/VERSION.txt -Raw).Trim()
+            $name = "libvgmplay-$version-source.zip"
+            git archive --format=zip --prefix=libvgmplay/ -o "$out/$name" $env:GITHUB_SHA
+            $hash = (Get-FileHash "$out/$name").Hash.ToLowerInvariant()
+            "source=$hash  $name" >> $env:GITHUB_OUTPUT
+            "source_path=$out/$name" >> $env:GITHUB_OUTPUT
+          }
+      - name: Save runtime
+        if: inputs.save
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          path: ${{ steps.pack.outputs.binary }}
+          retention-days: 14
+          archive: false
+          if-no-files-found: error
+      - name: Save source
+        if: inputs.save && runner.os == 'Linux'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          path: ${{ steps.pack.outputs.source_path }}
+          retention-days: 14
+          archive: false
+          if-no-files-found: error
+  checksums:
+    needs: verify
+    if: inputs.save
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Require all four checksums
+        shell: pwsh
+        env:
+          ARCHIVES: ${{ toJSON(needs.verify.outputs) }}
+        run: |
+          $values = ($env:ARCHIVES | ConvertFrom-Json -AsHashtable).Values
+          if ($values.Count -ne 4) { throw 'Incomplete matrix' }
+          foreach ($line in $values) {
+            if ($line -cnotmatch '^[0-9a-f]{64}  libvgmplay-[a-z0-9.-]+\.(zip|tar\.gz)$') { throw 'Invalid checksum' }
+          }
+          $values | Sort-Object | Set-Content SHA256SUMS -Encoding ascii
+      - name: Save checksums
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          path: SHA256SUMS
+          retention-days: 14
+          archive: false
+          if-no-files-found: error

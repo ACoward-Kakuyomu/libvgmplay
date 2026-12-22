@@ -1,0 +1,49 @@
+# Yamaha 系の組み込みコア
+
+[English](yamaha.en.md)
+
+[固定版 ymfm](https://github.com/aaronsgiles/ymfm/tree/7c14828549bcfc0fde5347aa32518eb25386d68b/src)
+の各チップを instance ごとに生成する。ヘッダ位置、命令、データブロックは
+[VGM 1.71](https://github.com/vgmrips/vgmplay-legacy/blob/master/VGMPlay/vgmspec171.txt) による。
+表の数値はクロック除数以外16進。第2 instance は 54〜5F に 50 を加える。D0 はポートの bit 7 を使う。
+
+| チップ・コア | clock 位置 | 命令 | 除数 | 出力順 |
+|---|---|---|---:|---|
+| YM2151 ymfm.opm | 30 | 54 | 64 | L R |
+| YM2203 ymfm.opn | 44 | 55 | 12 | FM SSG-A B C |
+| YM2608 ymfm.opna | 48 | 56 57 | 24 | 合成 L R、SSG |
+| YM2610 ymfm.opnb / B ymfm.opnb-b | 4C | 58 59 | 144 | 合成 L R、SSG |
+| YM3812 ymfm.opl2 | 50 | 5A | 72 | mono |
+| YM3526 ymfm.opl | 54 | 5B | 72 | mono |
+| Y8950 ymfm.y8950 | 58 | 5C | 72 | mono |
+| YMF262 ymfm.opl3 | 5C | 5E 5F | 288 | A B C D |
+| YMF278B ymfm.opl4 | 60 | D0 | 768 | DO0 FM、DO1 PCM、DO2 合成の各 L R |
+
+単一ポートは REG、複数ポートは PORT で受ける。ポート p に対しアドレスを 2p、データを
+2p+1 に順番に渡す。1サンプルにつき generate を1回呼び各バスを 32768 で割る。
+mono、FM、SSG は両側に加算する。OPL3 は A+C と B+D、OPL4 は対応する左右を加算する。
+自動正規化はしない。OPN 系は OPN_FIDELITY_MED で prescaler の変更を内部に閉じる。
+YM2610 は clock bit 31 により 4 FM チャンネルと B の6チャンネルを区別する。
+タイマ・busy は入力クロック単位で保持して各出力境界で進める。VGM の write は busy を待たない。
+実機のアナログ経路、サイクル精度、動的クロックは保証しない。
+YM2608 の SSG フラグ（0x7B）は 0〜3 を受け付け、Legacy Output と Single Output の指定によらず SSG は1出力。
+YM2203（0x7A）は 0 と Legacy Output の 1 に限定し、3声を独立出力する。31 ステレオマスクは広告しない。
+
+## メモリと再生
+
+OPNA の ROM 0 は 81（DELTA-T）、
+ROM 1 は外部リズム。YM2610 は 82 と 83 を ROM 0 と 1 に、Y8950 は 88 を ROM 0 に割り当てる。
+OPL4 は 84 を ROM 0、87 を RAM 0 とし、連続アドレス空間の ROM サイズ以降を RAM に割り当てる。
+任意の実機バンク配線を再現するものではない。未書込部分はゼロ、部分更新は後勝ち。
+reset 後に外部リズムを再投入し、曲中のブロックを時刻順に再適用する。
+Player は外部サンプルの発音・波形ヘッダ要求時にデータがなければ strict で拒否する。
+compatibility は該当要求だけを抑制し、各 instance、領域につき最初の命令位置を記録する。
+
+```sh
+vgmplay play song.vgz --opna-rhythm /path/to/rhythm.bin
+vgmplay render song.vgm -o song.wav --opna-rhythm /path/to/rhythm.bin --opna-crc32 12345678
+```
+
+CRC は利用者自身のファイルの8桁16進値に置き換える。C++ では vgm_player_options の opna_rhythm と
+検査時に check_crc=1 と opna_crc32 を指定する。指定画像は 8192 バイトで dual の両方に使う。
+実機 ROM は同梱しない。自作の合成ベクトルによる試験で実機の音色一致は主張しない。

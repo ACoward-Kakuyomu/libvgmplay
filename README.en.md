@@ -1,0 +1,62 @@
+# libvgmplay
+
+[日本語](README.md)
+
+[Changelog](CHANGELOG.en.md)
+
+libvgmplay converts VGM and VGZ files to stereo PCM. The C++20 engine exposes a Player C API and a C++20 wrapper for both shared and static linking. Your application handles audio devices. Use `vgmplay` and `vgmplay-static` to play and inspect files.
+
+Player and Plugin both use ABI 1.0. When upgrading from a development build, rebuild with matching headers and binaries. The library registers 41 chip IDs through VGM 1.71 and seven additions from the 1.72 family. See the [core matrix](docs/core-matrix.csv) and [limitations](docs/open-issues.en.md).
+
+Compatibility mode is the default. Check warnings for corrections and skipped chips. For strict processing pass `--strict` to info / play / render or `VGM_PLAYER_STRICT` to C++ `Player::probe`. Playback cannot start if all requested chips are skipped.
+
+## Build
+
+Use CMake 3.24 or later, Ninja and C11/C++20 compilers. On Windows use x64 Developer PowerShell. Run these commands offline from the source root.
+
+```sh
+cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+cmake --build build --parallel 4
+cmake --install build --prefix runtime
+./runtime/bin/vgmplay cores --json
+```
+
+Try the [quick start](docs/quickstart.en.md) without a music file. Run its commands from the parent of `runtime`. Pass `-DVGM_ENABLE_AUDIO=OFF` if you do not need device output.
+
+- [Integrate Player](docs/player-api.en.md) · [API reference](docs/player-reference.en.md) · [WAV, seeking, monitoring and external instruments](docs/player-guide.en.md)
+- [Plugin SDK](docs/plugin-sdk.en.md) · [Format and timing](docs/format.en.md) · [Yamaha chips](docs/yamaha.en.md) · [Design and regeneration](docs/design.en.md)
+- [Deployment and redistribution](docs/distribution.en.md) · [MIT license for original code](LICENSE) · [Third-party notices](THIRD_PARTY_NOTICES.md) · [Pinned components](third_party/manifest.toml)
+
+## Test
+
+Only tests require [GoogleTest v1.17.0](https://github.com/google/googletest/tree/52eb8108c5bdec04579160ae17225d66034bd723). Supply commit `52eb8108c5bdec04579160ae17225d66034bd723` separately. Place its root CMake file at `third_party/googletest/CMakeLists.txt`. CMake checks the inputs locally without downloading them.
+
+```sh
+cmake -S . -B build/tests-on -G Ninja -DCMAKE_BUILD_TYPE=Release -DVGM_BUILD_TESTS=ON
+cmake --build build/tests-on --parallel 4
+ctest --test-dir build/tests-on --output-on-failure --no-tests=error
+```
+
+## Versions and upgrades
+
+Check `--version` on both CLIs against the installed VERSION.txt. Extract updates to a fresh location and verify them before switching. CMake version searches accept stable releases at or above the requested version within the same major. The Plugin SDK package version, ABI versions, SOVERSION and core versions are independent of the product version.
+
+## Supported platforms
+
+| Target minimum | CI runner | Build and runtime |
+|---|---|---|
+| Windows 10 22H2 x64 | windows-2025 | MSVC x64, matching Visual C++ runtime, WASAPI |
+| Ubuntu 24.04 x64 | ubuntu-24.04 | GCC, glibc, libstdc++, ALSA |
+| macOS 15 ARM64 | macos-15 | Apple Clang, libc++, CoreAudio |
+
+The minimum versions are targets. Testing on Windows Server does not establish Windows 10 compatibility. CLI playback needs a device. Packages use Ninja Release, `VGM_DISTRIBUTION=ON`, all standard cores and device output. See `VERSION.txt` for the product version and `sbom.cdx.json` for configuration and dependencies.
+
+Pushes to main and manual CI runs retain the source ZIP, Windows ZIP, Linux and macOS tar.gz archives and SHA256SUMS for 14 days. Put all five files together. Check the archives with `sha256sum -c SHA256SUMS` on Linux, `shasum -a 256 -c SHA256SUMS` on macOS or `Get-FileHash -Algorithm SHA256` on Windows.
+
+Version 1.0.0 has no distribution signature or notarization. Your OS may warn you or restrict execution. Checksums from the same source cannot establish the publisher’s identity.
+
+Pushing a tag matching the product version creates a GitHub Release using verified artifacts from that commit. The first stable tag is `v1.0.0`. Missing run history or expired artifacts trigger a rebuild. Existing releases are never overwritten.
+
+## Support and contributions
+
+Open an issue with the version, OS, settings, reproduction steps, diagnostics and expected outcome. Only attach music and ROMs you have permission to share. Discuss changes in an issue before opening a PR. Identify sources and licenses and confirm you can contribute original work under MIT. We retain attribution and applicable terms.

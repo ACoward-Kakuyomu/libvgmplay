@@ -1,0 +1,18 @@
+cmake_minimum_required(VERSION 3.24)
+project(player_guide LANGUAGES CXX)
+find_package(libvgmplay CONFIG REQUIRED)
+set(GUIDE_LINK shared CACHE STRING "shared or static")
+if(NOT GUIDE_LINK MATCHES "^(shared|static)$")
+    message(FATAL_ERROR "Choose shared or static")
+endif()
+add_executable(guide main.cpp)
+target_compile_features(guide PRIVATE cxx_std_20)
+target_link_libraries(guide PRIVATE libvgmplay::${GUIDE_LINK})
+# Installed examples include the same application queue used by vgmplay.
+if(NOT EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/playback.hpp")
+    target_include_directories(guide PRIVATE ../../apps/cli)
+endif()
+if(WIN32 AND GUIDE_LINK STREQUAL "shared")
+    add_custom_command(TARGET guide POST_BUILD COMMAND "${CMAKE_COMMAND}" -E copy_if_different
+        "$<TARGET_FILE:libvgmplay::shared>" "$<TARGET_FILE_DIR:guide>" VERBATIM)
+endif()

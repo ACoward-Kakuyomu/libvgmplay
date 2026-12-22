@@ -1,0 +1,159 @@
+// SPDX-License-Identifier: BSD-3-Clause
+// Adapted from MAME 0.289 c6280.cpp / c6280.h.
+// Copyright Charles MacDonald. See THIRD_PARTY_NOTICES.md.
+#include "native.hpp"
+#include <array>
+#include <cmath>
+#include <vector>
+namespace vgm {
+namespace {
+struct Hudson {
+    static constexpr unsigned channels = 2, divider = 4;
+    static constexpr vgm_chip_support_v1 support{VGM_CHIP_HUC6280, 0,
+                                                 VGM_CAP_REG8 | VGM_CAP_TIMING_SAMPLE | VGM_CAP_STEREO};
+    static constexpr vgm_core_descriptor_v1 descriptor{sizeof(vgm_core_descriptor_v1),
+                                                       1,
+                                                       "mame.huc6280",
+                                                       "MAME HuC6280",
+                                                       "1.0.0",
+                                                       "f34f02505e32c1993c6a782b6814232cbfc74e36",
+                                                       "BSD-3-Clause",
+                                                       &support};
+    static bool flags(uint64_t v) { return !v; }
+
+    struct Voice {
+        int frequency{}, timer{}, noise_timer{}, dda{};
+        unsigned control{}, balance{}, noise{}, seed{1}, index{};
+        std::array<int, 32> wave{};
+        int period() const { return frequency ? frequency : 4096; }
+        void clock(int step) {
+            if (--timer <= 0) {
+                timer = step;
+                index = (index + 1) & 31;
+            }
+        }
+    };
+    std::array<Voice, 8> voices{};
+    std::array<int, 32> volume{};
+    unsigned selected{}, master{}, depth{}, elapsed{};
+    int lfo{}, left{}, right{};
+    Hudson() {
+        double gain = 65535. / 6 / 32;
+        for (unsigned i = 0; i < 31; ++i) {
+            volume[i] = int(gain);
+            gain /= std::pow(10., 1.5 / 20);
+        }
+    }
+    void reset() {
+        voices = {};
+        selected = master = depth = elapsed = 0;
+        left = right = lfo = 0;
+    }
+    bool write(const vgm_write_v1& w) {
+        if (w.kind != VGM_WRITE_REG || w.port)
+            return false;
+        auto& c = voices[selected];
+        auto v = w.value;
+        switch (w.address & 15) {
+        case 0:
+            selected = v & 7;
+            break;
+        case 1:
+            master = v;
+            break;
+        case 2:
+            c.frequency = (c.frequency & 3840) | int(v);
+            break;
+        case 3:
+            c.frequency = (c.frequency & 255) | int((v & 15) << 8);
+            break;
+        case 4:
+            if ((c.control & 64) && !(v & 64))
+                c.index = 0;
+            if (!(c.control & 128) && (v & 128))
+                c.timer = c.frequency;
+            c.control = v;
+            break;
+        case 5:
+            c.balance = v;
+            break;
+        case 6:
+            if (c.control & 64)
+                c.dda = int(v & 31);
+            else {
+                c.wave[c.index] = int(v & 31);
+                if (!(c.control & 128))
+                    c.index = (c.index + 1) & 31;
+            }
+            break;
+        case 7:
+            c.noise = v;
+            break;
+        case 8:
+            lfo = int(v);
+            break;
+        case 9:
+            depth = v;
+            break;
+        default:
+            return false;
+        }
+        return true;
+    }
+    int value(unsigned i, Voice& c) {
+        if (i >= 4 && (c.noise & 128)) {
+            auto bits = c.seed;
+            if (--c.noise_timer <= 0) {
+                c.noise_timer = int(31 - (c.noise & 31)) * 64;
+                unsigned feedback = bits ^ (bits >> 1) ^ (bits >> 11) ^ (bits >> 12) ^ (bits >> 17);
+                c.seed = (bits >> 1) | ((feedback & 1) << 17);
+            }
+            return bits & 1 ? 15 : -16;
+        }
+        if (c.control & 64)
+            return c.dda - 16;
+        int step = c.period();
+        if ((depth & 3) && i == 0) {
+            auto& mod = voices[1];
+            if (depth & 128) {
+                mod.index = 0;
+                mod.timer = mod.period() * lfo;
+            } else {
+                step += (mod.wave[mod.index] - 16) * (1 << (2 * ((depth & 3) - 1)));
+                mod.clock(mod.period() * lfo);
+            }
+        }
+        int v = c.wave[c.index] - 16;
+        if (i != 1 || !(depth & 3))
+            c.clock(step);
+        return v;
+    }
+    void integrate(unsigned until) {
+        static constexpr int scale[]{0, 3, 5, 7, 9, 11, 13, 15, 16, 19, 21, 23, 25, 27, 29, 31};
+        for (; elapsed < until; ++elapsed) {
+            for (unsigned i = 0; i < 6; ++i) {
+                auto& c = voices[i];
+                if (!(c.control & 128))
+                    continue;
+                int v = value(i, c);
+                auto level = [&](unsigned shift) {
+                    int attenuation = 93 - scale[(master >> shift) & 15] - scale[(c.balance >> shift) & 15] -
+                                      int(c.control & 31);
+                    return volume[std::min(31, attenuation)];
+                };
+                left += v * level(4);
+                right += v * level(0);
+            }
+        }
+    }
+    void sample(float* out) {
+        integrate(divider);
+        out[0] = float(left) / (32768 * divider);
+        out[1] = float(right) / (32768 * divider);
+        left = right = 0;
+        elapsed = 0;
+    }
+};
+} // namespace
+extern const vgm_get_plugin_api_fn huc6280_entry = Native<Hudson>::entry;
+} // namespace vgm

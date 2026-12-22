@@ -1,0 +1,347 @@
+[[component]]
+name = "libsamplerate"
+upstream_url = "https://github.com/libsndfile/libsamplerate.git"
+commit = "c96f5e3de9c4488f4e6c97f59f5245f22fda22f7"
+license_expression = "BSD-2-Clause"
+scope = "runtime-src"
+runtime_link = true
+upstream_modifications = false
+third_party_dependencies = []
+system_dependencies = ["C runtime", "C math"]
+files = ["third_party/libsamplerate/COPYING","third_party/libsamplerate/include/samplerate.h","third_party/libsamplerate/src/common.h","third_party/libsamplerate/src/mid_qual_coeffs.h","third_party/libsamplerate/src/samplerate.c","third_party/libsamplerate/src/src_linear.c","third_party/libsamplerate/src/src_sinc.c","third_party/libsamplerate/src/src_zoh.c"]
+
+[[component]]
+name = "miniaudio"
+upstream_url = "https://github.com/mackron/miniaudio.git"
+commit = "f40cf03f80cdb7e741d43e53b7e706e8c1394bcf"
+license_expression = "MIT-0"
+scope = "cli-device-output"
+runtime_link = true
+upstream_modifications = false
+third_party_dependencies = []
+system_dependencies = ["C runtime", "WASAPI (Windows)", "CoreAudio (macOS)", "ALSA runtime (Linux)", "pthread, dl and math as applicable"]
+files = ["third_party/miniaudio/LICENSE","third_party/miniaudio/miniaudio.c","third_party/miniaudio/miniaudio.h"]
+
+[[component]]
+name = "emu2413"
+upstream_url = "https://github.com/digital-sound-antiques/emu2413.git"
+commit = "cfcf0386c8bc1eba283cd032c5e27e75ee10d94d"
+license_expression = "MIT"
+scope = "runtime-opll"
+runtime_link = true
+upstream_modifications = true
+third_party_dependencies = []
+system_dependencies = ["C runtime", "C math"]
+files = ["generated/emu2413.c","third_party/emu2413/emu2413.h","third_party/emu2413/LICENSE"]
+
+[[component]]
+name = "googletest"
+upstream_url = "https://github.com/google/googletest"
+commit = "52eb8108c5bdec04579160ae17225d66034bd723"
+license_expression = "BSD-3-Clause"
+scope = "development-test-only"
+runtime_link = false
+upstream_modifications = false
+third_party_dependencies = []
+system_dependencies = ["C++ standard library", "platform thread support where available"]
+files = []
+
+[[component]]
+name = "zlib"
+upstream_url = "https://github.com/madler/zlib.git"
+commit = "da607da739fa6047df13e66a2af6b8bec7c2a498"
+license_expression = "Zlib"
+scope = "runtime-inflate"
+runtime_link = true
+upstream_modifications = false
+third_party_dependencies = []
+system_dependencies = ["C runtime"]
+files = ["third_party/zlib/adler32.c","third_party/zlib/crc32.c","third_party/zlib/crc32.h","third_party/zlib/gzguts.h","third_party/zlib/inffast.c","third_party/zlib/inffast.h","third_party/zlib/inffixed.h","third_party/zlib/inflate.c","third_party/zlib/inflate.h","third_party/zlib/inftrees.c","third_party/zlib/inftrees.h","third_party/zlib/LICENSE","third_party/zlib/zconf.h","third_party/zlib/zlib.h","third_party/zlib/zutil.c","third_party/zlib/zutil.h"]
+
+[[component]]
+name = "emu76489"
+upstream_url = "https://github.com/digital-sound-antiques/emu76489.git"
+commit = "bf4ac14ac580d6276341b3b821636d2c1d1b3c52"
+license_expression = "MIT"
+scope = "runtime-psg"
+runtime_link = true
+upstream_modifications = false
+third_party_dependencies = []
+system_dependencies = ["C runtime"]
+files = ["third_party/emu76489/emu76489.c","third_party/emu76489/emu76489.h","third_party/emu76489/LICENSE"]
+
+[[component]]
+name = "ymfm"
+upstream_url = "https://github.com/aaronsgiles/ymfm.git"
+commit = "7c14828549bcfc0fde5347aa32518eb25386d68b"
+license_expression = "BSD-3-Clause"
+scope = "runtime-fm"
+runtime_link = true
+upstream_modifications = true
+third_party_dependencies = []
+system_dependencies = ["C++ runtime"]
+files = ["cores/opll.cpp","generated/opl.cpp","third_party/ymfm/LICENSE","third_party/ymfm/src/ymfm_adpcm.cpp","third_party/ymfm/src/ymfm_adpcm.h","third_party/ymfm/src/ymfm_fm.h","third_party/ymfm/src/ymfm_fm.ipp","third_party/ymfm/src/ymfm_opl.h","third_party/ymfm/src/ymfm_opm.cpp","third_party/ymfm/src/ymfm_opm.h","third_party/ymfm/src/ymfm_opn.cpp","third_party/ymfm/src/ymfm_opn.h","third_party/ymfm/src/ymfm_pcm.cpp","third_party/ymfm/src/ymfm_pcm.h","third_party/ymfm/src/ymfm_ssg.cpp","third_party/ymfm/src/ymfm_ssg.h","third_party/ymfm/src/ymfm.h"]
+
+[[component]]
+name = "emu2149"
+upstream_url = "https://github.com/digital-sound-antiques/emu2149.git"
+commit = "02fc5f0b411c35e3d69cc7f161595b56b4fda4f2"
+license_expression = "MIT"
+scope = "runtime-ay"
+runtime_link = true
+upstream_modifications = false
+third_party_dependencies = []
+system_dependencies = ["C runtime"]
+files = ["third_party/emu2149/emu2149.c","third_party/emu2149/emu2149.h","third_party/emu2149/LICENSE"]
+
+[[component]]
+name = "mame-pcm"
+upstream_url = "https://github.com/mamedev/mame"
+commit = "f34f02505e32c1993c6a782b6814232cbfc74e36"
+license_expression = "BSD-3-Clause"
+scope = "runtime-pcm"
+runtime_link = true
+upstream_modifications = true
+third_party_dependencies = []
+system_dependencies = ["C++ runtime"]
+files = ["cores/rf5c68.cpp","cores/segapcm.cpp","third_party/mame/docs/legal/BSD-3-Clause"]
+
+[[component]]
+name = "mame-gb-oki-scc"
+upstream_url = "https://github.com/mamedev/mame"
+commit = "f34f02505e32c1993c6a782b6814232cbfc74e36"
+license_expression = "BSD-3-Clause"
+scope = "runtime-dmg-oki-scc"
+runtime_link = true
+upstream_modifications = true
+third_party_dependencies = []
+system_dependencies = ["C++ runtime"]
+files = ["cores/dmg.cpp","cores/oki_adpcm.hpp","cores/oki.cpp","cores/scc.cpp","third_party/mame/docs/legal/BSD-3-Clause"]
+
+[[component]]
+name = "tetorica-pwm"
+upstream_url = "https://github.com/kyorohiro/tetorica-soundchip-native"
+commit = "cd57151d84d443e9e507c9ac0c63e47c723baeeb"
+license_expression = "BSD-3-Clause"
+scope = "runtime-pwm"
+runtime_link = true
+upstream_modifications = false
+third_party_dependencies = []
+system_dependencies = ["C++ runtime"]
+files = ["cores/pwm.cpp","third_party/tetorica/cores/mame-32x-pwm/LICENSE","third_party/tetorica/cores/mame-32x-pwm/pwm32x_core.h","third_party/tetorica/LICENSE"]
+
+[[component]]
+name = "mame-ymz-multipcm-upd-konami"
+upstream_url = "https://github.com/mamedev/mame"
+commit = "f34f02505e32c1993c6a782b6814232cbfc74e36"
+license_expression = "BSD-3-Clause"
+scope = "runtime-ymz-multipcm-upd-konami"
+runtime_link = true
+upstream_modifications = true
+third_party_dependencies = []
+system_dependencies = ["C++ runtime", "math"]
+files = ["cores/k054539.cpp","cores/multipcm.cpp","cores/upd7759.cpp","cores/ymz280b.cpp","third_party/mame/docs/legal/BSD-3-Clause"]
+
+[[component]]
+name = "mame-psg-pcm"
+upstream_url = "https://github.com/mamedev/mame"
+commit = "f34f02505e32c1993c6a782b6814232cbfc74e36"
+license_expression = "BSD-3-Clause"
+scope = "runtime-psg-pcm-and-port-sources"
+runtime_link = true
+upstream_modifications = true
+third_party_dependencies = []
+system_dependencies = ["C++ runtime", "math"]
+files = ["cores/c352.cpp","cores/ga20.cpp","cores/huc6280.cpp","cores/k053260.cpp","cores/namco_mulaw.hpp","cores/pokey.cpp","cores/saa1099.cpp","cores/x1_010.cpp","third_party/mame/docs/legal/BSD-3-Clause"]
+
+[[component]]
+name = "mame-c140"
+upstream_url = "https://github.com/mamedev/mame"
+commit = "f34f02505e32c1993c6a782b6814232cbfc74e36"
+license_expression = "BSD-3-Clause"
+scope = "runtime-mame-c140"
+runtime_link = true
+upstream_modifications = true
+third_party_dependencies = []
+system_dependencies = ["C++ runtime"]
+files = ["cores/c140.cpp","cores/namco_mulaw.hpp","third_party/mame/docs/legal/BSD-3-Clause"]
+
+[[component]]
+name = "mame-c140-compression"
+upstream_url = "https://github.com/mamedev/mame"
+commit = "221f00644261049b4a63fe448f8a968135b070c3"
+license_expression = "BSD-3-Clause"
+scope = "runtime-mame-c140-compression"
+runtime_link = true
+upstream_modifications = true
+third_party_dependencies = []
+system_dependencies = ["C++ runtime"]
+files = ["cores/c140.cpp","third_party/mame/docs/legal/BSD-3-Clause","third_party/mame0219/LICENSE.md"]
+
+[[component]]
+name = "tetorica-nes"
+upstream_url = "https://github.com/kyorohiro/tetorica-soundchip-native"
+commit = "cd57151d84d443e9e507c9ac0c63e47c723baeeb"
+license_expression = "Apache-2.0 AND MIT"
+scope = "runtime-tetorica-nes"
+runtime_link = true
+upstream_modifications = true
+third_party_dependencies = []
+system_dependencies = ["C++ runtime", "math"]
+files = ["cmake/Nes.cmake","cores/nes.cpp","third_party/tetorica/cores/tetorica-nes/AUTHORS-JSNES.md","third_party/tetorica/cores/tetorica-nes/LICENSE-FDS","third_party/tetorica/cores/tetorica-nes/LICENSE-JSNES","third_party/tetorica/cores/tetorica-nes/nes_core.cpp","third_party/tetorica/cores/tetorica-nes/nes_core.h"]
+
+[[component]]
+name = "tetorica-wonderswan"
+upstream_url = "https://github.com/kyorohiro/tetorica-soundchip-native"
+commit = "cd57151d84d443e9e507c9ac0c63e47c723baeeb"
+license_expression = "BSD-3-Clause"
+scope = "runtime-tetorica-wonderswan"
+runtime_link = true
+upstream_modifications = false
+third_party_dependencies = []
+system_dependencies = ["C++ runtime", "math"]
+files = ["cores/wonderswan.cpp","third_party/tetorica/cores/mame-wonderswan/LICENSE","third_party/tetorica/cores/mame-wonderswan/wonderswan.cpp","third_party/tetorica/cores/mame-wonderswan/wonderswan.h"]
+
+[[component]]
+name = "rustual-boy-vsu"
+upstream_url = "https://github.com/emu-rs/rustual-boy"
+commit = "447536260072cc8cdfeaac845267057be84df65d"
+license_expression = "MIT"
+scope = "runtime-rustual-boy-vsu"
+runtime_link = true
+upstream_modifications = true
+third_party_dependencies = []
+system_dependencies = ["C++ runtime", "math"]
+files = ["cores/vsu.cpp","third_party/rustual-boy/LICENSE-MIT"]
+
+[[component]]
+name = "mame-complex"
+upstream_url = "https://github.com/mamedev/mame"
+commit = "f34f02505e32c1993c6a782b6814232cbfc74e36"
+license_expression = "BSD-3-Clause"
+scope = "runtime-mame-complex"
+runtime_link = true
+upstream_modifications = true
+third_party_dependencies = []
+system_dependencies = ["C++ runtime", "math"]
+files = ["cores/es5503.cpp","cores/es5505.cpp","cores/scsp.cpp","cores/ymf271.cpp","third_party/mame/docs/legal/BSD-3-Clause"]
+
+[[component]]
+name = "qsound-hle"
+upstream_url = "https://github.com/ValleyBell/qsound-hle"
+commit = "68e63be325ddce6288adc3f571a4647f634046fb"
+license_expression = "BSD-3-Clause"
+scope = "runtime-qsound"
+runtime_link = true
+upstream_modifications = true
+third_party_dependencies = []
+system_dependencies = ["C++ runtime", "math"]
+files = ["cores/qsound.cpp","third_party/qsound-hle/LICENSE","third_party/qsound-hle/qsound.h"]
+
+[[component]]
+name = "ace88"
+upstream_url = "https://github.com/ACoward-Kakuyomu/ace88"
+commit = "7432e50c68d183a001bdf01a708abb604a6a7316"
+license_expression = "MIT AND BSD-3-Clause"
+scope = "cli-rhythm-rom"
+runtime_link = true
+upstream_modifications = true
+third_party_dependencies = []
+system_dependencies = ["C++ runtime", "math"]
+files = ["third_party/ace88/LICENSE","third_party/ace88/src/core/rhythm_rom.cpp","third_party/ace88/src/core/rhythm_rom.h","third_party/ace88/src/tools/rhythm_rom_main.cpp","third_party/ace88/THIRD_PARTY_NOTICES.md","third_party/ace88/third_party/ymfm/LICENSE"]
+
+[[component]]
+name = "mame-t6w28"
+upstream_url = "https://github.com/mamedev/mame"
+commit = "f34f02505e32c1993c6a782b6814232cbfc74e36"
+license_expression = "BSD-3-Clause"
+scope = "runtime-t6w28"
+runtime_link = true
+upstream_modifications = true
+third_party_dependencies = []
+system_dependencies = ["C++ runtime"]
+files = ["cores/t6w28.cpp","third_party/mame/docs/legal/BSD-3-Clause"]
+
+[[component]]
+name = "libvgm-mikey"
+upstream_url = "https://github.com/ValleyBell/libvgm"
+commit = "d21ebe41f7ee5f085b312d036556ff0b735ac9f1"
+license_expression = "MIT"
+scope = "runtime-mikey"
+runtime_link = true
+upstream_modifications = true
+third_party_dependencies = []
+system_dependencies = ["C++ runtime"]
+files = ["cores/mikey.cpp","third_party/libvgm/LICENSE.mikey"]
+
+[[component]]
+name = "mame-k007232"
+upstream_url = "https://github.com/mamedev/mame"
+commit = "f34f02505e32c1993c6a782b6814232cbfc74e36"
+license_expression = "BSD-3-Clause"
+scope = "runtime-k007232"
+runtime_link = true
+upstream_modifications = true
+third_party_dependencies = []
+system_dependencies = ["C++ runtime"]
+files = ["cores/k007232.cpp","third_party/mame/docs/legal/BSD-3-Clause"]
+
+[[component]]
+name = "mame-k005289"
+upstream_url = "https://github.com/mamedev/mame"
+commit = "f34f02505e32c1993c6a782b6814232cbfc74e36"
+license_expression = "BSD-3-Clause"
+scope = "runtime-k005289"
+runtime_link = true
+upstream_modifications = true
+third_party_dependencies = []
+system_dependencies = ["C++ runtime"]
+files = ["cores/k005289.cpp","third_party/mame/docs/legal/BSD-3-Clause"]
+
+[[component]]
+name = "mame-msm5205"
+upstream_url = "https://github.com/mamedev/mame"
+commit = "f34f02505e32c1993c6a782b6814232cbfc74e36"
+license_expression = "BSD-3-Clause"
+scope = "runtime-msm5205"
+runtime_link = true
+upstream_modifications = true
+third_party_dependencies = ["mame-gb-oki-scc"]
+system_dependencies = ["C++ runtime", "math"]
+files = ["cores/msm5205.cpp","third_party/mame/docs/legal/BSD-3-Clause"]
+
+[[component]]
+name = "mame-ta7630"
+upstream_url = "https://github.com/mamedev/mame"
+commit = "f34f02505e32c1993c6a782b6814232cbfc74e36"
+license_expression = "BSD-3-Clause"
+scope = "runtime-msm5232-volume"
+runtime_link = true
+upstream_modifications = true
+third_party_dependencies = []
+system_dependencies = ["C++ runtime", "math"]
+files = ["cores/ta7630.hpp","third_party/mame/docs/legal/BSD-3-Clause"]
+
+[[component]]
+name = "pinmame-bsmt2000"
+upstream_url = "https://github.com/vpinball/pinmame"
+commit = "17c0a07b4031d645e5454423595dcbdfb5ee7da1"
+license_expression = "BSD-3-Clause"
+scope = "runtime-bsmt2000-pcm"
+runtime_link = true
+upstream_modifications = true
+third_party_dependencies = []
+system_dependencies = ["C++ runtime"]
+files = ["cores/bsmt2000.cpp","third_party/pinmame/LICENSE"]
+
+[[component]]
+name = "mame-ics2115"
+upstream_url = "https://github.com/mamedev/mame"
+commit = "f34f02505e32c1993c6a782b6814232cbfc74e36"
+license_expression = "BSD-3-Clause"
+scope = "runtime-ics2115"
+runtime_link = true
+upstream_modifications = true
+third_party_dependencies = []
+system_dependencies = ["C++ runtime", "math"]
+files = ["cores/ics2115.cpp","third_party/mame/docs/legal/BSD-3-Clause"]

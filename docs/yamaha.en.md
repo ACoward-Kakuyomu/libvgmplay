@@ -1,0 +1,36 @@
+# Built-in Yamaha cores
+
+[日本語](yamaha.md)
+
+Each instance gets its own chip from the [pinned ymfm revision](https://github.com/aaronsgiles/ymfm/tree/7c14828549bcfc0fde5347aa32518eb25386d68b/src). See [VGM 1.71](https://github.com/vgmrips/vgmplay-legacy/blob/master/VGMPlay/vgmspec171.txt) for fields, commands and blocks. Offsets and opcodes are hexadecimal. For instance 2 add 50 to commands 54–5F. D0 uses port bit 7.
+
+| Chip and core | Clock offset | Commands | Divisor | Output order |
+|---|---|---|---:|---|
+| YM2151 ymfm.opm | 30 | 54 | 64 | L R |
+| YM2203 ymfm.opn | 44 | 55 | 12 | FM SSG-A B C |
+| YM2608 ymfm.opna | 48 | 56 57 | 24 | Mixed L R, SSG |
+| YM2610 ymfm.opnb / B ymfm.opnb-b | 4C | 58 59 | 144 | Mixed L R, SSG |
+| YM3812 ymfm.opl2 | 50 | 5A | 72 | Mono |
+| YM3526 ymfm.opl | 54 | 5B | 72 | Mono |
+| Y8950 ymfm.y8950 | 58 | 5C | 72 | Mono |
+| YMF262 ymfm.opl3 | 5C | 5E 5F | 288 | A B C D |
+| YMF278B ymfm.opl4 | 60 | D0 | 768 | DO0 FM, DO1 PCM, DO2 mixed, each L R |
+
+Single-port chips take REG and multi-port chips take PORT. For port p, write the address to 2p then data to 2p+1. Call generate once per sample and divide each bus by 32768. Mix mono, FM and SSG into both sides. OPL3 uses A+C and B+D. OPL4 sums corresponding sides. There is no automatic normalization.
+
+OPN uses OPN_FIDELITY_MED for internal prescaler changes. YM2610 clock bit 31 distinguishes four FM channels from the six on the B variant. Timers and busy state use input clocks and advance at output boundaries. VGM writes do not wait for busy. Analog paths, cycle accuracy and dynamic clocks are outside the guarantee.
+
+YM2608 accepts SSG flags 0–3 at 0x7B and always produces one SSG output regardless of Legacy Output and Single Output. YM2203 accepts only 0 and Legacy Output 1 at 0x7A and produces three independent voices. Neither advertises stereo mask 31.
+
+## Memory and playback
+
+OPNA ROM 0 uses 81 (DELTA-T) and ROM 1 holds external rhythm data. YM2610 maps 82 and 83 to ROM 0 and 1. Y8950 maps 88 to ROM 0. OPL4 maps 84 to ROM 0 and 87 to RAM 0, with RAM following ROM in a continuous address space. Arbitrary board banking is outside this model. Unwritten areas read as zero and later partial writes win. After reset, reload external rhythm data and replay song blocks in time order.
+
+Strict mode rejects missing data when an external sample or waveform header is requested. Compatibility mode suppresses only the affected request and records the first command position per instance and region.
+
+```sh
+vgmplay play song.vgz --opna-rhythm /path/to/rhythm.bin
+vgmplay render song.vgm -o song.wav --opna-rhythm /path/to/rhythm.bin --opna-crc32 12345678
+```
+
+Replace the CRC with eight hexadecimal digits for your file. In C++ set `vgm_player_options::opna_rhythm` and, for validation, `check_crc=1` and `opna_crc32`. The 8192-byte image serves both instances. Hardware ROMs are excluded. Synthetic tests do not establish hardware timbre fidelity.
