@@ -22,9 +22,11 @@ New-Item -ItemType Directory version-test | Out-Null
 @'
 cmake_minimum_required(VERSION 3.24)
 project(version_probe LANGUAGES CXX)
-foreach(request IN ITEMS "1.0" "1.0.0;EXACT" "2.0")
+string(REGEX REPLACE "-.*" "" numeric "${product}")
+foreach(request IN ITEMS "1.0" "1.0.0" "1.0.0;EXACT" "${numeric};EXACT" "2.0")
     find_package(libvgmplay ${request} CONFIG QUIET PATHS "${root}" NO_DEFAULT_PATH)
-    if(product MATCHES "-" OR request STREQUAL "2.0")
+    if(product MATCHES "-" OR request STREQUAL "2.0" OR
+       (request STREQUAL "1.0.0;EXACT" AND NOT product STREQUAL "1.0.0"))
         if(libvgmplay_FOUND)
             message(FATAL_ERROR "Unexpected match for ${request}")
         endif()

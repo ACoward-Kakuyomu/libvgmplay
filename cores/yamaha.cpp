@@ -124,6 +124,13 @@ struct Yamaha : Bus {
         engine->generate(&pcm);
         for (unsigned i = 0; i < channels; ++i)
             out[i] = pcm.data[i] / 32768.f;
+        // Scale only ymfm's SSG buses, before the file's paired volume.
+        if constexpr (Id == VGM_CHIP_YM2203) {
+            for (unsigned i = 1; i < channels; ++i)
+                out[i] *= 0.25f;
+        } else if constexpr (opna) {
+            out[2] *= 0.5f;
+        }
         advance(divider);
     }
 };
@@ -149,9 +156,9 @@ constexpr vgm_core_descriptor_v1 describe(const char* id, const char* name, cons
             &support};
 }
 template <> const vgm_core_descriptor_v1 Opm::descriptor = describe("ymfm.opm", "ymfm YM2151", "1.0.0", Opm::support);
-template <> const vgm_core_descriptor_v1 Opn::descriptor = describe("ymfm.opn", "ymfm YM2203", "1.0.0", Opn::support);
+template <> const vgm_core_descriptor_v1 Opn::descriptor = describe("ymfm.opn", "ymfm YM2203", "1.0.1", Opn::support);
 template <>
-const vgm_core_descriptor_v1 Opna::descriptor = describe("ymfm.opna", "ymfm YM2608", "1.0.0", Opna::support);
+const vgm_core_descriptor_v1 Opna::descriptor = describe("ymfm.opna", "ymfm YM2608", "1.0.1", Opna::support);
 template <>
 const vgm_core_descriptor_v1 Opnb::descriptor = describe("ymfm.opnb", "ymfm YM2610", "1.0.0", Opnb::support);
 template <>

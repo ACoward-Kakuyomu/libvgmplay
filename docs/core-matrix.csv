@@ -7,8 +7,8 @@ chip_id,name,core_id,provided_caps,upstream_commit,default_enabled,limitations,r
 03,YM2151,ymfm.opm,REG8|STEREO|TIMING_SAMPLE,7c14828549bcfc0fde5347aa32518eb25386d68b,true,YM2151 only,docs/yamaha.md,1.0.0
 04,SegaPCM,mame.segapcm,MMIO|ROM|STEREO|TIMING_SAMPLE,f34f02505e32c1993c6a782b6814232cbfc74e36,true,16 voices - bank via MMIO - no discrete variant,docs/plugin-sdk.md,1.0.0
 05,RF5C68,mame.rf5c68,REG8|MMIO|RAM|STEREO|TIMING_SAMPLE,f34f02505e32c1993c6a782b6814232cbfc74e36,true,10-bit output - no CPU readback or interrupt - compat ignores B0 38-3A with warnings,docs/plugin-sdk.md,1.0.0
-06,YM2203,ymfm.opn,REG8|MULTI_OUTPUT|TIMING_SAMPLE,7c14828549bcfc0fde5347aa32518eb25386d68b,true,FM and three SSG buses - flags 0/1 - no stereo mask,docs/yamaha.md,1.0.0
-07,YM2608,ymfm.opna,REG8|PORT|STEREO|ROM|RAM|MULTI_OUTPUT|TIMING_SAMPLE,7c14828549bcfc0fde5347aa32518eb25386d68b,true,External 8192-byte ROM for rhythm - combined FM and ADPCM - single SSG flags 0/1/2/3,docs/yamaha.md,1.0.0
+06,YM2203,ymfm.opn,REG8|MULTI_OUTPUT|TIMING_SAMPLE,7c14828549bcfc0fde5347aa32518eb25386d68b,true,FM and three SSG buses - flags 0/1 - no stereo mask,docs/yamaha.md,1.0.1
+07,YM2608,ymfm.opna,REG8|PORT|STEREO|ROM|RAM|MULTI_OUTPUT|TIMING_SAMPLE,7c14828549bcfc0fde5347aa32518eb25386d68b,true,External 8192-byte ROM for rhythm - combined FM and ADPCM - single SSG flags 0/1/2/3,docs/yamaha.md,1.0.1
 08,YM2610,ymfm.opnb,REG8|PORT|STEREO|ROM|MULTI_OUTPUT|TIMING_SAMPLE,7c14828549bcfc0fde5347aa32518eb25386d68b,true,Four FM channels - separate A and B images,docs/yamaha.md,1.0.0
 08,YM2610,ymfm.opnb-b,REG8|PORT|STEREO|ROM|MULTI_OUTPUT|TIMING_SAMPLE,7c14828549bcfc0fde5347aa32518eb25386d68b,true,Six FM channels - separate A and B images,docs/yamaha.md,1.0.0
 09,YM3812,ymfm.opl2,REG8|TIMING_SAMPLE,7c14828549bcfc0fde5347aa32518eb25386d68b,true,Mono - sample timing,docs/yamaha.md,1.0.0

@@ -200,7 +200,7 @@ $ja
 
 ### 配布物の確認
 
-Windows x64、Linux x64、macOS ARM64 用とソースを提供します。配布署名・公証はありません。展開前に4アーカイブの SHA-256 を SHA256SUMS と照合してください。チェックサムだけでは配布者の本人性を確認できません。
+Windows x64、Linux x64、macOS ARM64 用とソースを提供します。macOS 版は macOS 26 で検証し、最低 OS に 15.0 を指定しています。配布署名・公証はありません。展開前に4アーカイブの SHA-256 を SHA256SUMS と照合してください。チェックサムだけでは配布者の本人性を確認できません。
 
 [確認手順]($sourceUrl/README.md) · [既知の制限]($sourceUrl/docs/open-issues.md) · [ビルド記録]($repoUrl/actions/runs/$($run.id))
 
@@ -212,7 +212,7 @@ $en
 
 ### Verify the downloads
 
-Source and builds for Windows x64, Linux x64 and macOS ARM64 are unsigned and not notarized. Before extraction, compare the SHA-256 hashes of all four archives against SHA256SUMS. Checksums alone cannot establish publisher identity.
+Source and builds for Windows x64, Linux x64 and macOS ARM64 are unsigned and not notarized. The macOS build targets 15.0 and is tested on macOS 26. Before extraction, compare the SHA-256 hashes of all four archives against SHA256SUMS. Checksums alone cannot establish publisher identity.
 
 [Verification instructions]($sourceUrl/README.en.md) · [Known limitations]($sourceUrl/docs/open-issues.en.md) · [Build run]($repoUrl/actions/runs/$($run.id))
 "@

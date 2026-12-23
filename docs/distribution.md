@@ -2,7 +2,7 @@
 
 [English](distribution.en.md)
 
-対象は [Player 1.0](player-reference.md) を使うアプリ。配布物には独自 MIT 音色を同梱する。既知の外部旋律は含まれない。1.0.0 には配布用の署名・公証がない。
+対象は [Player 1.0](player-reference.md) を使うアプリ。配布物には独自 MIT 音色を同梱する。既知の外部旋律は含まれない。1.0.1 には配布用の署名・公証がない。
 
 ## 実行用の配置
 
@@ -10,7 +10,7 @@
 |---|---|
 | Windows x64 | アプリの隣に bin/vgmplay.dll。lib/vgmplay.lib はビルド時のインポートライブラリ。対応する MSVC ランタイムを用意し、dumpbin /dependents で確認 |
 | Linux x64 | 配布 CLI は bin から $ORIGIN/../lib の libvgmplay.so.1 を参照。自作アプリでも install RPATH と配置を合わせる。readelf -d で NEEDED と RUNPATH / RPATH を確認 |
-| macOS ARM64 | 配布 CLI は @loader_path/../lib から libvgmplay.1.dylib を解決。otool -L と otool -l で依存と LC_RPATH を確認 |
+| macOS ARM64 | macOS 26 でビルドし、最低 OS は 15.0 を指定。配布 CLI は @loader_path/../lib から libvgmplay.1.dylib を解決。otool -L と otool -l で依存と LC_RPATH を確認 |
 | Static | libvgmplay::static で vgmplay_static、vgm_engine、vgm_format、vgm_samplerate、vgm_zlib を推移リンク。Player の共有ライブラリは不要。OS・C++ ランタイム、ライセンス表示は引き続き必要 |
 
 開発時は include/vgm、lib/cmake/libvgmplay、lib の関連ファイル、Windows の DLL を同一 prefix に保持する。Unix 系ではリンク用の libvgmplay.so / libvgmplay.dylib と実体の両方を保つ。Static と Shared のうちアプリごとに一方を選ぶ。Static ではアプリ側にある別版の zlib 等との混在を避ける。

@@ -4,11 +4,11 @@
 
 [Quick start](quickstart.en.md) · [Functions and types](player-reference.en.md) · [Examples](player-guide.en.md) · [Deployment and licensing](distribution.en.md)
 
-Starting with 1.0.0, the C ABI remains backward compatible within a major version for the same OS, CPU and calling convention. This covers `vgm_get_player_api` and shared types. The C++20 wrapper targets source compatibility. With prerelease builds, rebuild using matching headers and libraries.
+Starting with 1.0.0, the C ABI remains backward compatible within a major version for the same OS, CPU and calling convention. This covers `vgm_get_player_api` and shared types. The C++20 wrapper targets source compatibility. When migrating from a development build, rebuild with the released headers and libraries.
 
 ## Using an installation
 
-Use `find_package(libvgmplay 1.0 CONFIG REQUIRED)` for a compatible 1.x release or `find_package(libvgmplay 1.0.0 EXACT CONFIG REQUIRED)` for 1.0.0 only. For multiple installations point `libvgmplay_DIR` to the desired prefix's lib/cmake/libvgmplay and verify VERSION.txt.
+Use `find_package(libvgmplay 1.0 CONFIG REQUIRED)` for a compatible 1.x release or `find_package(libvgmplay 1.0.1 EXACT CONFIG REQUIRED)` for 1.0.1 only. For multiple installations point `libvgmplay_DIR` to the desired prefix's lib/cmake/libvgmplay and verify VERSION.txt.
 
 Player and the [Plugin API 1.0](plugin-sdk.en.md) for implementing chips are independent. They share fixed-width types for chip IDs, statuses, writes and voices. Player opens no audio devices.
 

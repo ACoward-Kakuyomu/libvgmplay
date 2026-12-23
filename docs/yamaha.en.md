@@ -22,6 +22,8 @@ OPN uses OPN_FIDELITY_MED for internal prescaler changes. YM2610 clock bit 31 di
 
 YM2608 accepts SSG flags 0–3 at 0x7B and always produces one SSG output regardless of Legacy Output and Single Output. YM2203 accepts only 0 and Legacy Output 1 at 0x7A and produces three independent voices. Neither advertises stereo mask 31.
 
+Starting with version 1.0.1 of the built-in cores, YM2203 scales each SSG voice to 25% of its original amplitude and YM2608 scales the combined SSG bus to 50%. VGM paired volume settings apply on top of these levels. FM, ADPCM, rhythm and YM2610/B levels are unchanged.
+
 ## Memory and playback
 
 OPNA ROM 0 uses 81 (DELTA-T) and ROM 1 holds external rhythm data. YM2610 maps 82 and 83 to ROM 0 and 1. Y8950 maps 88 to ROM 0. OPL4 maps 84 to ROM 0 and 87 to RAM 0, with RAM following ROM in a continuous address space. Arbitrary board banking is outside this model. Unwritten areas read as zero and later partial writes win. After reset, reload external rhythm data and replay song blocks in time order.

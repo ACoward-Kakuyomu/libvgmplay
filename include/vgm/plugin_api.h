@@ -24,7 +24,7 @@
 extern "C" {
 #endif
 
-/* Pre-release ABI 1.0. Rebuild with matching headers. Extension versions are independent. */
+/* Plugin ABI 1.0. Releases with the same ABI major preserve backward compatibility. Extensions are versioned independently. */
 #define VGM_ABI_MAJOR UINT32_C(1)
 #define VGM_ABI_MINOR UINT32_C(0)
 #define VGM_MAX_CHANNELS UINT32_C(16)

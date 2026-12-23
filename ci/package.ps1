@@ -153,6 +153,7 @@ try {
     $archive = @(Get-ChildItem $out -File)
     if ($archive.Count -ne 1) { throw 'Unexpected package count' }
     cmake -E tar xf $archive[0].FullName
+    if ($IsMacOS) { & "$PSScriptRoot/check-macos-target.ps1" -Prefix "$unpack/runtime" }
     foreach ($file in Get-ChildItem $prefix -File -Recurse -Force) {
         $path = [IO.Path]::GetRelativePath($prefix,$file.FullName)
         if ((Get-FileHash $file.FullName).Hash -ne (Get-FileHash "runtime/$path").Hash) { throw $path }

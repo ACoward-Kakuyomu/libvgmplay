@@ -4,11 +4,11 @@
 
 [導入](quickstart.md) ・ [関数と型](player-reference.md) ・ [実践例](player-guide.md) ・ [配置と配布条件](distribution.md)
 
-製品 1.0.0 から同じ major の C ABI を後方互換に保つ。対象は同じ OS・CPU・呼出規約での `vgm_get_player_api` と共有型を含む公開契約。C++20 ラッパーはソース互換を基本とする。開発版ではヘッダーとライブラリを揃えて再ビルドする。
+製品 1.0.0 から同じ major の C ABI を後方互換に保つ。対象は同じ OS・CPU・呼出規約での `vgm_get_player_api` と共有型を含む公開契約。C++20 ラッパーはソース互換を基本とする。開発版から移行する場合は正式版のヘッダーとライブラリを揃えて再ビルドする。
 
 ## インストール先からの利用
 
-`find_package(libvgmplay 1.0 CONFIG REQUIRED)` は 1.0 以上の 1.x を選択する。1.0.0 に限定する場合は `find_package(libvgmplay 1.0.0 EXACT CONFIG REQUIRED)` を使う。複数の版があるときは `libvgmplay_DIR` を目的の prefix の lib/cmake/libvgmplay に設定し、VERSION.txt と照合する。
+`find_package(libvgmplay 1.0 CONFIG REQUIRED)` は 1.0 以上の 1.x を選択する。1.0.1 に限定する場合は `find_package(libvgmplay 1.0.1 EXACT CONFIG REQUIRED)` を使う。複数の版があるときは `libvgmplay_DIR` を目的の prefix の lib/cmake/libvgmplay に設定し、VERSION.txt と照合する。
 
 再生用 API は、音源を実装する [Plugin API 1.0](plugin-sdk.md) と独立している。両者はチップ ID、status、書込み、Voice などの固定幅型を共有する。Player はデバイスを開かない。
 

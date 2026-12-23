@@ -2,7 +2,7 @@
 
 [日本語](distribution.md)
 
-For applications using [Player 1.0](player-reference.en.md). The package includes original MIT presets and excludes external reference melodies. Version 1.0.0 has no distribution signature or notarization.
+For applications using [Player 1.0](player-reference.en.md). The package includes original MIT presets and excludes external reference melodies. Version 1.0.1 has no distribution signature or notarization.
 
 ## Runtime layout
 
@@ -10,7 +10,7 @@ For applications using [Player 1.0](player-reference.en.md). The package include
 |---|---|
 | Windows x64 | Place `bin/vgmplay.dll` beside the app. Use the import library `lib/vgmplay.lib` at build time. Supply the matching MSVC runtime and check with `dumpbin /dependents`. |
 | Linux x64 | The CLI in `bin` finds `libvgmplay.so.1` under `$ORIGIN/../lib`. Match the install RPATH to your layout. Inspect NEEDED and RUNPATH or RPATH with `readelf -d`. |
-| macOS ARM64 | The CLI finds `libvgmplay.1.dylib` under `@loader_path/../lib`. Inspect dependencies and LC_RPATH with `otool -L` and `otool -l`. |
+| macOS ARM64 | Built on macOS 26 with a deployment target of 15.0. The CLI finds `libvgmplay.1.dylib` under `@loader_path/../lib`. Inspect dependencies and LC_RPATH with `otool -L` and `otool -l`. |
 | Static | `libvgmplay::static` transitively links vgmplay_static, vgm_engine, vgm_format, vgm_samplerate and vgm_zlib. You can omit the Player shared library. Retain OS and C++ runtimes and license notices. |
 
 For development keep `include/vgm`, `lib/cmake/libvgmplay`, the associated library files and the Windows DLL under one prefix. On Unix keep both the unversioned linker names (libvgmplay.so or libvgmplay.dylib) and their targets. Choose one linkage per application. Avoid mixing static dependencies such as zlib with other versions in your app.

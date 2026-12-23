@@ -21,7 +21,7 @@ jobs:
         include:
           - {runner: windows-2025, os: windows, platform: windows-x64}
           - {runner: ubuntu-24.04, os: linux, platform: linux-x64}
-          - {runner: macos-15, os: macos, platform: macos-arm64}
+          - {runner: macos-26, os: macos, platform: macos-arm64}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 25
     defaults:
@@ -52,6 +52,7 @@ jobs:
       - name: Build, test and relocate
         run: |
           $PSNativeCommandUseErrorActionPreference = $true
+          if ($IsMacOS) { $env:MACOSX_DEPLOYMENT_TARGET = '15.0' }
           if ($IsWindows) {
             $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio/Installer/vswhere.exe'
             $vs = & $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath

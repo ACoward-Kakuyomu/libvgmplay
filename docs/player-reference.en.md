@@ -8,6 +8,8 @@ Use [player.h](../include/vgm/player.h) for C11, [player.hpp](../include/vgm/pla
 
 ## Entry point, lifetime and errors
 
+Starting with product version 1.0.0, the Player C ABI preserves backward compatibility within each ABI major version on the same OS, CPU and calling convention. Earlier development builds may be incompatible even if the numbers match. When migrating, rebuild with headers and libraries from the stable release.
+
 Call `vgm_get_player_api(major, minor)` with VGM_PLAYER_MAJOR and VGM_PLAYER_MINOR (1, 0). Use vgm_get_player_api_fn for dynamic loading. Either version mismatch returns NULL. Even if an older DLL returns a table, check `major == 1`, `minor == 0` and `struct_size >= sizeof(vgm_player_api_v1)` before use. Functions and callbacks use VGM_CALL (`__cdecl` on Windows). The read-only table lives until unload. Player and Plugin negotiate independently.
 
 Allocate one opaque vgm_player per song and owner thread. Destroy all handles before unloading. Keep input strings and bytes alive through the call. Copy borrowed output strings before the next operation. Zero-initialize structs with the headers' default layout and set each input or output struct_size to sizeof its type. Shorter buffers than 1.0 requires, NULL required pointers, invalid states, indices or enum values generally give VGM_INVALID_ARGUMENT. Read outputs only on success.
@@ -174,7 +176,7 @@ For AY, type 0 is standard, 0x10 is YM2149 and other types map to 0x100 + type. 
 
 ## Instrument options for open (1.0)
 
-The first public version is 1.0. Until publication, ABI/API changes may break compatibility without renumbering. Older development builds can share version numbers, so rebuild with matching headers and libraries. The separate custom melody entry point is now part of open.
+Use the `open` options to supply melody and percussion presets.
 
 Built-ins fill omitted parts with original MIT instruments. Follow required_bank and set only opll_melody for YM2413 or vrc7_melody for VRC7. Supply instruments 1–15 in order, 8 bytes each, 120 total. melody_mode 0 (default) checks explicitly supplied melodies against known CRCs. Mode 1 accepts custom melodies. Known tables for the opposite chip are rejected. Corruption in arbitrary tables cannot be detected.
 

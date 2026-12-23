@@ -15,7 +15,7 @@
 extern "C" {
 #endif
 #define VGM_PLAYER_MAJOR UINT32_C(1)
-/* Pre-release Player 1.0: rebuild consumers with the matching headers. */
+/* Player C ABI 1.0. Releases with the same ABI major preserve backward compatibility. */
 #define VGM_PLAYER_MINOR UINT32_C(0)
 #define VGM_PLAYER_ALL_INSTANCES UINT32_MAX
 typedef struct vgm_player vgm_player;

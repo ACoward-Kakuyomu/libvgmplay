@@ -2,7 +2,7 @@
 
 [日本語](plugin-sdk.md)
 
-The [public header](../include/vgm/plugin_api.h) requires neither VGM decoding nor host objects. Match OS, CPU, pointer width and calling convention. Use default C alignment, IEEE 754 binary32 PCM and NUL-terminated UTF-8 strings. On Windows use `VGM_CALL` (cdecl) and define `VGM_PLUGIN_EXPORTS` when compiling the module. Until the first stable release, build modules against matching headers.
+The [public header](../include/vgm/plugin_api.h) requires neither VGM decoding nor host objects. Match OS, CPU, pointer width and calling convention. Use default C alignment, IEEE 754 binary32 PCM and NUL-terminated UTF-8 strings. On Windows use `VGM_CALL` (cdecl) and define `VGM_PLUGIN_EXPORTS` when compiling the module.
 
 ## Standalone build with the installed SDK
 
@@ -23,7 +23,7 @@ Windows names are vgm_level.dll and vgm_table.dll. On macOS also use the actual 
 
 ## Connection, sizes and ownership
 
-1. The host calls `vgm_get_plugin_api` with the requested major, understood minor and known `vgm_host_api_v1` region. Match both version fields to the arguments. Accept only major 1, minor 0. Return NULL on mismatch. Development versions can change under 1.0 until release. Rebuild host and plugins with the same header.
+1. The host calls `vgm_get_plugin_api` with the requested major, understood minor and known `vgm_host_api_v1` region. Match both version fields to the arguments. Accept only major 1, minor 0. Return NULL on mismatch. Development builds predating the first stable release may be incompatible even if the numbers match. When migrating, rebuild the host and plugins with the released headers.
 2. `core_count` and `describe` provide stable core IDs and supported `(chip_id, variant, capabilities)` tuples. `core_id` identifies an implementation. A module can return multiple descriptors. The module owns strings and support arrays throughout its loaded lifetime. `version` identifies the implementation of that ID and `upstream_revision` the pinned upstream source. Original work without an upstream revision may use an empty string. Audit SPDX declarations separately. Built-ins start at 1.0.0 each. The [matrix](core-matrix.csv) records `core_version` as major.minor.patch. Bump only changed cores independently of product, ABI and upstream versions. External providers choose their versions.
 3. `create` accepts the selected core and instance configuration. Return a non-NULL `vgm_instance*` on success and NULL output on failure. Check rate and roles via `get_pcm_format` before `advance_to`, `write` and, when needed, `write_memory`.
 4. `reset` restores newly created state, time zero and PCM frame zero. The host replays all necessary operations from the start, including ROM/RAM writes made during playback. Restore internally configured initial data to creation state. In `destroy` the creator releases its resources. Drop all instances and function references before unloading.
@@ -138,7 +138,7 @@ Use vgm_voice_api_v1 only when `query_extension(instance, VGM_EXT_VOICE, 1, 0, &
 
 ## ABI 1.0 layout
 
-Default alignment for Windows x64, Linux x64 and macOS ARM64. Sizes and offsets are in bytes in header declaration order. vgm_status is signed 32-bit. Function pointers and opaque vgm_instance pointers occupy 8 bytes. Layout and semantics including optional Voice and OPLL extensions freeze at the official 1.0.0 release and remain stable within the major version. Chip coverage, observation precision and mute location are outside that guarantee.
+Default alignment for Windows x64, Linux x64 and macOS ARM64. Sizes and offsets are in bytes in header declaration order. vgm_status is signed 32-bit. Function pointers and opaque vgm_instance pointers occupy 8 bytes. Starting with product version 1.0.0, the Plugin ABI and the optional Voice and OPLL extensions each preserve existing layouts and semantics within their respective major versions. Chip coverage, observation precision and mute location are outside that guarantee.
 
 | Type | Size | Alignment | Offsets |
 |---|---:|---:|---|

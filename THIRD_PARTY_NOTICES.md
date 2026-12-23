@@ -33,12 +33,22 @@ Copyright notice:
 
 ## emu76489 and emu2149
 
-https://github.com/digital-sound-antiques/emu2149 at 02fc5f0b411c35e3d69cc7f161595b56b4fda4f2
-
-emu2149.c v1.42, Copyright (C) 2001-2022 Mitsutaka Okazaki.
-Both components carry the following MIT license.
+### emu76489
 
 https://github.com/digital-sound-antiques/emu76489 at bf4ac14ac580d6276341b3b821636d2c1d1b3c52
+
+emu76489.c v1.24 credits “SN76489 emulator by Mitsutaka Okazaki 2001-2016”
+in its source header. Game Gear stereo support by RuRuRu.
+
+### emu2149
+
+https://github.com/digital-sound-antiques/emu2149 at 02fc5f0b411c35e3d69cc7f161595b56b4fda4f2
+
+emu2149.c v1.42 carries the source notice “Copyright (C) 2001-2022 Mitsutaka Okazaki”.
+
+### MIT license for both components
+
+Both upstream LICENSE files contain the same 2014 notice and terms.
 
 ~~~
 The MIT License (MIT)
@@ -102,19 +112,29 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 ### SSG amplitude table provenance
 
-The amplitude table in ymfm_ssg.cpp credits MAME. The corresponding YM2149
-model in [ay8910.cpp](https://github.com/mamedev/mame/blob/master/src/devices/sound/ay8910.cpp)
-identifies Couriersud as copyright holder and uses BSD-3-Clause (terms above).
+The amplitude table in ymfm_ssg.cpp credits MAME and adjusts the values
+so that zero maps to zero. The corresponding YM2149 model in MAME's
+[ay8910.cpp](https://github.com/mamedev/mame/blob/master/src/devices/sound/ay8910.cpp)
+carries the following attribution:
 
+Copyright Couriersud
+
+The BSD-3-Clause terms and disclaimer for this model appear below under
+“MAME sound devices (BSD-3-Clause)”.
+
+
+## Original YM2413 and VRC7 presets
 
 The built-in YM2413 and VRC7 presets are original MIT assets. Copies and their LICENSE are in share/libvgmplay/instruments/original.
+
+## External reference melody banks
 
 The following two reference melody notices apply when those banks are supplied.
 Default packages omit both banks and their adjacent license files. Core
 license identifiers cover code only. Independently
 supplied custom banks have their own terms.
 
-## OPLL (YM2413) melody patches
+### OPLL (YM2413) melody patches
 
 [Copyright free OPLL(x) ROM patches](https://github.com/plgDavid/misc/wiki/Copyright-free-OPLL%28x%29-ROM-patches/b8b2030f2ce9f220f66d490924ef26ab17269caa)
 by David Viens, April 2015, adjusted by Hubert Lamontagne, May 19–21, 2015.
@@ -126,7 +146,7 @@ CC BY-SA (version unspecified by the authors). Review the applicable terms befor
 The reference YM2413 rhythm patches (24 bytes) are not bundled. The pinned ymfm_opl.cpp
 remains a local comparison reference only for these patches.
 
-## VRC7 melody patches
+### VRC7 melody patches
 
 Hubert Lamontagne and David Viens, May 15, 2015.
 [Copyright free OPLL(x) ROM patches, VRC7](https://github.com/plgDavid/misc/wiki/Copyright-free-OPLL%28x%29-ROM-patches/b8b2030f2ce9f220f66d490924ef26ab17269caa).
@@ -269,12 +289,16 @@ SOFTWARE.
 
 https://github.com/mamedev/mame/tree/f34f02505e32c1993c6a782b6814232cbfc74e36/src/devices/sound
 
-- ta7630.cpp and ta7630.h — Copyright Angelo Salese. Modified to use only the 16-step gain curve in cores/ta7630.hpp for the independent MIT MSM5232 core.
-- ics2115-no-quote.cpp and ics2115.h — Copyright Alex Marshall, nimitz, austere. ICS2115 by Raiden II team (c) 2010. Original driver by O. Galibert, ElSemi. GUS quotation and accompanying comment removed from ics2115.cpp (lines 461–465). Adapted for partial ROM, fixed-rate stereo and uniform envelope boundaries.
-- msm5205.cpp and msm5205.h — Copyright Aaron Giles. ADPCM library by Mirko Buffoni.
+- ta7630.cpp and ta7630.h — Copyright Angelo Salese.
+  Modified to use only the 16-step gain curve in cores/ta7630.hpp for the independent MIT MSM5232 core.
+- ics2115-no-quote.cpp and ics2115.h — Copyright Alex Marshall, nimitz, austere.
+  ICS2115 by Raiden II team (c) 2010. Original driver by O. Galibert, ElSemi. GUS quotation and accompanying comment removed from ics2115.cpp (lines 461–465). Adapted for partial ROM, fixed-rate stereo and uniform envelope boundaries.
+- msm5205.cpp and msm5205.h — Copyright Aaron Giles.
+  ADPCM library by Mirko Buffoni.
 - k005289.cpp and k005289.h — Copyright Bryan McPhail
 - k007232.cpp and k007232.h — Copyright Nicola Salmoria, Hiromitsu Shioya
-- t6w28.cpp and t6w28.h — Copyright Wilbert Pol. Adapted to standalone stereo synthesis with continuous oscillator phase.
+- t6w28.cpp and t6w28.h — Copyright Wilbert Pol.
+  Adapted to standalone stereo synthesis with continuous oscillator phase.
 - rf5c68.cpp and rf5c68.h (RF5C68 and RF5C164) — Copyright Olivier Galibert, Aaron Giles
 - segapcm.cpp and segapcm.h (SegaPCM) — Copyright Hiromitsu Shioya, Olivier Galibert
 
@@ -288,26 +312,33 @@ https://github.com/mamedev/mame/tree/f34f02505e32c1993c6a782b6814232cbfc74e36/sr
 - upd7759.cpp and upd7759.h — Copyright Juergen Buchmueller, Mike Balfour, Howie Cohen, Olivier Galibert, Aaron Giles
 - k054539.cpp and k054539.h — Copyright Olivier Galibert
 - c140-no-table.cpp (c140.cpp excluding lines 125–137) and c140.h — Copyright R. Belmont
-- C140 compressed samples use the earlier approximation from c140.cpp / c140.h,
-  MAME 0.219 (221f00644261049b4a63fe448f8a968135b070c3), Copyright R. Belmont,
-  under the same BSD-3-Clause terms. Converted to 12-bit scale.
+- c140.cpp and c140.h (MAME 0.219) — Copyright R. Belmont.
+  C140 compressed samples use the earlier approximation from commit
+  221f00644261049b4a63fe448f8a968135b070c3 under the same BSD-3-Clause terms, converted to 12-bit scale.
 - c6280.cpp and c6280.h — Copyright Charles MacDonald
 - k053260.cpp and k053260.h — Copyright Ernesto Corvi, Alex W. Jackson
-- pokey-no-quote.cpp (pokey.cpp without lines 616–622) and pokey.h — Copyright Brad Oliver, Eric Smith, Juergen Buchmueller
+- pokey-no-quote.cpp (pokey.cpp without lines 616–622) and pokey.h — Copyright Brad Oliver, Eric Smith, Juergen Buchmueller.
+  Additional improvements from Mike Saarna's A7800 MAME fork.
 - saa1099.cpp and saa1099.h — Copyright Juergen Buchmueller, Manuel Abadia
-- x1_010.cpp and x1_010.h — Copyright Luca Elia
-- c352.cpp and c352.h — Copyright R. Belmont, superctr
+- x1_010.cpp and x1_010.h — Copyright Luca Elia.
+  Rewrite by Manbow-J.
+- c352.cpp and c352.h — Copyright R. Belmont, superctr.
+  Additional code by cync and the hoot development team.
 - iremga20.cpp — Copyright Acho A. Tang, R. Belmont, Valley Bell
 - iremga20.h — Copyright Acho A. Tang, R. Belmont
-- ymf271.cpp and ymf271.h — Copyright Olivier Galibert, R. Belmont, hap
-- scsp.cpp, scsp.h, scspdsp.cpp and scspdsp.h — Copyright ElSemi, R. Belmont
+- ymf271.cpp and ymf271.h — Copyright Olivier Galibert, R. Belmont, hap.
+  June 2004 update by Toshiaki Nijiura.
+- scsp.cpp, scsp.h, scspdsp.cpp and scspdsp.h — Copyright ElSemi, R. Belmont.
+  Additional code and bug fixes by kingshriek.
 - es5503.cpp and es5503.h — Copyright R. Belmont
 - es5506.cpp and es5506.h — Copyright Aaron Giles
 
-The file-specific notices above identify the holders for the following upstream license.
+The following BSD-3-Clause terms also apply to the YM2149 model credited to
+Couriersud in the SSG section. The original license template is included in
+`third_party/mame/docs/legal/BSD-3-Clause`.
 
 ~~~
-Copyright <YEAR> <COPYRIGHT HOLDER>
+Copyright (c) the respective copyright holders listed above.
 
 Redistribution and use in source and binary forms, with or without
 modification, are permitted provided that the following conditions are
@@ -875,51 +906,3 @@ WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWIS
 ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY
 OF SUCH DAMAGE.
 ```
-
-## Development and testing only — GoogleTest and GoogleMock
-
-These components are not linked into runtime binaries.
-
-Repository:
-
-```text
-third_party/googletest
-https://github.com/google/googletest.git
-```
-
-GoogleTest and its optional GoogleMock subproject are distributed under the following license:
-
-```text
-Copyright 2008, Google Inc.
-All rights reserved.
-
-Redistribution and use in source and binary forms, with or without
-modification, are permitted provided that the following conditions are
-met:
-
-    * Redistributions of source code must retain the above copyright
-notice, this list of conditions and the following disclaimer.
-    * Redistributions in binary form must reproduce the above
-copyright notice, this list of conditions and the following disclaimer
-in the documentation and/or other materials provided with the
-distribution.
-    * Neither the name of Google Inc. nor the names of its
-contributors may be used to endorse or promote products derived from
-this software without specific prior written permission.
-
-THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS
-"AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT
-LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR
-A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT
-OWNER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL,
-SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT
-LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE,
-DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY
-THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
-(INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
-OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
-```
-
-The authoritative copy is also present at
-`third_party/googletest/LICENSE` when the submodule is initialized. The CMake
-integration makes these libraries available only in libvgmplay test builds.

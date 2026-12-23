@@ -2,7 +2,7 @@
 
 [English](plugin-sdk.en.md)
 
-[公開ヘッダ](../include/vgm/plugin_api.h) はVGMのデコードやホスト内部オブジェクトを要求しない。ABIは同じOS・CPU・ポインタ幅・呼出規約の間で使う。構造体は既定のCアラインメント、PCMはIEEE 754 binary32、文字列はNUL終端UTF-8。Windowsは `VGM_CALL` のcdeclと、モジュールをコンパイルする側で `VGM_PLUGIN_EXPORTS` を指定する。正式初版まではヘッダーとモジュールを同じ版に揃える。
+[公開ヘッダ](../include/vgm/plugin_api.h) はVGMのデコードやホスト内部オブジェクトを要求しない。ABIは同じOS・CPU・ポインタ幅・呼出規約の間で使う。構造体は既定のCアラインメント、PCMはIEEE 754 binary32、文字列はNUL終端UTF-8。Windowsは `VGM_CALL` のcdeclと、モジュールをコンパイルする側で `VGM_PLUGIN_EXPORTS` を指定する。
 
 ## インストール済み SDK での独立ビルド
 
@@ -23,7 +23,7 @@ Windows のモジュール名は vgm_level.dll、vgm_table.dll。macOS も CMake
 
 ## 接続、サイズ、所有権
 
-1. ホストは `vgm_get_plugin_api` を呼び、要求するmajor、理解できるminor、`vgm_host_api_v1` の既知領域を渡す。host構造体のmajorとminorは引数と一致させる。major 1、minor 0 だけを受け付け、不一致なら NULL を返す。正式公開まで1.0のまま変更されるため、開発版のホストとプラグインは同じヘッダーで再ビルドする。
+1. ホストは `vgm_get_plugin_api` を呼び、要求するmajor、理解できるminor、`vgm_host_api_v1` の既知領域を渡す。host構造体のmajorとminorは引数と一致させる。major 1、minor 0 だけを受け付け、不一致なら NULL を返す。初版より前の開発版は同じ番号でも互換性を保証しない。移行時は正式版のヘッダーでホストとプラグインを再ビルドする。
 2. `core_count` と `describe` で安定したcore IDと対応する `(chip_id, variant, capabilities)` を取得する。`core_id` は実装の識別子で、一つのモジュールが複数のdescriptorを返せる。文字列とsupport配列はモジュール所有で、ロード中有効。`version` はその `core_id` で提供する実装の版、`upstream_revision` は移植元の固定リビジョンを表す。上流revisionがない自作コアは空文字を使える。SPDX表記は別途監査する。
    組み込み標準コアは [対応表](core-matrix.csv) の `core_version` に `major.minor.patch` 形式で記録し、初版を各 `1.0.0` とする。製品版、ABI、上流版とは独立に、変更したコアだけ改版する。外部コアの版は提供者が決める。
 3. `create` は選択済みcoreとインスタンス構成を受け取り、成功時に非NULLの `vgm_instance*` を返す。失敗時の出力はNULL。`get_pcm_format` を呼び、rateとroleを検証してから `advance_to`、`write`、必要時 `write_memory` を使う。
@@ -146,7 +146,7 @@ query_extension(instance, VGM_EXT_VOICE, 1, 0, &table) が VGM_OK の場合に�
 
 ## ABI 1.0 のレイアウト
 
-Windows x64、Linux x64、macOS ARM64 の既定アラインメント。値はバイト単位。各フィールドはヘッダの宣言順。vgm_status は符号付き32ビット、関数ポインタと不透明な vgm_instance へのポインタは8バイト。製品 1.0.0 正式公開時に任意の Voice・OPLL 拡張も含めて凍結する。同一 major では既存の配置・意味を維持する。対応機種、観測精度、消音位置は保証対象外。
+Windows x64、Linux x64、macOS ARM64 の既定アラインメント。値はバイト単位。各フィールドはヘッダの宣言順。vgm_status は符号付き32ビット、関数ポインタと不透明な vgm_instance へのポインタは8バイト。製品 1.0.0 以降、Plugin ABI と任意の Voice・OPLL 拡張は、それぞれ同一 major 内で既存の配置と意味を維持する。対応機種、観測精度、消音位置は保証対象外。
 
 | 型 | サイズ | 整列 | オフセット |
 |---|---:|---:|---|
