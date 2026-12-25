@@ -74,7 +74,8 @@ void Decoder::block(Command& cmd, size_t& next) {
             b.compression = Compression{method, bits, packed, sub, r.u16(q + 8)};
         }
         charge(banks, b.expanded, p);
-        charge(budget, b.expanded + 2 * sizeof(size_t), p);
+        charge(budget, b.expanded, p);
+        charge(budget, 2 * sizeof(size_t), p);
         song.bank_sizes[type & 63] += b.expanded;
         ++song.block_counts[type & 63];
     } else if (type < 192) {
@@ -101,9 +102,9 @@ void Decoder::block(Command& cmd, size_t& next) {
                 fail(q, "ES550x image size overflow", ErrorCode::overflow);
             b.address *= 2;
             b.image_size *= 2;
-            if (2 * b.length > rom_scratch) {
-                charge(budget, 2 * b.length - rom_scratch, p);
-                rom_scratch = 2 * b.length;
+            if (2 * b.length > song.rom_scratch) {
+                charge(budget, 2 * b.length - song.rom_scratch, p);
+                song.rom_scratch = 2 * b.length;
             }
         }
         auto& allocated = image_sizes[image];
@@ -201,6 +202,13 @@ void Decoder::stream(Command& cmd) {
             caps |= VGM_CAP_PORT;
             s.kind = WriteKind::port;
             break;
+        case sega_pcm:
+        case scsp:
+        case x1_010:
+        case c352:
+        case k005289:
+        case bsmt2000:
+            fail(p + 2, "unsupported DAC stream destination encoding", ErrorCode::unsupported);
         case pwm:
             caps = VGM_CAP_PACKED;
             s.width_bits = 12;

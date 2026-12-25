@@ -20,7 +20,7 @@ If both tables start at the same offset and no second chip is declared, compatib
 
 1.00/1.01 share an FM field. Separate FM fields start in 1.10. The last clock field starts at 30 through 1.50, 74 in 1.51/1.60, B4 in 1.61/1.70, E0 in 1.71 and FC in 1.72. Treat ordinary header bytes overlapping data or the Extra Header as zero. IDs 05, 10, 11 and 1F do not use bit 30 for dual chips. Bit 31 is chip-specific. A command with no clock declaration yields a warning and a 0 Hz request. Core selection checks playback requirements later.
 
-Default `vgm_player_limits` allow 256 MiB each for compressed and expanded inputs, 1 MiB for GD3, 256 MiB total banks/images/RAM, 16 million commands and one million at one timestamp. The 2 GiB variable-data budget counts input, expanded data, old and new allocations during growth, command indexes, requests, diagnostics and strings. It does not cap process RSS. Commands are counted in advance for command regions of at least 4 MiB. Image accounting uses the maximum per type and instance. Bank ranges and destination state are checked during execution.
+Default `vgm_player_limits` allow 256 MiB each for compressed and expanded inputs, 1 MiB for GD3, 256 MiB total banks/images/RAM, 16 million commands and one million at one timestamp. The default `stream_writes` limit is 2^30 DAC stream writes per session. The 2 GiB variable-data budget counts input, expanded data, old and new allocations during growth, command indexes, requests, diagnostics and strings. It does not cap process RSS. Commands are counted in advance for command regions of at least 4 MiB. Image accounting uses the maximum per type and instance. Bank ranges and destination state are checked during execution.
 
 Compatibility mode warns and ignores all-zero UTF-16LE padding after the 11 GD3 fields and RF5C164 B1 addresses 09–FF. Strict mode rejects the padding and passes those B1 writes to the core.
 
@@ -43,6 +43,8 @@ Each version starts with 256 slots and enables the following commands cumulative
 Reserved lengths are 2 for 30–3F, 2 for 40–4E through 1.60 and 3 thereafter, 4 for C0–DF, and 5 for E0–FF. Strict mode rejects reserved commands. Compatibility mode skips them with warnings. Both stop on unknown lengths and treat 00 as a NOP with a warning. For 67 the payload excludes internal headers. Registration follows command index order.
 
 1.72 retains partial ROMs 94–96, PROM writes C3 and MSM5205 flags D7. At F0, bit 31 selects MSM6585 and bit 30 selects dual chips. Neither contributes to frequency. Blocks 08 and 48 serve DAC streams with destinations set by 90. For command 68, types 08 and 88 fail in strict mode and are skipped with warnings in compatibility mode. Info marks IDs 2A–2F as implementation extensions (`implementation_extension` in JSON). Playback depends on core selection.
+
+DAC stream command 0x93 length mode 0 repositions only the remainder of the current pass. Direction, phase and the original loop range are preserved. An offset of 0xFFFFFFFF leaves the cursor unchanged. Command 0x90 does not support SegaPCM, SCSP, X1-010, C352, K005289 or BSMT2000 as destinations because they require different write encodings. Direct commands are unaffected.
 
 ## Timing
 

@@ -14,7 +14,7 @@ struct Pokey {
                                                        1,
                                                        "mame.pokey",
                                                        "MAME POKEY",
-                                                       "1.1.0",
+                                                       "1.2.0",
                                                        "f34f02505e32c1993c6a782b6814232cbfc74e36",
                                                        "BSD-3-Clause",
                                                        &support};
@@ -34,6 +34,8 @@ struct Pokey {
     };
     std::array<Channel, 4> channelsData{};
     unsigned aud{}, sk{}, div28{}, div114{}, elapsed{}, sum{};
+    static constexpr unsigned peak_voices = 4;
+    std::array<unsigned, peak_voices> partial{};
     unsigned p4{}, p5{}, p9{}, p17{};
     unsigned voice_count() const { return 4; }
     vgm_voice_info_v1 voice_info(unsigned i) const {
@@ -81,6 +83,7 @@ struct Pokey {
     }
     void reset() {
         channelsData = {};
+        partial = {};
         aud = sk = elapsed = sum = 0;
         restart();
     }
@@ -156,17 +159,25 @@ struct Pokey {
                 ch[i - 2].filter = (aud & (4u >> (i - 2))) ? ch[i - 2].bit : true;
         }
         unsigned level = 0;
-        for (auto& c : ch)
-            if ((c.control & 16) || c.bit != c.filter)
+        for (unsigned i = 0; i < peak_voices; ++i) {
+            auto& c = ch[i];
+            if ((c.control & 16) || c.bit != c.filter) {
                 level += c.control & 15;
+                partial[i] += c.control & 15;
+            }
+        }
         sum += std::min(32767u, level * (32767 / 11 / 4));
     }
     void integrate(unsigned until) {
         for (; elapsed < until; ++elapsed)
             tick();
     }
-    void sample(float* out) {
+    void sample(float* out, float (*peaks)[1] = nullptr) {
         integrate(divider);
+        if (peaks)
+            for (unsigned i = 0; i < peak_voices; ++i)
+                peaks[i][0] = std::max(peaks[i][0], float(partial[i] * (32767 / 11 / 4)) / 65536);
+        partial = {};
         *out = float(sum) / 65536;
         sum = elapsed = 0;
     }

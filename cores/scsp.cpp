@@ -491,7 +491,7 @@ struct Scsp : SoundRam {
                                                        1,
                                                        "mame.scsp",
                                                        "MAME SCSP",
-                                                       "1.0.0",
+                                                       "1.2.0",
                                                        "f34f02505e32c1993c6a782b6814232cbfc74e36",
                                                        "BSD-3-Clause",
                                                        &support};
@@ -1111,7 +1111,8 @@ struct Scsp : SoundRam {
         }
     }
 
-    void sample(float* out) {
+    static constexpr unsigned peak_voices = 32, peak_path = VGM_PEAK_DRY_ONLY;
+    void sample(float* out, float (*peaks)[2] = nullptr) {
         s32 smpl = 0, smpr = 0;
 
         for (int sl = 0; sl < 32; ++sl) {
@@ -1140,8 +1141,14 @@ struct Scsp : SoundRam {
                 u16 dir_tl = SDIR(slot) ? 0 : TL(slot);
                 Enc = ((dir_tl) << 0x0) | ((DIPAN(slot)) << 0x8) | ((DISDL(slot)) << 0xd);
                 {
-                    smpl += (sample * m_LPANTABLE[Enc]) >> SHIFT;
-                    smpr += (sample * m_RPANTABLE[Enc]) >> SHIFT;
+                    const auto dl = (sample * m_LPANTABLE[Enc]) >> SHIFT;
+                    const auto dr = (sample * m_RPANTABLE[Enc]) >> SHIFT;
+                    smpl += dl;
+                    smpr += dr;
+                    if (peaks) {
+                        peaks[sl][0] = std::max(peaks[sl][0], std::abs(float(dl)) / 131072 * gain);
+                        peaks[sl][1] = std::max(peaks[sl][1], std::abs(float(dr)) / 131072 * gain);
+                    }
                 }
             }
 

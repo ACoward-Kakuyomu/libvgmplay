@@ -67,9 +67,9 @@ CLI の play ではこの pull をレンダリング側だけで実行する。
 
 ## デバイス再生
 
-dev、release、package は CLI のみ miniaudio を有効化。minimal または `-DVGM_ENABLE_AUDIO=OFF` はデバイス不要。WASAPI、CoreAudio、ALSA の各バックエンドを OS 別に使い、オープン失敗時に無音デバイスへ切り替えない。
+miniaudio は CLI だけで使用する。`-DVGM_ENABLE_AUDIO=OFF` でデバイス出力を無効化できる。WASAPI、CoreAudio、ALSA の各バックエンドを OS 別に使い、オープン失敗時に無音デバイスへ切り替えない。
 
-play は render と同じ rate、volume、loops、fade、limit、core、plugin、strict を受け付ける。ファイル出力の指定は使えない。p で一時停止・再開、b / f で前後5秒、r で先頭、q で停止。Unix 系端末では Enter で確定する。再生レートは起動ごとに設定し、出力を指定 Hz の stereo f32 として開く。機器レートとの差は miniaudio の変換に任せる。
+`play` は `-o` と `--format` を除く `render` の全オプションを受け付ける。音量・コア・プラグインや外部音色・リズムも指定できる。p で一時停止・再開、b / f で前後5秒、r で先頭、q で停止。Unix 系端末では Enter で確定する。再生レートは起動ごとに設定し、出力を指定 Hz の stereo f32 として開く。機器レートとの差は miniaudio の変換に任せる。
 
 CLI のメインスレッドを再生中の専用 render worker とし、単一の producer として 512 frame 以下ずつ 8192 frame の SPSC に供給する。再生位置は callback が受領済みの frame 数。機器内の遅延分は含み、実際の発音時刻の測定ではない。callback はキューを消費し不足分をゼロで埋める。不足した callback の回数を記録し、終端後は数えない。EOS 後は既定の2 period に余裕を加え3 callback 分の無音を渡して閉じる。機器のすべての遅延を保証するものではない。
 

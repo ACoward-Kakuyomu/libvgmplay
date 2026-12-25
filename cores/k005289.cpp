@@ -15,7 +15,7 @@ struct K005289 {
                                                        1,
                                                        "mame.k005289",
                                                        "MAME K005289",
-                                                       "1.0.0",
+                                                       "1.2.0",
                                                        "f34f02505e32c1993c6a782b6814232cbfc74e36",
                                                        "BSD-3-Clause",
                                                        &support};
@@ -27,12 +27,12 @@ struct K005289 {
     std::array<Voice, 2> voices{};
     std::array<int8_t, 512> prom{};
     unsigned elapsed{};
-    int sum{};
+    std::array<int, 2> sum{};
     void reset() {
         voices = {};
         prom.fill(-1);
         elapsed = 0;
-        sum = 0;
+        sum = {};
     }
     bool memory(const vgm_memory_v1& m) {
         if (m.region_kind != VGM_REGION_RAM || m.region_id || m.address > prom.size() ||
@@ -68,15 +68,19 @@ struct K005289 {
                 const int value = prom[256 * i + v.wave + v.phase];
                 if (value < 0)
                     throw std::out_of_range("missing K005289 PROM byte");
-                sum += (value - 8) * v.volume;
+                sum[i] += (value - 8) * v.volume;
             }
         }
     }
-    void sample(float* out) {
+    static constexpr unsigned peak_voices = 2;
+    void sample(float* out, float (*peaks)[1] = nullptr) {
         integrate(divider);
-        out[0] = float(sum) / (512 * divider);
+        out[0] = float(sum[0] + sum[1]) / (512 * divider);
+        if (peaks)
+            for (unsigned i = 0; i < 2; ++i)
+                peaks[i][0] = std::max(peaks[i][0], float(std::abs(sum[i])) / (512 * divider));
         elapsed = 0;
-        sum = 0;
+        sum = {};
     }
 };
 } // namespace

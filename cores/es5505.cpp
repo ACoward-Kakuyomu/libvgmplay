@@ -64,7 +64,7 @@ struct Ensoniq {
                                                        2,
                                                        "mame.es5505",
                                                        "MAME ES5505 / ES5506",
-                                                       "1.0.0",
+                                                       "1.2.0",
                                                        "f34f02505e32c1993c6a782b6814232cbfc74e36",
                                                        "BSD-3-Clause",
                                                        variants};
@@ -99,6 +99,13 @@ struct Ensoniq {
     std::array<es550x_voice, 32> m_voice{};
     std::array<std::vector<u8>, 4> rom;
     std::array<s64, channels> mix{}, sum{};
+    struct Contribution {
+        unsigned voice, bus;
+        s64 left, right;
+    };
+    std::array<Contribution, 32> held{};
+    unsigned held_count{};
+    std::array<std::array<s64, channels>, 32> partial{};
     std::vector<s16> m_ulaw_lookup;
     std::vector<u32> m_volume_lookup;
     u32 m_volume_shift{}, m_volume_acc_shift{}, m_current_page{}, latch{};
@@ -123,7 +130,9 @@ struct Ensoniq {
         for (auto& bank : rom)
             bank.clear();
         mix = {};
+        held_count = 0;
         sum = {};
+        partial = {};
         m_voice = {};
         m_current_page = latch = cycles = elapsed = 0;
         active = requested = 32;
@@ -867,6 +876,7 @@ struct Ensoniq {
     }
     void update() {
         mix = {};
+        held_count = 0;
         for (unsigned i = 0; i < active; ++i) {
             auto& v = m_voice[i];
             if (six && v.start == v.end)
@@ -877,7 +887,9 @@ struct Ensoniq {
                 continue;
             }
             auto acc = v.accum & m_address_acc_mask;
-            auto value = interpolate(read(v, acc), read(v, acc + 2048), acc);
+            auto value = read(v, acc);
+            if (acc & 2047)
+                value = interpolate(value, read(v, acc + 2048), acc);
             bool reverse = (v.control & CONTROL_DIR) != 0;
             acc = (reverse ? acc - v.freqcount : acc + v.freqcount) & m_address_acc_mask;
             apply_filters(&v, value);
@@ -887,8 +899,10 @@ struct Ensoniq {
             auto scale = [&](u32 volume) {
                 return (s64(value) * m_volume_lookup[volume >> m_volume_shift]) >> m_volume_acc_shift;
             };
-            mix[2 * bus] += scale(v.lvol);
-            mix[2 * bus + 1] += scale(v.rvol);
+            auto& h = held[held_count++];
+            h = {i, 2 * bus, scale(v.lvol), scale(v.rvol)};
+            mix[h.bus] += h.left;
+            mix[h.bus + 1] += h.right;
             if (six) {
                 if (reverse)
                     six_check_for_end_reverse(&v, acc);
@@ -903,23 +917,58 @@ struct Ensoniq {
             v.accum = acc;
         }
     }
-    void integrate(unsigned until) {
+    void advance_cycles(unsigned step) {
+        cycles += step;
+        if (cycles == 16 * active) {
+            update();
+            cycles = 0;
+            active = requested;
+        }
+    }
+    // Preserve partial samples across writes, even when observation starts mid-frame.
+    void integrate(unsigned until, bool collect = true) {
         while (elapsed < until) {
             unsigned step = std::min(until - elapsed, 16 - elapsed % 16);
             elapsed += step;
-            cycles += step;
-            if (cycles == 16 * active) {
-                update();
-                cycles = 0;
-                active = requested;
-            }
-            if (elapsed % 16 == 0)
-                for (unsigned i = 0; i < outputs; ++i)
-                    sum[i] += std::clamp<s64>(mix[i], -524288, 524287);
+            advance_cycles(step);
+            if (elapsed % 16)
+                continue;
+            if (collect)
+                for (const auto& h : std::span(held).first(held_count)) {
+                    partial[h.voice][h.bus] += h.left;
+                    partial[h.voice][h.bus + 1] += h.right;
+                }
+            for (unsigned i = 0; i < outputs; ++i)
+                sum[i] += std::clamp<s64>(mix[i], -524288, 524287);
         }
     }
-    void sample(float* out) {
-        integrate(divider);
+    static constexpr unsigned peak_voices = 32;
+    void sample(float* out, float (*peaks)[channels] = nullptr) {
+        // A single 16-clock period cannot straddle two output routes.
+        if (divider == 16) {
+            advance_cycles(16 - elapsed);
+            elapsed = 0;
+            for (unsigned i = 0; i < outputs; ++i)
+                out[i] = float(std::clamp<s64>(mix[i], -524288, 524287)) / 524288.f;
+            if (peaks)
+                for (const auto& h : std::span(held).first(held_count)) {
+                    auto* pair = peaks[h.voice] + h.bus;
+                    pair[0] = std::max(pair[0], std::abs(float(h.left)) / 524288.f);
+                    pair[1] = std::max(pair[1], std::abs(float(h.right)) / 524288.f);
+                }
+            return;
+        }
+        const bool collect = peaks || elapsed >= 16;
+        integrate(divider, collect);
+        if (collect)
+            for (unsigned i = 0; i < peak_voices; ++i)
+                for (unsigned b = 0; b < outputs; ++b) {
+                    if (peaks) {
+                        const float value = float(partial[i][b]) / (524288.f * float(divider / 16));
+                        peaks[i][b] = std::max(peaks[i][b], std::abs(value));
+                    }
+                    partial[i][b] = 0;
+                }
         for (unsigned i = 0; i < outputs; ++i) {
             out[i] = float(sum[i]) / (524288.f * float(divider / 16));
             sum[i] = 0;

@@ -16,7 +16,7 @@ struct Scc {
                                                        2,
                                                        "mame.scc",
                                                        "MAME K051649 / K052539",
-                                                       "1.1.0",
+                                                       "1.2.0",
                                                        "f34f02505e32c1993c6a782b6814232cbfc74e36",
                                                        "BSD-3-Clause",
                                                        variants};
@@ -111,9 +111,11 @@ struct Scc {
             return false;
         }
     }
-    void sample(float* out) {
+    static constexpr unsigned peak_voices = 5;
+    void sample(float* out, float (*peaks)[1] = nullptr) {
         int sum = 0;
         for (auto& v : voices) {
+            const int before = sum;
             for (unsigned i = 0; i < clocks_per_sample; ++i) {
                 if (v.frequency > 8) {
                     if (++v.clock > v.frequency) {
@@ -124,6 +126,10 @@ struct Scc {
                         v.sample = v.key ? v.wave[v.position] * v.level : 0;
                 }
                 sum += v.sample >> 4;
+            }
+            if (peaks) {
+                float& peak = (*peaks++)[0];
+                peak = std::max(peak, std::abs(float(sum - before)) / (1024 * clocks_per_sample));
             }
         }
         *out = float(sum) / (1024 * clocks_per_sample);

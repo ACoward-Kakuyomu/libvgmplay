@@ -15,7 +15,7 @@ struct Philips {
                                                        1,
                                                        "mame.saa1099",
                                                        "MAME SAA1099",
-                                                       "1.1.0",
+                                                       "1.2.0",
                                                        "f34f02505e32c1993c6a782b6814232cbfc74e36",
                                                        "BSD-3-Clause",
                                                        &support};
@@ -51,7 +51,8 @@ struct Philips {
         if (regs[20] & bit) {
             s.valid_fields |= VGM_VOICE_FREQUENCY;
             s.frequency_hz = clock / (2.0 * period(i));
-        }
+        } else if (regs[21] & bit)
+            s.kind = VGM_VOICE_NOISE;
     }
     void clockEnvelope(unsigned i) {
         auto& g = groups[i];
@@ -97,7 +98,8 @@ struct Philips {
         regs[a] = w.value;
         return true;
     }
-    void sample(float* out) {
+    static constexpr unsigned peak_voices = 6;
+    void sample(float* out, float (*peaks)[2] = nullptr) {
         out[0] = out[1] = 0;
         if (!(regs[28] & 1))
             return;
@@ -117,7 +119,11 @@ struct Philips {
                 continue;
             for (unsigned side = 0; side < 2; ++side) {
                 int amp = int((regs[i] >> (4 * side)) & 15) * 32767 / 16;
-                total[side] += amp * g.level[side] / 16 / (tone && noise && (g.bits & 1) ? 2 : 1);
+                const int gain = (regs[24 + bank] & 128) ? g.level[side] : 16;
+                const int signal = amp * gain / 16 / (tone && noise && (g.bits & 1) ? 2 : 1);
+                total[side] += signal;
+                if (peaks)
+                    peaks[i][side] = std::max(peaks[i][side], float(signal) / (32768 * 6));
             }
         }
         for (unsigned i = 0; i < 2; ++i) {

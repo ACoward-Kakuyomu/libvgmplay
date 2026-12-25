@@ -18,7 +18,7 @@ struct Opll : ymfm::ymfm_interface, OpllVoices {
         1,
         "ymfm.opll",
         "ymfm YM2413",
-        "1.0.0",
+        "1.2.0",
         "7c14828549bcfc0fde5347aa32518eb25386d68b",
         "BSD-3-Clause",
         &support};
@@ -53,9 +53,10 @@ struct Opll : ymfm::ymfm_interface, OpllVoices {
         chip->write_data(uint8_t(w.value));
         return true;
     }
-    void sample(float* out) {
+    static constexpr unsigned peak_voices = 9;
+    void sample(float* out, float (*peaks)[1] = nullptr) {
         ymfm::ym2413::output_data pcm;
-        if (!muted) {
+        if (!muted && !peaks) {
             chip->generate(&pcm);
         } else {
             // Match ymfm opll_base::generate, keeping muted operators' feedback up to date.
@@ -64,7 +65,18 @@ struct Opll : ymfm::ymfm_interface, OpllVoices {
             fm.clock(all);
             ymfm::ym2413::output_data discarded;
             fm.output(discarded.clear(), 5, 256, muted);
-            fm.output(pcm.clear(), 5, 256, all & ~muted);
+            pcm.clear();
+            if (peaks) {
+                for (unsigned i = 0; i < peak_voices; ++i) {
+                    if (muted & (1u << i))
+                        continue;
+                    int before = pcm.data[0] + pcm.data[1];
+                    fm.output(pcm, 5, 256, 1u << i);
+                    int signal = pcm.data[0] + pcm.data[1] - before;
+                    peaks[i][0] = std::max(peaks[i][0], std::abs(float(signal)) / (256 * 9));
+                }
+            } else
+                fm.output(pcm, 5, 256, all & ~muted);
             for (int i = 0; i < 2; ++i)
                 pcm.data[i] = pcm.data[i] * 128 / 9;
         }

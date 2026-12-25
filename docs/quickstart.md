@@ -45,7 +45,7 @@ cmake --build guide-static
 GUIDE_LINK は例のビルド用変数。自分のアプリでは [CMake の組込み手順](player-api.md) のリンク先を libvgmplay::shared または libvgmplay::static にする。フォルダーを移したら新しいビルド先で再構成する。
 
 - [実践例とトラブルシューティング](player-guide.md)
-- [Player 1.2 関数・構造体一覧](player-reference.md)
+- [Player 1.3 関数・構造体一覧](player-reference.md)
 - [再配布前の確認](distribution.md)
 
 ## Visual Studio でビルドする（Windows x64）

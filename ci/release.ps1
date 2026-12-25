@@ -69,7 +69,7 @@ function Assert-Tag {
 function Assert-NewRelease {
     for ($page = 1; ; $page++) {
         $list = Get-RepositoryData "releases?per_page=100&page=$page"
-        if ($list.tag_name -contains $tag) { throw "Existing release for $tag" }
+        if ($list.tag_name -ccontains $tag) { throw "Existing release for $tag" }
         if ($list.Count -lt 100) { break }
     }
 }
@@ -222,7 +222,11 @@ $body = @{
 }
 $draft = Invoke-RestMethod -Method Post -Uri "$api/releases" -Headers $headers -ContentType 'application/json' -Body ($body | ConvertTo-Json)
 if (!$draft.draft -or !$draft.id -or $draft.tag_name -cne $tag) { throw 'Unexpected draft' }
-$upload = "https://uploads.github.com/repos/$repo/releases/$($draft.id)/assets"
+$upload = $draft.upload_url -replace '\{.*$',''
+if ($upload -cne "https://uploads.github.com/repos/$repo/releases/$($draft.id)/assets") {
+    throw 'Unexpected release upload URL'
+}
+# Leave an interrupted draft for the maintainer to inspect. Never overwrite an existing release.
 foreach ($name in $files) {
     $asset = Invoke-RestMethod -Method Post -Uri "$($upload)?name=$name" -Headers $headers -InFile "$dir/$name" -ContentType 'application/octet-stream'
     if ($asset.name -cne $name -or $asset.state -ne 'uploaded' -or $asset.digest -cne "sha256:$($digests[$name])") {

@@ -54,6 +54,7 @@ transport uses a simulated reader on the same control loop to pause, resume and 
 
 monitor uses the first selected track and renders at most 512 frames per block. For all tracks use track(i).key over position().track_count. chip(i) describes original requests, possibly including skipped chips.
 
+- `voice peak 0 bus 0` is the peak for voice ID 0 on native output bus 0. The monitor queries [Voice Peak](player-reference.en.md#voice-peak-10) independently of Voice, reads all voices after each pull, then clears once. It prints the maximum across valid windows for each bus. Missing data is not silence. Measurements include lookahead before track controls and can change while the track is muted. The separate `track peak` comes from the stereo tap after track gain and mute.
 - Allocate two floats per requested frame per track, separate from the master. Read only returned frames. VGM_PLAYER_BEFORE and VGM_PLAYER_AFTER select points before and after user controls. Neither includes master gain or fade.
 - The example uses half gain, mutes after block one and unmutes after block three. Changes interpolate over about 5 ms. Host gain, mute and solo work across all 48 IDs.
 - Check [Voice support](player-api.en.md). An enumeration index can differ from voice_id. After the first pull the example reports positive valid base Hz and core time for voices with STATE. It passes that same state to Player 1.1 pitch to display the note, MIDI number and cents. The first demo.vgm note is C4 (MIDI 60). Playback continues outside the MIDI range.
@@ -185,7 +186,7 @@ if (kind == VGM_PLAYER_YM2413 || kind == VGM_PLAYER_VRC7) {
 player.open(options);
 ```
 
-Follow [Player 1.2 constraints](player-reference.en.md). Never silently switch to custom mode on a reference CRC failure.
+Follow [Player 1.3 constraints](player-reference.en.md). Never silently switch to custom mode on a reference CRC failure.
 
 ## YM2413 and VRC7 file format
 

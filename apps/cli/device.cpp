@@ -21,7 +21,7 @@ struct Device {
     ma_device device{};
     bool opened{};
     Queue* queue{};
-    uint64_t generation{};
+    uint64_t generation{}, last_frame{};
     ~Device() {
         if (opened)
             ma_device_uninit(&device);
@@ -54,16 +54,20 @@ struct Device {
         auto rc = ma_device_init(nullptr, &config, &device);
         if (rc != MA_SUCCESS)
             return failure("device open", rc);
-        opened = true;
         if (device.playback.format != ma_format_f32 || device.playback.channels != 2 ||
-            device.sampleRate != rate)
+            device.sampleRate != rate) {
+            ma_device_uninit(&device);
             return failure("device format", MA_FORMAT_NOT_SUPPORTED);
+        }
         std::cerr << "device " << device.playback.internalSampleRate << " Hz, period "
                   << device.playback.internalPeriodSizeInFrames << ", periods "
                   << device.playback.internalPeriods << '\n';
         rc = ma_device_start(&device);
-        if (rc != MA_SUCCESS)
+        if (rc != MA_SUCCESS) {
+            ma_device_uninit(&device);
             return failure("device start", rc);
+        }
+        opened = true;
         return {};
     }
     Status stop() {
@@ -71,6 +75,7 @@ struct Device {
             return {};
         auto rc = ma_device_stop(&device);
         ma_device_uninit(&device);
+        last_frame = queue->played.load();
         opened = false;
         if (rc != MA_SUCCESS)
             return failure("device stop", rc);
@@ -110,7 +115,7 @@ int play(Player& player) {
         std::cerr << (timing == &queue.worker ? "worker " : "callback ") << timing->count
                   << " calls, total ns " << timing->total << ", max ns " << timing->maximum << '\n';
 #endif
-    std::cerr << "played frames " << queue.played.load() << ", underruns " << queue.underflows.load() << '\n';
+    std::cerr << "played frames " << device.last_frame << ", underruns " << queue.underflows.load() << '\n';
     return 0;
 }
 } // namespace vgm::cli

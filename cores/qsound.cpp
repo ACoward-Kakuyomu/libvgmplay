@@ -17,7 +17,7 @@ struct QSound {
                                                        1,
                                                        "qsound.hle",
                                                        "QSound HLE (approximate spatial PCM)",
-                                                       "1.0.0",
+                                                       "1.2.0",
                                                        "68e63be325ddce6288adc3f571a4647f634046fb",
                                                        "BSD-3-Clause",
                                                        &support};
@@ -235,7 +235,8 @@ struct QSound {
         d.read_pos = int16_t(update_delay ? ((d.write_pos - d.delay) % 51 + 51) % 51 : (d.read_pos + 1) % 51);
         return y;
     }
-    void sample(float* out) {
+    static constexpr unsigned peak_voices = 16, peak_path = VGM_PEAK_DRY_ONLY;
+    void sample(float* out, float (*peaks)[2] = nullptr) {
         if (state == init1 || state == init2) {
             if (counter == 0)
                 init(state == init2);
@@ -259,7 +260,10 @@ struct QSound {
             if (p > 80)
                 continue;
             for (int ch = 0; ch < 2; ++ch) {
-                direct[ch] += int64_t(y) * gain[ch][0][p];
+                const auto dry_input = int64_t(y) * gain[ch][0][p];
+                direct[ch] += dry_input;
+                if (peaks)
+                    peaks[v][ch] = std::max(peaks[v][ch], std::abs(float(dry_input)) / (16384 * 32768));
                 cross[ch] += int64_t(y) * gain[ch][1][p];
             }
         }

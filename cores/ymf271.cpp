@@ -127,7 +127,7 @@ struct Opx {
                                                        1,
                                                        "mame.ymf271",
                                                        "MAME YMF271",
-                                                       "1.0.0",
+                                                       "1.2.0",
                                                        "f34f02505e32c1993c6a782b6814232cbfc74e36",
                                                        "BSD-3-Clause",
                                                        &support};
@@ -170,7 +170,7 @@ struct Opx {
         uint64_t stepptr;
 
         uint8_t active;
-        uint8_t bits;
+        uint8_t bits = 8;
 
         // envelope generator
         int32_t volume;
@@ -221,7 +221,8 @@ struct Opx {
     bool memory(const vgm_memory_v1& m) {
         if (m.region_kind != VGM_REGION_ROM || m.region_id || m.image_size > 0x800000)
             return false;
-        rom.resize(size_t(m.image_size));
+        if (m.image_size > rom.size())
+            rom.resize(size_t(m.image_size));
         if (m.byte_count)
             std::copy_n(m.bytes, size_t(m.byte_count), rom.data() + m.address);
         return true;
@@ -432,7 +433,8 @@ struct Opx {
         slot->lfo_amplitude = 0;
         slot->lfo_phasemod = 0;
 
-        slot->lfo_step = (uint32_t)((((double)LFO_LENGTH * m_lut_lfo[slot->lfoFreq]) / 44100.0) * 256.0);
+        const double step = (LFO_LENGTH * m_lut_lfo[slot->lfoFreq] / 44100.0) * 256.0;
+        slot->lfo_step = uint32_t(std::min(step, double(UINT32_MAX)));
     }
 
     void update_lfo(YMF271Slot* slot) {
@@ -479,10 +481,6 @@ struct Opx {
         int64_t ch0_vol, ch1_vol, ch2_vol, ch3_vol;
 
         YMF271Slot* slot = &m_slots[slotnum];
-
-        if (!slot->active) {
-            return;
-        }
 
         if (slot->waveform != 7) {
             throw std::runtime_error("non-PCM waveform in PCM slot");
@@ -578,12 +576,27 @@ struct Opx {
         slot->feedback_modulation1 = (((inp << (SIN_BITS - 2)) * feedback_level[slot->feedback]) / 16);
     }
 
-    void sample(float* out) {
-        int64_t mix[4]{};
+    static constexpr unsigned peak_voices = 48;
+    void sample(float* out, float (*peaks)[channels] = nullptr) {
+        int64_t mix[4]{}, previous[4]{};
+        // Each active FM group or PCM slot adds one complete signed bus vector.
+        auto observe = [&](int id) {
+            if (peaks)
+                for (unsigned b = 0; b < channels; ++b) {
+                    const float value = float(mix[b] - previous[b]) / 131072;
+                    peaks[id][b] = std::max(peaks[id][b], std::abs(value));
+                    previous[b] = mix[b];
+                }
+        };
+        auto pcm_slot = [&](int id) {
+            if (m_slots[id].active) {
+                update_pcm(id, mix, 1);
+                observe(id);
+            }
+        };
         int64_t* mixp;
         for (int j = 0; j < 12; j++) {
             YMF271Group* slot_group = &m_groups[j];
-            mixp = mix;
 
             switch (slot_group->sync) {
             // 4 operator FM
@@ -817,6 +830,7 @@ struct Opx {
                                     (output4 * m_lut_attenuation[m_slots[slot4].ch3_level])) >>
                                    16;
                     }
+                    observe(slot1);
                 }
                 break;
             }
@@ -884,6 +898,7 @@ struct Opx {
                                         (output3 * m_lut_attenuation[m_slots[slot3].ch3_level])) >>
                                        16;
                         }
+                        observe(slot1);
                     }
                 }
                 break;
@@ -1003,19 +1018,17 @@ struct Opx {
                                     (output3 * m_lut_attenuation[m_slots[slot3].ch3_level])) >>
                                    16;
                     }
+                    observe(slot1);
                 }
 
-                mixp = mix;
-                update_pcm(j + (3 * 12), mixp, 1);
+                pcm_slot(j + 36);
                 break;
             }
 
             // PCM
             case 3: {
-                update_pcm(j + (0 * 12), mixp, 1);
-                update_pcm(j + (1 * 12), mixp, 1);
-                update_pcm(j + (2 * 12), mixp, 1);
-                update_pcm(j + (3 * 12), mixp, 1);
+                for (int k = 0; k < 4; ++k)
+                    pcm_slot(j + k * 12);
                 break;
             }
             }

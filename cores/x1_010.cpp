@@ -15,7 +15,7 @@ struct Seta {
                                                        1,
                                                        "mame.x1_010",
                                                        "MAME X1-010",
-                                                       "1.0.0",
+                                                       "1.2.0",
                                                        "f34f02505e32c1993c6a782b6814232cbfc74e36",
                                                        "BSD-3-Clause",
                                                        &support};
@@ -46,7 +46,8 @@ struct Seta {
         ram[a] = uint8_t(w.value);
         return true;
     }
-    void sample(float* out) {
+    static constexpr unsigned peak_voices = 16;
+    void sample(float* out, float (*peaks)[2] = nullptr) {
         int mix[2]{};
         for (unsigned i = 0; i < 16; ++i) {
             unsigned b = i * 8;
@@ -58,7 +59,8 @@ struct Seta {
             int value;
             if (control & 2) {
                 auto index = envelope[i] >> 10;
-                if ((control & 4) && index >= 128) {
+                // Envelope slot zero is register space. Never alias either RAM region.
+                if (volume >= 32 || !end || end >= 32 || ((control & 4) && index >= 128)) {
                     control &= 254;
                     continue;
                 }
@@ -77,8 +79,14 @@ struct Seta {
                 pos[i] += step ? step : 4;
             }
             constexpr int gain = 2 * 32 * 256 / 30;
-            mix[0] += value * int(volume >> 4) * gain;
-            mix[1] += value * int(volume & 15) * gain;
+            const int dl = value * int(volume >> 4) * gain;
+            const int dr = value * int(volume & 15) * gain;
+            mix[0] += dl;
+            mix[1] += dr;
+            if (peaks) {
+                peaks[i][0] = std::max(peaks[i][0], std::abs(float(dl)) / 8388608);
+                peaks[i][1] = std::max(peaks[i][1], std::abs(float(dr)) / 8388608);
+            }
         }
         for (unsigned i = 0; i < 2; ++i)
             out[i] = float(mix[i]) / (32768 * 256);

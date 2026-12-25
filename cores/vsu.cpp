@@ -14,7 +14,7 @@ struct Vsu {
                                                        1,
                                                        "rustual.vsu",
                                                        "Rustual Boy VSU",
-                                                       "1.0.0",
+                                                       "1.2.0",
                                                        "447536260072cc8cdfeaac845267057be84df65d",
                                                        "MIT",
                                                        &support};
@@ -170,7 +170,8 @@ struct Vsu {
         }
         elapsed = until;
     }
-    void sample(float* out) {
+    static constexpr unsigned peak_voices = 6;
+    void sample(float* out, float (*peaks)[2] = nullptr) {
         integrate(divider);
         elapsed = 0;
         if (++frameIndex == 640)
@@ -189,8 +190,12 @@ struct Vsu {
             unsigned data = i == 5 ? noise : waves[v.wave * 32 + v.phase];
             for (unsigned side = 0; side < 2; ++side) {
                 unsigned gain = side ? v.pan & 15 : v.pan >> 4;
-                if (gain)
-                    mix[side] += (data * ((gain * v.level >> 3) + 1)) >> 1;
+                if (gain) {
+                    unsigned value = (data * ((gain * v.level >> 3) + 1)) >> 1;
+                    mix[side] += value;
+                    if (peaks)
+                        peaks[i][side] = std::max(peaks[i][side], float(value) / 8192);
+                }
             }
         }
         for (unsigned side = 0; side < 2; ++side)

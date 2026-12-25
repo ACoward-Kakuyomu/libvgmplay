@@ -102,7 +102,22 @@ class Player {
     void control(vgm_player_key key, uint32_t field, double value) {
         check(api_->control(handle_, key, field, value));
     }
-    void observe(vgm_player_observer fn, void* user) { check(api_->observe(handle_, fn, user)); }
+    void observe(vgm_player_observer fn, void* user = nullptr) { check(api_->observe(handle_, fn, user)); }
+    uint32_t peak_count(vgm_player_key key) const {
+        uint32_t n{};
+        check(peak_api()->count(handle_, key, &n));
+        return n;
+    }
+    auto peak_info(vgm_player_key key, uint32_t index) const {
+        return get<vgm_peak_info_v1>(peak_api()->info, key, index);
+    }
+    void enable_peaks(vgm_player_key key, bool enabled) {
+        check(peak_api()->enable(handle_, key, enabled));
+    }
+    auto voice_peak(vgm_player_key key, uint32_t id) const {
+        return get<vgm_voice_peak_v1>(peak_api()->read, key, id);
+    }
+    void clear_peaks(vgm_player_key key) { check(peak_api()->clear(handle_, key)); }
     uint32_t voice_count(vgm_player_key key) const {
         uint32_t n{};
         check(api_->voice_count(handle_, key, &n));
@@ -112,6 +127,13 @@ class Player {
         return get<vgm_player_voice>(api_->voice, key, index);
     }
   private:
+    const vgm_player_peak_api_v1* peak_api() const {
+        auto* a = api_->peaks ? api_->peaks(1, 0) : nullptr;
+        if (!a || a->struct_size < sizeof(*a) || a->major != 1 || a->minor || a->reserved ||
+            !a->count || !a->info || !a->enable || !a->read || !a->clear)
+            check_pcm(VGM_UNSUPPORTED, "Voice Peak API unavailable");
+        return a;
+    }
     static void check_pcm(vgm_status rc, const char* message) {
         if (rc != VGM_OK) {
             vgm_player_diagnostic d{};

@@ -17,7 +17,7 @@ struct C140 {
                                                        3,
                                                        "mame.c140",
                                                        "MAME C140 / ASIC219",
-                                                       "1.1.0",
+                                                       "1.2.0",
                                                        "f34f02505e32c1993c6a782b6814232cbfc74e36",
                                                        "BSD-3-Clause",
                                                        variants};
@@ -50,16 +50,20 @@ struct C140 {
     void reset() {
         voices = {};
         regs = {};
+        triggers = {};
+        materials = {};
         rom.clear();
         noise = 0x1234;
     }
     bool memory(const vgm_memory_v1& m) {
         if (m.region_kind != VGM_REGION_ROM || m.region_id || m.image_size > 0x2000000)
             return false;
-        if (m.byte_count || m.image_size != rom.size())
+        const bool grow = m.image_size > rom.size();
+        if (grow)
+            rom.resize(size_t(m.image_size));
+        if (m.byte_count || grow)
             for (auto& generation : materials)
                 ++generation;
-        rom.resize(size_t(m.image_size));
         if (m.byte_count)
             std::copy_n(m.bytes, size_t(m.byte_count), rom.data() + m.address);
         return true;
@@ -170,7 +174,8 @@ struct C140 {
         }
         return VGM_OK;
     }
-    void sample(float* out) {
+    static constexpr unsigned peak_voices = 24;
+    void sample(float* out, float (*peaks)[2] = nullptr) {
         int left = 0, right = 0;
         for (unsigned i = 0; i < (asic ? 16u : 24u); ++i) {
             auto& v = voices[i];
@@ -203,8 +208,14 @@ struct C140 {
             }
             int dt = v.previous + int((int64_t(v.value - v.previous) * v.phase) >> 16);
             unsigned shift = random ? 13u : asic ? 8u : 9u;
-            left += ((asic && (v.mode & 8) ? -dt : dt) * (regs[a + 1] * 32 / 24)) >> shift;
-            right += (dt * (regs[a] * 32 / 24)) >> shift;
+            const int l = ((asic && (v.mode & 8) ? -dt : dt) * (regs[a + 1] * 32 / 24)) >> shift;
+            const int r = (dt * (regs[a] * 32 / 24)) >> shift;
+            left += l;
+            right += r;
+            if (peaks) {
+                peaks[i][0] = std::max(peaks[i][0], std::abs(float(l)) / 4096);
+                peaks[i][1] = std::max(peaks[i][1], std::abs(float(r)) / 4096);
+            }
         }
         out[0] = float(std::clamp(left, -4096, 4095)) / 4096;
         out[1] = float(std::clamp(right, -4096, 4095)) / 4096;

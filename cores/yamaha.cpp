@@ -12,6 +12,7 @@ using namespace ymfm;
 struct ObservedOpm : ym2151 {
     using ym2151::ym2151;
     bool keys[8]{};
+    void observe_output(float* out, float (*peaks)[2]) { opm_observe(m_fm, out, peaks); }
 
     void observe_key(const vgm_write_v1& w) {
         if (w.address == 8)
@@ -198,8 +199,12 @@ struct Yamaha : Bus {
                     image[1][address] = value;
             }
         } else if constexpr (opna || delta) {
-            if (type == ACCESS_ADPCM_B && address < image[0].size())
+            // ymfm supplies the latched 24-bit address even without a preceding data block.
+            if (type == ACCESS_ADPCM_B) {
+                if (address >= image[0].size())
+                    image[0].resize(size_t(address) + 1);
                 image[0][address] = value;
+            }
         }
     }
     bool write(const vgm_write_v1& w) {
@@ -211,11 +216,25 @@ struct Yamaha : Bus {
             engine->observe_key(w);
         return true;
     }
-    void sample(float* out) {
+    static constexpr unsigned peak_voices = opn ? (channels == 4 ? 6 : 9) : Engine::fm_engine::CHANNELS;
+    void sample(float* out, float (*peaks)[channels] = nullptr) {
         typename Engine::output_data pcm{};
-        engine->generate(&pcm);
+        if constexpr (Id == VGM_CHIP_YM2151) {
+            if (peaks) {
+                engine->observe_output(out, peaks);
+                advance(divider);
+                return;
+            }
+            engine->generate(&pcm);
+        } else if constexpr (opn)
+            engine->generate(&pcm);
+        else
+            engine->generate(&pcm, 1, peaks);
         for (unsigned i = 0; i < channels; ++i)
             out[i] = pcm.data[i] / 32768.f;
+        if constexpr (opn)
+            if (peaks)
+                engine->observe_peaks(out, peaks);
         advance(divider);
     }
 };
@@ -240,23 +259,23 @@ constexpr vgm_core_descriptor_v1 describe(const char* id, const char* name, cons
             "BSD-3-Clause",
             &support};
 }
-template <> const vgm_core_descriptor_v1 Opm::descriptor = describe("ymfm.opm", "ymfm YM2151", "1.1.0", Opm::support);
-template <> const vgm_core_descriptor_v1 Opn::descriptor = describe("ymfm.opn", "ymfm YM2203", "1.1.0", Opn::support);
+template <> const vgm_core_descriptor_v1 Opm::descriptor = describe("ymfm.opm", "ymfm YM2151", "1.2.0", Opm::support);
+template <> const vgm_core_descriptor_v1 Opn::descriptor = describe("ymfm.opn", "ymfm YM2203", "1.2.0", Opn::support);
 template <>
-const vgm_core_descriptor_v1 Opna::descriptor = describe("ymfm.opna", "ymfm YM2608", "1.1.0", Opna::support);
+const vgm_core_descriptor_v1 Opna::descriptor = describe("ymfm.opna", "ymfm YM2608", "1.2.0", Opna::support);
 template <>
-const vgm_core_descriptor_v1 Opnb::descriptor = describe("ymfm.opnb", "ymfm YM2610", "1.1.0", Opnb::support);
+const vgm_core_descriptor_v1 Opnb::descriptor = describe("ymfm.opnb", "ymfm YM2610", "1.2.0", Opnb::support);
 template <>
-const vgm_core_descriptor_v1 OpnbB::descriptor = describe("ymfm.opnb-b", "ymfm YM2610B", "1.1.0", OpnbB::support);
+const vgm_core_descriptor_v1 OpnbB::descriptor = describe("ymfm.opnb-b", "ymfm YM2610B", "1.2.0", OpnbB::support);
 template <>
-const vgm_core_descriptor_v1 Opl2::descriptor = describe("ymfm.opl2", "ymfm YM3812", "1.1.0", Opl2::support);
-template <> const vgm_core_descriptor_v1 Opl::descriptor = describe("ymfm.opl", "ymfm YM3526", "1.1.0", Opl::support);
+const vgm_core_descriptor_v1 Opl2::descriptor = describe("ymfm.opl2", "ymfm YM3812", "1.2.0", Opl2::support);
+template <> const vgm_core_descriptor_v1 Opl::descriptor = describe("ymfm.opl", "ymfm YM3526", "1.2.0", Opl::support);
 template <>
-const vgm_core_descriptor_v1 Y8950::descriptor = describe("ymfm.y8950", "ymfm Y8950", "1.1.0", Y8950::support);
+const vgm_core_descriptor_v1 Y8950::descriptor = describe("ymfm.y8950", "ymfm Y8950", "1.2.0", Y8950::support);
 template <>
-const vgm_core_descriptor_v1 Opl3::descriptor = describe("ymfm.opl3", "ymfm YMF262", "1.1.0", Opl3::support);
+const vgm_core_descriptor_v1 Opl3::descriptor = describe("ymfm.opl3", "ymfm YMF262", "1.2.0", Opl3::support);
 template <>
-const vgm_core_descriptor_v1 Opl4::descriptor = describe("ymfm.opl4", "ymfm YMF278B", "1.1.0", Opl4::support);
+const vgm_core_descriptor_v1 Opl4::descriptor = describe("ymfm.opl4", "ymfm YMF278B", "1.2.0", Opl4::support);
 } // namespace
 Status add_yamaha(Registry& r) {
     for (auto entry : {Native<Opm>::entry, Native<Opn>::entry, Native<Opna>::entry, Native<Opnb>::entry,

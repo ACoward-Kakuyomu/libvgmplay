@@ -17,7 +17,7 @@ struct Bsmt2000 {
                                                        1,
                                                        "pinmame.bsmt2000",
                                                        "PinMAME BSMT2000 PCM",
-                                                       "1.0.0",
+                                                       "1.2.0",
                                                        "17c0a07b4031d645e5454423595dcbdfb5ee7da1",
                                                        "BSD-3-Clause",
                                                        &support};
@@ -44,6 +44,7 @@ struct Bsmt2000 {
     int depth{};
     bool right_written{};
     float l{}, r{};
+    std::array<std::array<float, 2>, 12> held{};
     // Allocate only pages reached by a transfer. -1 distinguishes holes from valid silence.
     static constexpr unsigned page = 4096;
     std::vector<std::vector<int16_t>> rom;
@@ -54,6 +55,7 @@ struct Bsmt2000 {
         depth = 0;
         remaining = layouts[mode].period;
         l = r = 0;
+        held = {};
     }
     void reset() {
         rom.clear();
@@ -118,6 +120,7 @@ struct Bsmt2000 {
     void update() {
         int64_t mix_l = 0, mix_r = 0;
         int modulator = 0;
+        held = {};
         for (unsigned i = 0; i < layouts[mode].count; ++i) {
             // The modulator is read before voice 0, even if it is inaudible.
             const unsigned n = depth && i < 2 ? 1 - i : i;
@@ -130,6 +133,7 @@ struct Bsmt2000 {
                 const int pcm = read(reg[bank], pos);
                 mix_l += int64_t(pcm) * lv;
                 mix_r += int64_t(pcm) * rv;
+                held[n] = {float(pcm * lv) / 2147483648.f, float(pcm * rv) / 2147483648.f};
                 if (n == 1)
                     modulator = pcm;
             }
@@ -155,11 +159,16 @@ struct Bsmt2000 {
         }
         remaining -= clocks;
     }
-    void sample(float* out) {
+    static constexpr unsigned peak_voices = 12;
+    void sample(float* out, float (*peaks)[2] = nullptr) {
         integrate(divider);
         elapsed = 0;
         out[0] = l;
         out[1] = r;
+        if (peaks)
+            for (unsigned i = 0; i < layouts[mode].count; ++i)
+                for (unsigned b = 0; b < channels; ++b)
+                    peaks[i][b] = std::max(peaks[i][b], std::abs(held[i][b]));
     }
 };
 } // namespace

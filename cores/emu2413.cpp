@@ -15,7 +15,7 @@ struct Emu2413 : OpllVoices {
         2,
         "emu2413",
         "emu2413 YM2413",
-        "1.0.0",
+        "1.2.0",
         "cfcf0386c8bc1eba283cd032c5e27e75ee10d94d",
         "MIT",
         variants};
@@ -60,14 +60,22 @@ struct Emu2413 : OpllVoices {
         auto* r = chip->reg;
         describe_opll(i, r[14], r[16 + i], r[32 + i], r[48 + i], clock, s);
     }
-    void sample(float* out) {
+    static constexpr unsigned peak_voices = 9;
+    void sample(float* out, float (*peaks)[1] = nullptr) {
         int sample = OPLL_calc(chip.get());
-        if (muted) {
+        if (muted || peaks) {
             // Keep all feedback and noise updates. Remove both roles of each physical channel.
             constexpr unsigned ids[]{0,1,2,3,4,5,6,7,8,6,7,7,8,8};
-            for (unsigned i = 0; i < 14; ++i)
+            int signal[9]{};
+            for (unsigned i = 0; i < 14; ++i) {
                 if (muted & (1u << ids[i]))
                     sample -= chip->ch_out[i];
+                else if (peaks)
+                    signal[ids[i]] += chip->ch_out[i];
+            }
+            if (peaks)
+                for (unsigned i = 0; i < voice_count(); ++i)
+                    peaks[i][0] = std::max(peaks[i][0], std::abs(float(signal[i])) / 32768);
         }
         *out = int16_t(sample) / 32768.f;
     }

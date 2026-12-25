@@ -59,8 +59,9 @@ enum {
     VGM_VARIANT_VRC7 = 1, VGM_VARIANT_YM3438 = 1, VGM_VARIANT_YM2610B = 1,
     VGM_VARIANT_YM2149 = 1, VGM_VARIANT_NES_FDS = 1, VGM_VARIANT_SCC_PLUS = 1,
     VGM_VARIANT_C140_SYSTEM2 = 0, VGM_VARIANT_C140_SYSTEM21 = 1,
-    VGM_VARIANT_ASIC219 = 2, VGM_VARIANT_ES5506 = 1,
+    VGM_VARIANT_ASIC219 = 2, VGM_VARIANT_ES5506 = 1, VGM_VARIANT_UPD7759_SLAVE = 1,
     VGM_VARIANT_AY8912 = 0x101, VGM_VARIANT_AY8913 = 0x102, VGM_VARIANT_AY8930 = 0x103,
+    VGM_VARIANT_AY8914 = 0x104,
     VGM_VARIANT_YM3439 = 0x111, VGM_VARIANT_YMZ284 = 0x112, VGM_VARIANT_YMZ294 = 0x113
 };
 
@@ -125,6 +126,30 @@ typedef struct vgm_voice_state_v1 {
     uint64_t sample_position;
     uint32_t pan_mask, level;
 } vgm_voice_state_v1;
+/* Optional Voice Peak 1.0. Independent of VGM_VOICE_LEVEL. */
+#define VGM_EXT_VOICE_PEAK UINT32_C(5)
+enum { VGM_PEAK_DIRECT = 0, VGM_PEAK_DRY_ONLY = 1 };
+enum { VGM_PEAK_DISABLED = 0, VGM_PEAK_EMPTY = 1, VGM_PEAK_VALID = 2, VGM_PEAK_UNAVAILABLE = 3 };
+enum { VGM_PEAK_SKIPPED_FIRST = 1 };
+typedef struct vgm_peak_info_v1 {
+    uint32_t struct_size, voice_id, path, bus_mask;
+    uint32_t channel_roles[VGM_MAX_CHANNELS];
+    const char *name; /* Borrowed until instance destruction. */
+} vgm_peak_info_v1;
+typedef struct vgm_voice_peak_v1 {
+    uint32_t struct_size, state, flags, valid_mask;
+    uint64_t begin, end; /* Native frames [begin,end), including lookahead. */
+    float peak[VGM_MAX_CHANNELS];
+} vgm_voice_peak_v1;
+/* Disabled initially. Reset preserves enable, clears the interval. Reads never clear. */
+typedef struct vgm_peak_api_v1 {
+    uint32_t struct_size, major, minor, reserved;
+    vgm_status (VGM_CALL *count)(vgm_instance *, uint32_t *count);
+    vgm_status (VGM_CALL *info)(vgm_instance *, uint32_t index, vgm_peak_info_v1 *);
+    vgm_status (VGM_CALL *enable)(vgm_instance *, uint32_t enabled);
+    vgm_status (VGM_CALL *read)(vgm_instance *, uint32_t voice_id, vgm_voice_peak_v1 *);
+    vgm_status (VGM_CALL *clear)(vgm_instance *);
+} vgm_peak_api_v1;
 /* Optional PCM observation. Positions and lengths are decoded samples. */
 #define VGM_EXT_PCM_VOICE UINT32_C(4)
 enum {

@@ -14,7 +14,7 @@ Static builds use several archives. Linking another version of zlib or libsample
 - MSM5205 starts silent, then normally repeats the latch. Above 1 MHz through 2 MHz it averages two clocks. For certain direct PC Engine logs, the default compatibility mode decodes on each DATA write. Logs expecting a FIFO may differ. MSM6585 is unsupported.
 - MSM5232 fixes capacitance at 1 µF and approximates noise, pin mixing and external volume. External envelopes, 10–1A and 20–23 are unsupported. Built-in compatibility mode handles decay retriggers and pitch 5F.
 - BSMT2000 supports PCM only. Both modes diagnose compressed voices because coefficient provenance and redistribution terms are unresolved. DSP timing and hardware waveforms remain unverified.
-- ICS2115 shares its 8-bit envelope endpoint rule with other formats and uses a fixed rate, changing output. Hardware checks remain for 8-bit and μ-law loop interpolation, envelope reflection and pan. DRAM, DMA, MIDI and CPU interrupts are excluded.
+- ICS2115 shares its 8-bit envelope endpoint rule with other formats and uses a fixed rate, changing output. The bidirectional volume envelope reflects the value without flipping direction, as in the upstream implementation, and may stay near the endpoint. Hardware checks remain for 8-bit and μ-law loop interpolation, envelope reflection and pan. DRAM, DMA, MIDI and CPU interrupts are excluded.
 
 The implicit destination for bank 08 and final specification status remain unconfirmed.
 
@@ -37,7 +37,7 @@ Complete C140-family and MultiPCM samples qualify. RF5C68/164 lack a known end. 
 | Core selection | Specify external cores explicitly. An explicit failure stops selection. See [selection](render.en.md). |
 | YM2413 and VRC7 | Original MIT presets differ from hardware. Custom banks lack chip metadata. Length cannot detect every mix-up or corruption. See [patches](player-guide.en.md). Only emu2413 supports VRC7. |
 | Output | Band-limited SRC is the default. YM3438 has dedicated DAC handling. |
-| Voice and duration | Twenty-one cores expose [Voice](player-api.en.md) state. Four also support muting. Base Hz can differ from measured pitch. OPL and OPLL percussion use three groups. Account for buffered audio and NES filter history. Cumulative DAC stream limits apply even to unlimited playback. |
+| Voice and duration | Twenty-five cores expose [Voice](player-api.en.md) state. Four also support muting. Base Hz can differ from measured pitch. OPL and OPLL percussion use three groups. Account for buffered audio and NES filter history. Cumulative DAC stream limits apply even to unlimited playback. |
 
 ## Chip-specific behavior
 

@@ -31,21 +31,24 @@ Result<Step> Scheduler::next(Time horizon) {
     auto after = add_time(due_, Time{cmd.wait});
     if (!after)
         return Diagnostic{ErrorCode::overflow, "playback tick overflow", cmd.source, {}};
-    same_ = cmd.wait ? 0 : same_ + 1;
+    const auto previous = now_;
     now_ = due_;
-    due_ = *after;
+    auto reject = [&](Diagnostic error) {
+        now_ = previous;
+        return error;
+    };
     Step step{now_, {}};
     if (auto* w = std::get_if<Write>(&cmd.payload))
         step.write = TypedOperation{now_, cmd.source, w->chip, w->variant, w->reg};
     if (auto* b = std::get_if<Block>(&cmd.payload))
         if (auto error = block(cmd, *b, step))
-            return *error;
+            return reject(std::move(*error));
     if (auto* t = std::get_if<Transfer>(&cmd.payload)) {
         auto source = std::span(banks_[t->type & 127].bytes);
         constexpr uint64_t size = 1u << 24;
         if (t->from > source.size() || t->length > source.size() - t->from || t->length > size - t->to)
-            return Diagnostic{ErrorCode::invalid_input, "PCM RAM transfer out of range", cmd.source, t->chip,
-                              cmd.opcode};
+            return reject(Diagnostic{ErrorCode::invalid_input, "PCM RAM transfer out of range", cmd.source, t->chip,
+                              cmd.opcode});
         MemoryWrite write{MemoryRegion::ram, 0, size, t->to,
                           std::as_bytes(source.subspan(t->from, t->length))};
         step.write = TypedOperation{now_, cmd.source, *t->chip, t->variant, write};
@@ -54,21 +57,23 @@ Result<Step> Scheduler::next(Time horizon) {
         const auto& data = banks_[0].bytes;
         if (cmd.opcode >= 0x90 && cmd.opcode <= 0x95) {
             if (auto error = control(cmd, *s))
-                return *error;
+                return reject(std::move(*error));
         } else if (cmd.opcode == 0xe0) {
             if (s->start > data.size())
-                return Diagnostic{ErrorCode::invalid_input, "DAC seek outside bank", cmd.source, s->chip,
-                                  cmd.opcode};
+                return reject(Diagnostic{ErrorCode::invalid_input, "DAC seek outside bank", cmd.source, s->chip,
+                                  cmd.opcode});
             dac_offset_ = s->start;
         } else {
             if (dac_offset_ >= data.size())
-                return Diagnostic{ErrorCode::invalid_input, "DAC read outside bank", cmd.source, s->chip,
-                                  cmd.opcode};
+                return reject(Diagnostic{ErrorCode::invalid_input, "DAC read outside bank", cmd.source, s->chip,
+                                  cmd.opcode});
             step.stream = true;
             step.write = TypedOperation{now_, cmd.source, *s->chip, s->variant,
                                         RegisterWrite{s->kind, 0, s->reg, data[dac_offset_++], 8}};
         }
     }
+    same_ = cmd.wait ? 0 : same_ + 1;
+    due_ = *after;
     ++index_;
     if (done() && song_.loop && (!remaining_ || *remaining_)) {
         repeated_ = true;

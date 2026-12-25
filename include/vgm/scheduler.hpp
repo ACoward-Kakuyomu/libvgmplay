@@ -25,6 +25,7 @@ class Scheduler {
     bool done() const { return index_ == song_.commands.size(); }
     // Advance cores to the returned time before applying its optional write.
     // The horizon is inclusive. Stream deadlines are merged internally.
+    // A returned memory view expires at the next call or scheduler destruction.
     Result<Step> next(Time horizon);
 
   private:
@@ -41,7 +42,7 @@ class Scheduler {
         uint32_t frequency{}, phase{};
         Time due{};
         uint8_t bank{}, step{}, base{};
-        size_t offset{}, count{}, remaining{};
+        size_t offset{}, count{}, remaining{}, loop_offset{}, loop_count{};
         bool reverse{}, loop{};
     };
     std::map<uint8_t, Dac> streams_;

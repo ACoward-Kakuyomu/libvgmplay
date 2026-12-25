@@ -5,6 +5,12 @@
 namespace vgm {
 ChipRequirement& Decoder::require(ChipKey key, uint64_t caps, size_t at) {
     auto id = static_cast<unsigned>(key.id);
+    if (key.instance && (key.id == ChipId::rf5c68 || key.id == ChipId::rf5c164 ||
+                         key.id == ChipId::pwm || key.id == ChipId::qsound)) {
+        if (mode == Mode::strict)
+            fail(at, "second instance of single chip");
+        warn(at, "unsupported second instance of single chip");
+    }
     auto& slot = index[id * 2 + key.instance];
     if (!slot) {
         uint32_t hz = 0;
@@ -71,9 +77,16 @@ void Decoder::extra(size_t p) {
                 song.chips[slot - 1].clock_hz = h.u32(q + 1);
                 if (id == unsigned(ChipId::multi_pcm))
                     second_multi_pcm_clock_at = q + 1;
+                if (id == unsigned(ChipId::k054539))
+                    second_k054539_clock_at = q + 1;
             } else {
                 if (shared_volume && (h.u8(q + 1) != 0 || !index[2 * id]))
                     fail(q, "invalid volume target in shared extra table");
+                if (h.u8(q + 1) & 0xfe) {
+                    if (mode == Mode::strict)
+                        fail(q + 1, "reserved extra volume flags");
+                    warn(q + 1, "ignored reserved extra volume flags");
+                }
                 auto vol = h.u16(q + 2);
                 append(song.metadata.volumes,
                        Volume{{ChipId(id), uint8_t(h.u8(q + 1) & 1)},
@@ -101,6 +114,8 @@ void Decoder::gd3(size_t p) {
         fail(p + 8, "odd GD3 length");
     p += 12;
     r.bytes(p, n);
+    if (n > budget / 4)
+        fail(p, "GD3 memory limit", ErrorCode::overflow);
     charge(budget, size_t(n) * 4, p);
     size_t stop = p + n;
     for (auto& field : song.metadata.gd3) {
@@ -136,6 +151,8 @@ void Decoder::gd3(size_t p) {
             }
         }
     }
+    if (stop != r.data.size())
+        warn(stop, "padding after GD3");
     if (p != stop) {
         if (mode == Mode::strict)
             fail(p, "unexpected GD3 fields");
@@ -188,7 +205,7 @@ void Decoder::header() {
     size_t ext = 0;
     if (v >= 0x170 && start >= 192 && r.u32(188)) {
         ext = r.relative(188);
-        if (ext >= start)
+        if (ext < 192 || ext >= start)
             fail(188, "extra header outside header");
     }
     // Bytes shared with extra header or event data read as zero.
@@ -243,6 +260,8 @@ void Decoder::header() {
                                    i == 37 || i == 39 || i == VGM_CHIP_MSM5205);
         bool second = dual && (raw & 0x40000000);
         auto hz = raw & ~((dual ? 0x40000000u : 0u) | (flag ? 0x80000000u : 0u));
+        if (!hz && mode == Mode::strict)
+            fail(offsets[i], "zero chip clock");
         if (flag && (raw >> 31) && i != 9 && i != 24 && i != 39 && (i != 0 || second))
             variants[i] = i == VGM_CHIP_SN76489 ? Variant(VGM_VARIANT_T6W28) : Variant::alternate;
         if (i == 18)
@@ -274,7 +293,8 @@ void Decoder::header() {
             }
             if (req.chip.id == ChipId::k054539 && req.clock_hz == 48000) {
                 req.clock_hz *= 384;
-                warn(0xa0, "K054539: treating 48000 as output rate; using 18432000 Hz input clock");
+                if (auto at = req.chip.instance ? second_k054539_clock_at : 0xa0)
+                    warn(at, "K054539: treating 48000 as output rate; using 18432000 Hz input clock");
             }
         }
     }

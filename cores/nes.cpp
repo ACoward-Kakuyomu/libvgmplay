@@ -13,7 +13,7 @@ struct Nes {
     static constexpr vgm_chip_support_v1 variants[]{support, {VGM_CHIP_NES_APU, VGM_VARIANT_NES_FDS, caps}};
     static constexpr vgm_core_descriptor_v1 descriptor{
         sizeof(vgm_core_descriptor_v1), 2,       "tetorica.nes",
-        "Tetorica NES APU / FDS",       "1.0.0", "cd57151d84d443e9e507c9ac0c63e47c723baeeb",
+        "Tetorica NES APU / FDS",       "1.0.1", "cd57151d84d443e9e507c9ac0c63e47c723baeeb",
         "Apache-2.0 AND MIT",           variants};
     static bool flags(uint64_t v) { return !v; }
     static bool accepts_clock(uint32_t hz) { return hz >= 1600000 && hz <= 1900000; }
@@ -73,7 +73,7 @@ struct Nes {
         native_nes_get_state(instance.get(), &data);
         s.valid_fields = VGM_VOICE_ACTIVE;
         s.active = (native_nes_active_mask(instance.get()) >> i) & 1;
-        if (i < 3) {
+        if (i < 3 && data.periods[i] > 7 && data.periods[i] <= 0x7ff) {
             s.frequency_hz = double(initial_clock) / ((i == 2 ? 32. : 16.) * (1. + data.periods[i]));
             s.valid_fields |= VGM_VOICE_FREQUENCY;
         }

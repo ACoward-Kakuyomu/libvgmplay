@@ -8,14 +8,13 @@ struct Ay {
     static constexpr uint64_t caps =
         VGM_CAP_REG8 | VGM_CAP_STEREO_MASK | VGM_CAP_STEREO | VGM_CAP_TIMING_SAMPLE;
     static constexpr vgm_chip_support_v1 support{VGM_CHIP_AY8910, 0, caps};
-    static constexpr uint32_t ay8914 = 0x104; // 0x100 + VGM type
     static constexpr vgm_chip_support_v1 variants[] = {
-        support, {VGM_CHIP_AY8910, VGM_VARIANT_YM2149, caps}, {VGM_CHIP_AY8910, ay8914, caps}};
+        support, {VGM_CHIP_AY8910, VGM_VARIANT_YM2149, caps}, {VGM_CHIP_AY8910, VGM_VARIANT_AY8914, caps}};
     static constexpr vgm_core_descriptor_v1 descriptor{sizeof(vgm_core_descriptor_v1),
                                                        3,
                                                        "emu2149",
                                                        "emu2149",
-                                                       "1.1.0",
+                                                       "1.2.0",
                                                        "02fc5f0b411c35e3d69cc7f161595b56b4fda4f2",
                                                        "MIT",
                                                        variants};
@@ -50,7 +49,7 @@ struct Ay {
                 return false;
             divider = 16;
         }
-        extended_envelope = variant == ay8914;
+        extended_envelope = variant == VGM_VARIANT_AY8914;
         PSG_setVolumeMode(chip.get(), variant == VGM_VARIANT_YM2149 ? 1 : 2);
         if (options & 128)
             initial_mask = 0x2d; // A left, B center, C right
@@ -86,7 +85,8 @@ struct Ay {
         PSG_writeReg(chip.get(), w.address, value);
         return true;
     }
-    void sample(float* out) {
+    static constexpr unsigned peak_voices = 3;
+    void sample(float* out, float (*peaks)[2] = nullptr) {
         PSG_calc(chip.get());
         out[0] = out[1] = 0;
         for (unsigned i = 0; i < 3; ++i) {
@@ -98,6 +98,11 @@ struct Ay {
                 out[0] += value;
             if (mask & (2u << (2 * i)))
                 out[1] += value;
+            if (peaks) {
+                for (unsigned b = 0; b < 2; ++b)
+                    if (mask & (1u << (2 * i + b)))
+                        peaks[i][b] = std::max(peaks[i][b], std::abs(value));
+            }
         }
     }
 };

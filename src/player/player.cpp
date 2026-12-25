@@ -472,8 +472,8 @@ vgm_status current(vgm_player& p, const vgm_player_pcm_state* t, vgm_player_pcm_
     return now.state.valid_fields & VGM_PCM_RANGE ? VGM_OK : VGM_UNSUPPORTED;
 }
 vgm_status read_range(vgm_player& p, const vgm_player_pcm_state* ticket, uint64_t offset, uint64_t count,
-                      int16_t* dst) {
-    if (!count || count > PTRDIFF_MAX / sizeof(int16_t) || !dst || offset > UINT64_MAX - count)
+                      int16_t* dst, uint64_t capacity) {
+    if (!count || count > PTRDIFF_MAX / sizeof(int16_t) || offset > UINT64_MAX - count)
         return VGM_INVALID_ARGUMENT;
     vgm_player_pcm_state now{};
     auto rc = current(p, ticket, now);
@@ -481,13 +481,21 @@ vgm_status read_range(vgm_player& p, const vgm_player_pcm_state* ticket, uint64_
         return rc;
     if ((now.state.valid_fields & VGM_PCM_COMPLETE) && offset + count > now.state.length)
         return VGM_INVALID_ARGUMENT;
+    if (capacity < count)
+        return VGM_OVERFLOW;
+    if (!dst)
+        return VGM_INVALID_ARGUMENT;
     return p.renderer->copy_samples(key(now.key), now.state.voice_id, offset, count, dst);
 }
-vgm_status VGM_CALL read_event(const vgm_player_pcm_state* ticket, uint64_t offset, uint64_t count, int16_t* dst) {
+vgm_status VGM_CALL read_event(const vgm_player_pcm_state* ticket, uint64_t offset, uint64_t count, int16_t* dst) noexcept try {
     // The borrowed ticket is only valid inside the synchronous notification.
     if (!fits(ticket) || !ticket->owner)
         return VGM_INVALID_ARGUMENT;
-    return read_range(*ticket->owner, ticket, offset, count, dst);
+    return read_range(*ticket->owner, ticket, offset, count, dst, count);
+} catch (const std::bad_alloc&) {
+    return VGM_OUT_OF_MEMORY;
+} catch (...) {
+    return VGM_CORE_ERROR;
 }
 vgm_status VGM_CALL copy_samples(vgm_player* p, const vgm_player_pcm_state* ticket, uint64_t offset,
                                  uint64_t count, int16_t* dst, uint64_t capacity, uint64_t* needed) {
@@ -495,9 +503,7 @@ vgm_status VGM_CALL copy_samples(vgm_player* p, const vgm_player_pcm_state* tick
         if (!needed || !count)
             return VGM_INVALID_ARGUMENT;
         *needed = count;
-        if (capacity < count)
-            return VGM_OVERFLOW;
-        return read_range(*p, ticket, offset, count, dst);
+        return read_range(*p, ticket, offset, count, dst, capacity);
     });
 }
 vgm_status VGM_CALL identify(vgm_player* p, const vgm_player_pcm_state* t, vgm_player_sample_key* out) {
@@ -522,6 +528,11 @@ vgm_status VGM_CALL identify(vgm_player* p, const vgm_player_pcm_state* t, vgm_p
 }
 void notify(void* data, const PlaybackEvent& e) noexcept {
     auto& p = *static_cast<vgm_player*>(data);
+    // Reset starts a new generation. Replay events then seed the counters without notifying.
+    if (p.pcm_observer && !e.operation)
+        for (auto& entry : p.monitored)
+            for (auto& seen : entry.second)
+                seen.trigger = seen.material = 0;
     if (p.pcm_observer && e.operation) {
         auto k = e.operation->chip;
         auto it = p.monitored.find(k);
@@ -825,13 +836,63 @@ vgm_status VGM_CALL wav(vgm_player* p, uint32_t format, vgm_player_sink fn, void
         return result(*p, std::move(err));
     });
 }
+vgm_status VGM_CALL peak_count(vgm_player* p, vgm_player_key k, uint32_t* n) {
+    return call(p, [&]() -> vgm_status {
+        if (!p->renderer || !valid(k) || !n)
+            return VGM_INVALID_ARGUMENT;
+        std::span<const vgm_peak_info_v1> list;
+        auto rc = p->renderer->peak_info(key(k), list);
+        if (rc == VGM_OK)
+            *n = uint32_t(list.size());
+        return rc;
+    });
+}
+vgm_status VGM_CALL peak_info(vgm_player* p, vgm_player_key k, uint32_t index, vgm_peak_info_v1* out) {
+    return call(p, [&]() -> vgm_status {
+        if (!p->renderer || !valid(k) || !fits(out))
+            return VGM_INVALID_ARGUMENT;
+        std::span<const vgm_peak_info_v1> list;
+        auto rc = p->renderer->peak_info(key(k), list);
+        if (rc != VGM_OK)
+            return rc;
+        if (index >= list.size())
+            return VGM_INVALID_ARGUMENT;
+        *out = list[index];
+        return VGM_OK;
+    });
+}
+vgm_status VGM_CALL enable_peaks(vgm_player* p, vgm_player_key k, uint32_t on) {
+    return call(p, [&] {
+        return p->renderer && valid(k) && on <= 1 ? p->renderer->enable_peaks(key(k), on != 0) : VGM_INVALID_ARGUMENT;
+    });
+}
+vgm_status VGM_CALL voice_peak(vgm_player* p, vgm_player_key k, uint32_t id, vgm_voice_peak_v1* out) {
+    return call(p, [&] {
+        return p->renderer && valid(k) && fits(out) ? p->renderer->voice_peak(key(k), id, *out) : VGM_INVALID_ARGUMENT;
+    });
+}
+vgm_status VGM_CALL clear_peaks(vgm_player* p, vgm_player_key k) {
+    return call(p, [&] { return p->renderer && valid(k) ? p->renderer->clear_peaks(key(k)) : VGM_INVALID_ARGUMENT; });
+}
+const vgm_player_peak_api_v1* VGM_CALL peak_api(uint32_t major, uint32_t minor) {
+    static constexpr vgm_player_peak_api_v1 table{
+        sizeof(table), 1, 0, 0, peak_count, peak_info, enable_peaks, voice_peak, clear_peaks};
+    return major == 1 && minor == 0 ? &table : nullptr;
+}
 constexpr vgm_player_api_v1 api{
     sizeof(vgm_player_api_v1), VGM_PLAYER_MAJOR, VGM_PLAYER_MINOR, create, destroy, defaults,
     add_standard, load, core_count, core, parse, info, chip, choose, initial_gain, required_bank, start,
     position, pull, seek, seconds, track, control, observe, voice_count, voice, voice_state, voice_control,
-    wav, warning_count, warning, last_error, volume, pitch, player_pcm_api};
-constexpr auto api_1_1 = [] {
+    wav, warning_count, warning, last_error, volume, pitch, player_pcm_api, peak_api};
+constexpr auto api_1_2 = [] {
     auto prefix = api;
+    prefix.struct_size = offsetof(vgm_player_api_v1, peaks);
+    prefix.minor = 2;
+    prefix.peaks = nullptr;
+    return prefix;
+}();
+constexpr auto api_1_1 = [] {
+    auto prefix = api_1_2;
     prefix.struct_size = offsetof(vgm_player_api_v1, pcm);
     prefix.minor = 1;
     prefix.pcm = nullptr;
@@ -853,5 +914,7 @@ extern "C" VGM_PLAYER_API const vgm_player_api_v1* VGM_CALL vgm_get_player_api(u
         return &api_1_0;
     if (minor == 1)
         return &api_1_1;
+    if (minor == 2)
+        return &api_1_2;
     return minor == VGM_PLAYER_MINOR ? &api : nullptr;
 }

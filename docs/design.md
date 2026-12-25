@@ -6,6 +6,8 @@ Player は合成済み PCM を pull で返す。機器出力とバッファ管�
 
 ## 収録ソース
 
+以下の `cmake/`、`generated/`、`assets/original/` はソースアーカイブ内のパスです。配布用バイナリの音色は `share/libvgmplay/instruments/original/` にあります。
+
 [固定版一覧](../third_party/manifest.toml) の files は対象部品に関連する収録パス。アダプタと第三者部分の条件は個々の表示と [通知](../THIRD_PARTY_NOTICES.md) を確認する。GoogleTest は試験専用で別途供給する。ビルドで必要な固定入力のハッシュは cmake/Inputs.cmake にある。出典、許諾、変更差分を確認してから依存を更新する。
 
 - generated/emu2413.c は固定版 emu2413.c の OPLL_TONE_NUM 定義から位相カウンタのコメント直前までをゼロ初期化の単一バンクに置換。符号付き左シフトを2倍の乗算に変更し、AM 位相を表長の64倍で剰余化している。

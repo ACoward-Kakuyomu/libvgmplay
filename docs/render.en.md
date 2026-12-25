@@ -52,7 +52,7 @@ In the default compatibility mode, automatic selection can silence unsupported c
 
 Only CLI builds use miniaudio. Disable devices with `-DVGM_ENABLE_AUDIO=OFF`. Platform backends are WASAPI, CoreAudio and ALSA. Opening a device fails explicitly without a dummy fallback.
 
-`play` accepts the rate, volume, loops, fade, limit, core, plugin and strict options from `render`. File output options are unavailable. Press p to pause or resume, b/f to move back/forward five seconds, r to restart and q to stop. Confirm with Enter on Unix terminals. Each run opens stereo f32 at the requested rate. miniaudio handles device-rate conversion.
+`play` accepts all `render` options except `-o` and `--format`, including volume, core, plugin, instrument and rhythm options. Press p to pause or resume, b/f to move back/forward five seconds, r to restart and q to stop. Confirm with Enter on Unix terminals. Each run opens stereo f32 at the requested rate. miniaudio handles device-rate conversion.
 
 The CLI main thread renders blocks of up to 512 frames into an 8192-frame single-producer/single-consumer queue. Position counts frames accepted by the callback, including audio still delayed in the device. It does not measure acoustic output. The callback consumes the queue and fills gaps with zeros. Count callbacks with shortages only before the end. After EOS, supply silence for three callbacks to cover the default two periods plus a margin. Some hardware may need longer.
 

@@ -19,7 +19,7 @@ struct Ics2115 {
                                                        1,
                                                        "mame.ics2115",
                                                        "MAME ICS2115",
-                                                       "1.0.0",
+                                                       "1.2.0",
                                                        "f34f02505e32c1993c6a782b6814232cbfc74e36",
                                                        "BSD-3-Clause",
                                                        &support};
@@ -85,6 +85,7 @@ struct Ics2115 {
     unsigned count{}, selected{}, reg{}, remaining{};
     std::vector<int16_t> rom;
     std::array<int, 2> held{}, first{};
+    std::array<std::array<int, 2>, 32> direct{}, half_direct{};
     bool half{};
 
     void reset() {
@@ -93,6 +94,7 @@ struct Ics2115 {
         count = remaining = 32;
         rom.clear();
         held = first = {};
+        direct = half_direct = {};
         half = false;
     }
     bool memory(const vgm_memory_v1& m) {
@@ -196,15 +198,18 @@ struct Ics2115 {
             return;
         remaining = count;
         held = {};
-        for (auto& v : std::span(voices).first(count)) {
+        direct = {};
+        for (unsigned i = 0; i < count; ++i) {
+            auto& v = voices[i];
             if (!v.on || (v.config & stop))
                 continue;
             const auto index = (v.level >> 14) & 4095;
             const int l = gain(index, 255 - v.pan), r = gain(index, v.pan);
             if (l || r) {
                 const auto data = waveform(v);
-                held[0] += (data * l) >> 15;
-                held[1] += (data * r) >> 15;
+                direct[i] = {(data * l) >> 15, (data * r) >> 15};
+                held[0] += direct[i][0];
+                held[1] += direct[i][1];
             }
             v.advance();
             v.envelope();
@@ -217,12 +222,25 @@ struct Ics2115 {
             half = true;
         }
     }
-    void sample(float* out) {
+    static constexpr unsigned peak_voices = 32;
+    void sample(float* out, float (*peaks)[2] = nullptr) {
         integrate(divider);
+        // Only the second slot can overwrite the first half of this sample.
+        const bool split = remaining == 1;
+        if (peaks && split)
+            half_direct = direct;
         slot();
         half = false;
         for (unsigned i = 0; i < channels; ++i)
             out[i] = float(first[i] + held[i]) / 65536;
+        if (peaks) {
+            const auto& prior = split ? half_direct : direct;
+            for (unsigned i = 0; i < peak_voices; ++i)
+                for (unsigned b = 0; b < channels; ++b) {
+                    const float value = float(prior[i][b] + direct[i][b]) / 65536;
+                    peaks[i][b] = std::max(peaks[i][b], std::abs(value));
+                }
+        }
     }
 };
 } // namespace

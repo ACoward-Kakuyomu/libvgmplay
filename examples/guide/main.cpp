@@ -161,6 +161,25 @@ void monitor(Player& p, uint64_t frame, Events& events) {
         std::cout << "Voice unavailable: " << e.what() << '\n';
     }
 
+    // Voice Peak can be present even if the Voice extension is absent.
+    struct Meter {
+        uint32_t id;
+        uint32_t valid{};
+        std::array<float, VGM_MAX_CHANNELS> maximum{};
+    };
+    std::vector<Meter> meters;
+    try {
+        auto count = p.peak_count(key);
+        for (uint32_t i = 0; i < count; ++i)
+            meters.push_back({p.peak_info(key, i).voice_id});
+        p.enable_peaks(key, true);
+    } catch (const vgm::PlayerError& e) {
+        if (e.diagnostic().status != VGM_UNSUPPORTED)
+            throw;
+        meters.clear();
+        std::cout << "Voice Peak unavailable\n";
+    }
+
     p.control(key, VGM_PLAYER_GAIN, 0.5);
     unsigned block = 0;
     std::array<float, 1024> master{}, track{};
@@ -168,6 +187,17 @@ void monitor(Player& p, uint64_t frame, Events& events) {
     float peak = 0;
     while (auto n = p.pull(master, taps)) {
         ++block;
+        for (auto& meter : meters) {
+            auto window = p.voice_peak(key, meter.id);
+            if (window.state != VGM_PEAK_VALID)
+                continue;
+            meter.valid |= window.valid_mask;
+            for (unsigned b = 0; b < VGM_MAX_CHANNELS; ++b)
+                if (window.valid_mask & (1u << b))
+                    meter.maximum[b] = std::max(meter.maximum[b], window.peak[b]);
+        }
+        if (!meters.empty())
+            p.clear_peaks(key); // One native interval for all voices, including lookahead.
         // Sample after the first pull so the initial register writes have run.
         if (block == 1) {
             for (auto id : state_ids) {
@@ -193,6 +223,13 @@ void monitor(Player& p, uint64_t frame, Events& events) {
             p.voice_control(key, *mutable_voice, VGM_PLAYER_MUTE, block == 5);
         for (size_t i = 0; i < n * 2; ++i)
             peak = std::max(peak, std::abs(track[i]));
+    }
+    for (const auto& meter : meters) {
+        if (!meter.valid)
+            std::cout << "voice peak " << meter.id << " unavailable\n";
+        for (unsigned b = 0; b < VGM_MAX_CHANNELS; ++b)
+            if (meter.valid & (1u << b))
+                std::cout << "voice peak " << meter.id << " bus " << b << " = " << meter.maximum[b] << '\n';
     }
     std::cout << "track peak " << peak << ", writes " << events.writes << ", replay "
               << events.replay << ", stream " << events.stream << ", last address "

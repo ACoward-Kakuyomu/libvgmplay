@@ -228,6 +228,7 @@ void Decoder::commands() {
     size_t count = 0;
     size_t ignored6258 = 0, first6258Warning = 0;
     for (size_t p = start; p < end;) {
+        opcode.reset();
         if (p == loop)
             song.loop = song.commands.size();
         if (song.commands.size() >= limits.commands || ++count > limits.same_tick)
@@ -279,6 +280,7 @@ void Decoder::commands() {
             song.ticks += cmd.wait;
         }
         if (op == 0x66) {
+            opcode.reset();
             if (loop) {
                 if (!song.loop)
                     fail(28, "loop not on command boundary");

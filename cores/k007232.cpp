@@ -16,7 +16,7 @@ struct K007232 {
                                                        1,
                                                        "mame.k007232",
                                                        "MAME K007232",
-                                                       "1.0.0",
+                                                       "1.2.0",
                                                        "f34f02505e32c1993c6a782b6814232cbfc74e36",
                                                        "BSD-3-Clause",
                                                        &support};
@@ -87,7 +87,8 @@ struct K007232 {
             throw std::out_of_range("missing K007232 ROM byte");
         return data;
     }
-    void sample(float* out) {
+    static constexpr unsigned peak_voices = 2;
+    void sample(float* out, float (*peaks)[2] = nullptr) {
         int left = 0, right = 0;
         for (unsigned i = 0; i < 2; ++i) {
             auto& v = voices[i];
@@ -117,8 +118,14 @@ struct K007232 {
                 continue;
             v.counter -= 32;
             int value = (read(v) & 127) - 64;
-            left += value * volume[2 * i];
-            right += value * volume[2 * i + 1];
+            const int dl = value * volume[2 * i];
+            const int dr = value * volume[2 * i + 1];
+            left += dl;
+            right += dr;
+            if (peaks) {
+                peaks[i][0] = std::max(peaks[i][0], std::abs(float(dl)) / 16384);
+                peaks[i][1] = std::max(peaks[i][1], std::abs(float(dr)) / 16384);
+            }
         }
         out[0] = float(left) / 16384;
         out[1] = float(right) / 16384;

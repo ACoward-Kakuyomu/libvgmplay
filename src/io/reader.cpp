@@ -48,10 +48,12 @@ std::vector<uint8_t> unpack(std::span<const uint8_t> input, const Limits& limits
         if (n > limits.decoded - result.size())
             fail(at, "gzip output limit", ErrorCode::overflow);
         if (result.size() + n > result.capacity()) {
-            const auto next = std::max(result.size() + n, std::min(limits.decoded, result.capacity() * 2));
+            const auto growth = std::min(result.capacity(), limits.decoded - result.capacity());
+            const auto next = std::max(result.size() + n, result.capacity() + growth);
             charge(budget, next, at);
             budget += result.capacity();
             result.reserve(next);
+            charge(budget, result.capacity() - next, at);
         }
         result.insert(result.end(), chunk.begin(), chunk.begin() + n);
         if (rc == Z_STREAM_END) {

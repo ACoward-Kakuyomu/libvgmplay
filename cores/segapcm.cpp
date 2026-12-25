@@ -15,7 +15,7 @@ struct SegaPcm {
                                                        1,
                                                        "mame.segapcm",
                                                        "MAME Sega 315-5218",
-                                                       "1.0.0",
+                                                       "1.2.0",
                                                        "f34f02505e32c1993c6a782b6814232cbfc74e36",
                                                        "BSD-3-Clause",
                                                        &support};
@@ -84,9 +84,11 @@ struct SegaPcm {
         }
         return true;
     }
-    void sample(float* out) {
+    static constexpr unsigned peak_voices = 16;
+    void sample(float* out, float (*peaks)[2] = nullptr) {
         int left = 0, right = 0;
-        for (auto& v : voices) {
+        for (unsigned id = 0; id < peak_voices; ++id) {
+            auto& v = voices[id];
             if (v.control & 1) {
                 v.addr &= 0xffff00;
                 continue;
@@ -100,8 +102,14 @@ struct SegaPcm {
             }
             auto bank = (v.control & mask) << shift;
             int value = int(rom.at((bank + (v.addr >> 8)) & 0x1fffff)) - 128;
-            left += value * int(v.left);
-            right += value * int(v.right);
+            const int dl = value * int(v.left);
+            const int dr = value * int(v.right);
+            left += dl;
+            right += dr;
+            if (peaks) {
+                peaks[id][0] = std::max(peaks[id][0], std::abs(float(dl)) / 32768);
+                peaks[id][1] = std::max(peaks[id][1], std::abs(float(dr)) / 32768);
+            }
             v.addr = (v.addr + v.step) & 0xffffff;
         }
         out[0] = float(left) / 32768.f;

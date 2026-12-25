@@ -15,7 +15,7 @@ struct Hudson {
                                                        1,
                                                        "mame.huc6280",
                                                        "MAME HuC6280",
-                                                       "1.1.0",
+                                                       "1.2.0",
                                                        "f34f02505e32c1993c6a782b6814232cbfc74e36",
                                                        "BSD-3-Clause",
                                                        &support};
@@ -36,7 +36,9 @@ struct Hudson {
     std::array<Voice, 8> voices{};
     std::array<int, 32> volume{};
     unsigned selected{}, master{}, depth{}, elapsed{};
-    int lfo{}, left{}, right{};
+    int lfo{};
+    static constexpr unsigned peak_voices = 6;
+    std::array<std::array<int, 2>, peak_voices> partial{};
     Hudson() {
         double gain = 65535. / 6 / 32;
         for (unsigned i = 0; i < 31; ++i) {
@@ -47,7 +49,8 @@ struct Hudson {
     void reset() {
         voices = {};
         selected = master = depth = elapsed = 0;
-        left = right = lfo = 0;
+        partial = {};
+        lfo = 0;
     }
     bool write(const vgm_write_v1& w) {
         if (w.kind != VGM_WRITE_REG || w.port)
@@ -159,16 +162,24 @@ struct Hudson {
                 if (!(c.control & 128))
                     continue;
                 int v = value(i, c);
-                left += v * gain(c, 4);
-                right += v * gain(c, 0);
+                partial[i][0] += v * gain(c, 4);
+                partial[i][1] += v * gain(c, 0);
             }
         }
     }
-    void sample(float* out) {
+    void sample(float* out, float (*peaks)[2] = nullptr) {
         integrate(divider);
-        out[0] = float(left) / (32768 * divider);
-        out[1] = float(right) / (32768 * divider);
-        left = right = 0;
+        for (unsigned bus = 0; bus < 2; ++bus) {
+            int total = 0;
+            for (unsigned i = 0; i < peak_voices; ++i) {
+                int value = partial[i][bus];
+                total += value;
+                if (peaks)
+                    peaks[i][bus] = std::max(peaks[i][bus], std::abs(float(value)) / (32768 * divider));
+            }
+            out[bus] = float(total) / (32768 * divider);
+        }
+        partial = {};
         elapsed = 0;
     }
 };

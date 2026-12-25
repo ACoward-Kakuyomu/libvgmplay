@@ -11,7 +11,7 @@ struct Swan {
                                                        1,
                                                        "tetorica.wonderswan",
                                                        "Tetorica WonderSwan",
-                                                       "1.0.0",
+                                                       "1.2.0",
                                                        "cd57151d84d443e9e507c9ac0c63e47c723baeeb",
                                                        "BSD-3-Clause",
                                                        &support};
@@ -41,13 +41,22 @@ struct Swan {
             return false;
         return true;
     }
-    void sample(float* out) {
+    static constexpr unsigned peak_voices = 4;
+    void sample(float* out, float (*peaks)[channels] = nullptr) {
         device.generate(out, out + 1, 1);
-        if ((output_control & 9) == 1) {
+        const bool speaker = (output_control & 9) == 1;
+        const unsigned shift = (output_control >> 1) & 3;
+        if (peaks)
+            for (unsigned i = 0; i < peak_voices; ++i) {
+                const unsigned l = device.voiceLeft(i), r = device.voiceRight(i);
+                const float mono = float(l + r) / (256u << shift);
+                peaks[i][0] = std::max(peaks[i][0], speaker ? mono : float(l) / 1024);
+                peaks[i][1] = std::max(peaks[i][1], speaker ? mono : float(r) / 1024);
+            }
+        if (speaker) {
             // The stereo path returns exact multiples of 1/1024. Recover both
             // DAC sums, then apply the speaker shift and 8-bit wrap.
             const unsigned sum = unsigned(out[0] * 1024) + unsigned(out[1] * 1024);
-            const unsigned shift = (output_control >> 1) & 3;
             out[0] = out[1] = ((sum >> shift) & 255) / 256.f;
         }
     }

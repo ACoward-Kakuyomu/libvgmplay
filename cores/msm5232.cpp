@@ -15,7 +15,7 @@ struct Msm5232 {
                                                        1,
                                                        "native.msm5232",
                                                        "MSM5232 with TA7630 gain",
-                                                       "1.0.0",
+                                                       "1.2.0",
                                                        "f34f02505e32c1993c6a782b6814232cbfc74e36",
                                                        "MIT AND BSD-3-Clause",
                                                        &support};
@@ -81,12 +81,14 @@ struct Msm5232 {
     unsigned elapsed{}, noise_phase{}, noise_edges{};
     uint32_t lfsr{};
     double sum{};
+    std::array<double, 8> partial{};
     void reset() {
         groups = {};
         voices = {};
         elapsed = noise_phase = noise_edges = 0;
         lfsr = 1;
         sum = 0;
+        partial = {};
     }
     bool write(const vgm_write_v1& w) {
         if (w.port || w.kind != VGM_WRITE_REG)
@@ -151,7 +153,9 @@ struct Msm5232 {
             }
             if (!g.enabled() || (!v.gate && v.level == 0))
                 continue;
-            sum += area * v.level * ta7630_gain[g.volume];
+            const double value = area * v.level * ta7630_gain[g.volume];
+            sum += value;
+            partial[i] += value;
             double f = v.charging ? attack[g.at] : decay[v.gate || g.sustain() ? g.dt : 0];
             if (clocks != divider)
                 f = std::pow(f, double(clocks) / divider);
@@ -167,10 +171,15 @@ struct Msm5232 {
         }
         elapsed = until;
     }
-    void sample(float* out) {
+    static constexpr unsigned peak_voices = 8;
+    void sample(float* out, float (*peaks)[1] = nullptr) {
         integrate(divider);
         out[0] = float(sum / (2 * divider * 32));
+        if (peaks)
+            for (unsigned i = 0; i < peak_voices; ++i)
+                peaks[i][0] = std::max(peaks[i][0], std::abs(float(partial[i] / (2 * divider * 32))));
         sum = 0;
+        partial = {};
         elapsed = 0;
         if (++noise_phase == 8) {
             noise_phase = 0;

@@ -71,6 +71,7 @@ Windows のモジュール名は vgm_level.dll、vgm_table.dll。macOS も CMake
 エラーより前に渡したPCMは取り消されないため、再試行では直前のadvanceを繰り返さず、reset後にホストが再生や出力の基点を作り直す。C++モジュールとC++ホストのコールバックは、境界で例外をstatusに変換する。
 
 外部モジュールは信頼済みの絶対パスで指定する。登録内容は vgmplay plugin inspect で確認できる。詳細は [CLI の使い方](render.md) を参照。
+
 ## 標準アダプタ
 
 `emu76489` は標準 variant のみ。VGM_CONFIG_CHIP_FLAGS の下位16ビットは feedback、
@@ -157,7 +158,7 @@ query_extension(instance, VGM_EXT_VOICE, 1, 0, &table) が VGM_OK の場合に�
 
 ## ABI 1.0 のレイアウト
 
-Windows x64、Linux x64、macOS ARM64 の既定アラインメント。値はバイト単位。各フィールドはヘッダの宣言順。vgm_status は符号付き32ビット、関数ポインタと不透明な vgm_instance へのポインタは8バイト。製品 1.0.0 以降、Plugin ABI と任意の Voice・OPLL 拡張は、それぞれ同一 major 内で既存の配置と意味を維持する。対応機種、観測精度、消音位置は保証対象外。
+Windows x64、Linux x64、macOS ARM64 の既定アラインメント。値はバイト単位。各フィールドはヘッダの宣言順。vgm_status は符号付き32ビット、関数ポインタと不透明な vgm_instance へのポインタは8バイト。Plugin ABI と任意の Voice・OPLL・PCM Voice（1.1.0-rc.1 で追加）・Voice Peak（1.1.0-rc.2 で追加）拡張は、それぞれ同一 major 内で既存の配置と意味を維持する。対応機種、観測精度、消音位置は保証対象外。
 
 | 型 | サイズ | 整列 | オフセット |
 |---|---:|---:|---|
@@ -174,39 +175,41 @@ Windows x64、Linux x64、macOS ARM64 の既定アラインメント。値はバ
 | vgm_voice_info_v1 | 32 | 8 | 0, 4, 8, 12, 16, 24 |
 | vgm_voice_state_v1 | 64 | 8 | 0, 4, 8, 24, 28, 32, 36, 40, 48, 56, 60 |
 | vgm_voice_api_v1 | 56 | 8 | 0, 4, 8, 12, 16, 24, 32, 40, 48 |
+| vgm_pcm_voice_state_v1 | 144 | 8 | 0, 4, 8, 12, 16, 80, 88, 96, 104, 112, 120, 128, 136 |
+| vgm_pcm_voice_api_v1 | 32 | 8 | 0, 4, 8, 12, 16, 24 |
 | vgm_opll_melody_api_v1 / vgm_opll_rhythm_api_v1 | 24 | 8 | 0, 4, 8, 12, 16 |
 
 ## T6W28
 
 mame.t6w28 は SN76489 の variant 2。CHIP_FLAGS は 0x00100006。REG8 と PORT を要求し、VGM_WRITE_PORT の address 0、8 bit、port 1 が 0x50、port 0 が 0x30。物理コアはステレオ1個、ネイティブレートは clock / 16。両側に既存の独立型外部コアを明示した場合は従来の instance ごとの契約を維持する。
 
-### K007232（0x2A）
+## K007232（0x2A）
 
 1.72 の 41 は REG8、94 ブロックは ROM 領域0。ポート0の番地10〜13（16進）は声0左右、声1左右の順で音量を設定する。14・15 は各声の128 KiB 単位のバンク番号。直接書込みと DAC stream とも REG8 に加え BANK 能力を要求する。1F に05・0Bを書くと対応する声を再発音する。標準コア mame.k007232 は clock/128、ステレオ。発音中にバンク番号が変わり、直後の最初の読出しが宣言済み ROM 内の未供給位置なら旧音だけを停止する。
 
-### K005289（0x2B）
+## K005289（0x2B）
 
 1.72 の 42 は PACKED 能力、VGM_WRITE_REG、port 0、幅12ビット。番地00/01は各声の音量・波形、02/03は周期のラッチ、04/05は次回の再ロード値を更新する。C3 は RAM 能力、VGM_REGION_RAM の領域0。転送の image_size は16ビット番地空間の65536で、実際の PROM には 0x000〜0x1FF の範囲で書き込む。標準コア mame.k005289 は音量が非ゼロの声が未供給位置を参照するとエラーを返す。PCM は clock/4、モノラル。
 
-### MSM5205（0x2C）
+## MSM5205（0x2C）
 
 VGM 1.72 の F0 bit 31 は MSM6585（variant 1、標準コア未対応）。MSM5205 は variant 0。CHIP_FLAGS は D7 の値をゼロでも必須指定し、bit 0〜1 の値 0/1/2/3 は順に /96、/48、/64、外部 VCK、bit 2 は0で3ビット、1で4ビット。上位ビットは予約。標準コア mame.msm5205 はモノラルの固定 PCM。入力 1 MHz 以下は等倍、1 MHz 超〜2 MHz は2クロック平均で入力の半分。2 MHz 超はホスト上限外。組込み版の PC Engine 向け DATA 同期は 互換処理で、外部 ABI には追加しない。
 
 REG8 能力、port 0、VGM_WRITE_REG。直接命令32の幅は4ビット、DAC stream は8ビットで1バイト1書込み。番地0は RESET、1は DATA、2は外部 VCK、4は分周、5はビット幅。DATA は書込み時の幅で保持し、立下りから6クロック後に取り込む。取込み前は直前の出力を保持し、境界に到達した時点で復号して次の PCM に反映する。初回 DATA 前は無音。
 
-### MSM5232（0x2D）
+## MSM5232（0x2D）
 
 F4 の単一クロックで両群を駆動する。標準 variant 0、REG8、port 0、VGM_WRITE_REG、幅8。43 の番地 bit 7 は instance。00〜07 は GF と PD、08・09 はアタック、0A・0B は減衰、0C・0D は群制御。GF=0 では PD を保持する。1E・1F は群別 TA7630P 音量（下位4ビット、既定15）。10〜1A と20〜23 は未対応。
 
 `native.msm5232` はモノラル、入力 /16、1 µF 固定。PD=00〜54 は音程、7F は近似ノイズ。組込み版の互換モードだけで減衰時の連続キーオンを再トリガし 5F をノイズに割り当てる。専用 ABI や追加オプションはない。revision は外部音量部分の MAME 固定版で、本体は自作 MIT。
 
-### BSMT2000（0x2E）
+## BSMT2000（0x2E）
 
 standard、F8 クロック、REG16 | ROM | STEREO | TIMING_SAMPLE。C9 の番地 bit 7 は instance。残り7ビットを port 0 の VGM_WRITE_REG に渡し、後続2バイトは BE16 を復元した数値で渡す。95 は VGM_REGION_ROM、region_id=0 の部分転送。64 KiB ごとのバンクをそのまま使う。SDK reset では ROM を再供給する。
 
 `pinmame.bsmt2000` は初期モード1。番地7F は上位バイト0、下位バイト0/1/5/6/7 で再初期化し ROM を保持。順に12/11/12/8/9声、内部周期998/1002/1016/772/832入力クロック。PCM 出力は常に入力 /128 の左右2本で、0 は左右同値。初回の右音量指定まで左音量を両側に使う。補間なし、rate 0800h で内部更新ごとに1バイト進む。0/1 では番地77で声1が声0を変調する。圧縮声、試験モード、未定義の特殊操作は VGM_UNSUPPORTED。
 
-### ICS2115（0x2F）
+## ICS2115（0x2F）
 
 standard、FC クロック、REG8 | ROM | STEREO | TIMING_SAMPLE。44 aa dd の aa bit 7 は instance。下位7ビットを port 0 の VGM_WRITE_REG の address とし、1 でレジスタ選択、2 で下位、3 で上位を順に即時反映する。ほかのポートは未対応。4F 下位は有効声数で剰余を取って声を選ぶ。96 は VGM_REGION_ROM、region_id=0 の部分転送。最大16 MiB、11 上位の下位4ビットで 1 MiB の窓を選ぶ。reset 後は再供給が必要。
 
@@ -217,3 +220,11 @@ standard、FC クロック、REG8 | ROM | STEREO | TIMING_SAMPLE。44 aa dd の 
 Plugin ABI 1.0 のテーブル長は変わらない。上記の write_memory は標準表用。内蔵旋律または任意旋律の転送には query_extension(instance, VGM_EXT_OPLL_MELODY, 1, 0, &table) を使用する。非対応なら VGM_UNSUPPORTED。成功時の vgm_opll_melody_api_v1 はプラグイン所有、インスタンスの生存中有効。major 1、reserved 0、1.0 の全長以上と load 非 NULL を要求する。create・reset の直後、通常の転送と排他的に load(instance, bytes, 120) を1回呼ぶ。データは呼出中のみ借用しコアがコピーする。音色番号1〜15の順に各8バイト。既知の他機種用表を拒否する。コアの license_spdx に外部音色は含めない。
 
 YM2413 のリズムには query_extension(instance, VGM_EXT_OPLL_RHYTHM, 1, 0, &table)（ID 3）を使う。vgm_opll_rhythm_api_v1 の版・寿命・検証は旋律と同じ。create / reset 後、旋律の転送前に load(instance, bytes, 24) を一度だけ呼ぶ。BD、HH/SD、TOM/CYM の順に各8バイト。部分転送・再設定は不可。reset で消去し、seek で再供給する。未供給で 0x0E bit 5 を立てると両組込みコアは VGM_UNSUPPORTED を返す。VRC7 にリズムは送らない。Player は有効なリズム拡張にだけ内蔵リズムを送る。拡張なしでも既知旋律の ROM 転送は可能。明示指定時に拡張がなければ失敗する。
+
+## 任意拡張 Voice Peak 1.0
+
+Voice と独立して実装できる。Voice が未対応でもピークのみを列挙してよい。各モードで ID を安定させ、結合声はバスごとに符号付きで合成してから絶対値を取る。無効な測定と値ゼロを区別する。[対応例と測定位置](player-api.md#voice-peak)を参照。
+
+Plugin 1.0 の query_extension で VGM_EXT_VOICE_PEAK（5）、major 1、minor 0 を照会する。vgm_peak_api_v1 の count、info、enable、read、clear は [Player 側](player-reference.md) のハンドルとキーを instance に置き換えた形。表と名称はインスタンス生存中有効。既存 Voice と同じ声は同じ ID を使う。測定経路は VGM_PEAK_DIRECT、共用効果を除く直達音のみなら VGM_PEAK_DRY_ONLY。バス順・役割は get_pcm_format に合わせる。
+
+reset で有効設定を維持し区間をゼロから再開する。end は emit 済みの標本数。無効時は begin = end。clear や有効化時の端数クロックは次の完成標本に含める。復元不能で最初の1標本を除外した場合だけ begin を1進めて VGM_PEAK_SKIPPED_FIRST を付ける。空・無効・分離不能は valid_mask = 0。有効値は有限かつ非負で bus_mask の範囲内。観測のためにコアを二重に進めない。

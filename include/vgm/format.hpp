@@ -79,6 +79,7 @@ struct Song {
     uint64_t ticks{}, loop_ticks{};
     size_t same_tick_limit{};
     uint64_t stream_write_limit{};
+    size_t rom_scratch{};
     std::array<size_t, 9> bank_sizes{}, block_counts{};
 };
 Result<Song> probe(std::span<const uint8_t> input, Mode mode = Mode::strict, const Limits& limits = {});

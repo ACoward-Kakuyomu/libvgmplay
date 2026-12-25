@@ -20,7 +20,7 @@ struct Msm5205 {
                                                        1,
                                                        "mame.msm5205",
                                                        "MAME MSM5205",
-                                                       "1.0.0",
+                                                       "1.2.0",
                                                        "f34f02505e32c1993c6a782b6814232cbfc74e36",
                                                        "BSD-3-Clause",
                                                        &support};
@@ -98,9 +98,12 @@ struct Msm5205 {
             }
         }
     }
-    void sample(float* out) {
+    static constexpr unsigned peak_voices = 1;
+    void sample(float* out, float (*peaks)[1] = nullptr) {
         integrate(divider);
         out[0] = float(sum) / float(4096 * divider);
+        if (peaks)
+            peaks[0][0] = std::max(peaks[0][0], std::abs(out[0]));
         elapsed = 0;
         sum = 0;
     }

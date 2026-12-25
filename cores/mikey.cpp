@@ -11,7 +11,7 @@ struct Mikey {
     static constexpr vgm_chip_support_v1 support{
         VGM_CHIP_MIKEY, 0, VGM_CAP_REG8 | VGM_CAP_STEREO | VGM_CAP_TIMING_SAMPLE};
     static constexpr vgm_core_descriptor_v1 descriptor{
-        sizeof(vgm_core_descriptor_v1), 1, "laoo.mikey", "Atari Lynx Mikey", "1.0.0",
+        sizeof(vgm_core_descriptor_v1), 1, "laoo.mikey", "Atari Lynx Mikey", "1.2.0",
         "d21ebe41f7ee5f085b312d036556ff0b735ac9f1", "MIT", &support};
     static bool flags(uint64_t v) { return !v; }
     static bool accepts_clock(uint32_t hz) { return hz <= 16000000; }
@@ -137,14 +137,20 @@ struct Mikey {
                 break;
     }
 
-    void sample(float* out) {
+    static constexpr unsigned peak_voices = 4;
+    void sample(float* out, float (*peaks)[2] = nullptr) {
         int left = 0, right = 0;
         for (unsigned i = 0; i < 4; ++i) {
             const auto& v = voices[i];
+            int l = left, r = right;
             if (!(stereo & (16u << i)))
                 left += v.output * ((pan & (16u << i)) ? int(v.attenuation >> 4) : 15);
             if (!(stereo & (1u << i)))
                 right += v.output * ((pan & (1u << i)) ? int(v.attenuation & 15) : 15);
+            if (peaks) {
+                peaks[i][0] = std::max(peaks[i][0], std::abs(float(left - l)) / 8192);
+                peaks[i][1] = std::max(peaks[i][1], std::abs(float(right - r)) / 8192);
+            }
         }
         out[0] = float(left) / 8192;
         out[1] = float(right) / 8192;

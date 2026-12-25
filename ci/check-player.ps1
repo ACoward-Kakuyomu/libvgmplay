@@ -48,6 +48,8 @@ if ($IsWindows) {
     $lib = "$Prefix/bin/vgmplay.dll"
     $symbols = dumpbin /exports $lib | Select-String '^\s*\d+\s+[\dA-F]+\s+[\dA-F]+\s+(\S+)' |
         ForEach-Object { $_.Matches[0].Groups[1].Value }
+    $localDll = "$work/player/vgmplay.dll"
+    if ((Get-FileHash $localDll).Hash -ne (Get-FileHash $lib).Hash) { throw 'Player example DLL mismatch' }
     $deps = dumpbin /dependents $lib
     $linked = dumpbin /dependents $Shared
     $standalone = dumpbin /dependents $Static
@@ -81,15 +83,12 @@ foreach ($kind in 'static','shared') {
     $cache = "$work/player/cache_$kind"
     if ($IsWindows) {
         $cache += '.exe'
-        if ($kind -eq 'shared') {
-            Copy-Item -LiteralPath $cache -Destination "$Prefix/bin/" -Force
-            $cache = "$Prefix/bin/cache_shared.exe"
-        }
     }
     $report = & $cache "cache-$kind"
     if ($report -notcontains 'reused 400 external 480 manual 440 Hz' -or
         $report -notcontains 'unknown, analyses 1') { throw "PCM cache example failed for $kind" }
 }
+$consumerDll = if ($IsWindows) { $localDll } else { $lib }
 $expected = $null
 foreach ($inputPath in 'tone.vgm','tone.vgz') {
     foreach ($cli in $Shared,$Static) {
@@ -102,14 +101,10 @@ foreach ($inputPath in 'tone.vgm','tone.vgz') {
     }
     foreach ($name in 'c_static','cpp_static','c_shared','cpp_shared') {
         $arguments = @($inputPath,"$name.raw")
-        if ($name -eq 'cpp_shared') { $arguments += $lib }
+        if ($name -eq 'cpp_shared') { $arguments += $consumerDll }
         $program = "$work/player/$name"
         if ($IsWindows) {
             $program += '.exe'
-            if ($name -like '*_shared') {
-                Copy-Item -LiteralPath $program -Destination "$Prefix/bin/" -Force
-                $program = "$Prefix/bin/$name.exe"
-            }
         }
         & $program @arguments
         if ([Convert]::ToBase64String([IO.File]::ReadAllBytes("$work/$name.raw")) -cne $expected) {
@@ -117,4 +112,4 @@ foreach ($inputPath in 'tone.vgm','tone.vgz') {
         }
     }
 }
-'Player API 1.2, relocated Shared/Static C11, C++20 and CLI PCM and seek passed'
+'Player API 1.3, relocated Shared/Static C11, C++20 and CLI PCM and seek passed'

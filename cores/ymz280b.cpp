@@ -15,7 +15,7 @@ struct Ymz {
                                                        1,
                                                        "mame.ymz280b",
                                                        "MAME YMZ280B",
-                                                       "1.0.0",
+                                                       "1.2.0",
                                                        "f34f02505e32c1993c6a782b6814232cbfc74e36",
                                                        "BSD-3-Clause",
                                                        &support};
@@ -23,7 +23,7 @@ struct Ymz {
     struct Voice {
         std::array<unsigned, 4> address{}; // nibble offsets: start, loop start, loop end, stop
         unsigned position{}, pitch{}, mode{}, phase = 512;
-        bool key{}, playing{}, loop{}, saved{};
+        bool key{}, playing{}, loop{}, saved{}, pending{};
         int level{}, pan{}, prev{}, curr{}, signal{}, step = 127, loop_signal{}, loop_step = 127;
     };
     std::array<Voice, 8> voices;
@@ -37,9 +37,23 @@ struct Ymz {
     bool memory(const vgm_memory_v1& m) {
         if (m.region_kind != VGM_REGION_ROM || m.region_id || m.image_size > 0x1000000)
             return false;
-        rom.resize(size_t(m.image_size));
+        if (m.image_size > rom.size())
+            rom.resize(size_t(m.image_size));
         if (m.byte_count)
             std::copy_n(m.bytes, size_t(m.byte_count), rom.data() + m.address);
+        return true;
+    }
+    bool enable(Voice& v) {
+        const auto& [start, begin, end, stop] = v.address;
+        if (start >= stop || stop > 2 * rom.size() || (v.loop && (begin >= end || end > stop)))
+            return false;
+        if (v.pending) {
+            v.position = start;
+            v.signal = v.loop_signal = 0;
+            v.step = v.loop_step = 127;
+            v.saved = v.pending = false;
+        }
+        v.playing = true;
         return true;
     }
     bool write(const vgm_write_v1& w) {
@@ -54,8 +68,12 @@ struct Ymz {
         if (a == 255) {
             bool on = (d & 128) != 0;
             if (enabled != on)
-                for (auto& v : voices)
-                    v.playing = on && v.key && v.loop;
+                for (auto& v : voices) {
+                    if (!on || !v.key || !v.loop)
+                        v.playing = false;
+                    else if (!enable(v))
+                        return false;
+                }
             enabled = on;
             return true;
         }
@@ -77,15 +95,10 @@ struct Ymz {
                 if (d & 96)
                     v.mode = (d >> 5) & 3;
                 bool key = (d & 128) && (d & 96);
-                if (key && !v.key && enabled) {
-                    const auto& [start, begin, end, stop] = v.address;
-                    if (start >= stop || stop > 2 * rom.size() || (v.loop && (begin >= end || end > stop)))
+                if (key && !v.key) {
+                    v.pending = true;
+                    if (enabled && !enable(v))
                         return false;
-                    v.playing = true;
-                    v.position = start;
-                    v.signal = v.loop_signal = 0;
-                    v.step = v.loop_step = 127;
-                    v.saved = false;
                 } else if (!key)
                     v.playing = false;
                 v.key = key;
@@ -101,8 +114,12 @@ struct Ymz {
         return true;
     }
     int next(Voice& v) {
-        if (!v.playing)
+        const unsigned width = v.mode == 3 ? 4 : v.mode == 2 ? 2 : 1;
+        const auto limit = std::min<size_t>(v.address[3], 2 * rom.size());
+        if (!v.playing || v.position >= limit || width > limit - v.position) {
+            v.playing = false;
             return v.curr * 15 / 16;
+        }
         auto pos = v.position / 2;
         int value = rom.at(pos);
         if (v.mode == 1) {
@@ -116,7 +133,7 @@ struct Ymz {
             value = int8_t(value) * 256;
         else
             value = int16_t(value + 256 * rom.at(pos + 1));
-        v.position += 1u << (v.mode - 1);
+        v.position += width;
         if (v.loop) {
             if (!v.saved && v.position == v.address[1]) {
                 v.loop_signal = v.signal;
@@ -133,9 +150,11 @@ struct Ymz {
             v.playing = false;
         return value;
     }
-    void sample(float* out) {
+    static constexpr unsigned peak_voices = 8;
+    void sample(float* out, float (*peaks)[2] = nullptr) {
         int left = 0, right = 0;
-        for (auto& v : voices) {
+        for (unsigned id = 0; id < peak_voices; ++id) {
+            auto& v = voices[id];
             if (!v.playing && !v.curr && !v.prev) {
                 v.phase = 512;
                 continue;
@@ -148,8 +167,14 @@ struct Ymz {
             int value = (v.prev * (512 - int(v.phase)) + v.curr * int(v.phase)) >> 9;
             int l = v.pan <= 8 ? v.level : v.level * (15 - v.pan) / 7;
             int r = v.pan >= 8 ? v.level : v.level * std::max(v.pan - 1, 0) / 7;
-            left += value * l / 2;
-            right += value * r / 2;
+            const int dl = value * l / 2;
+            const int dr = value * r / 2;
+            left += dl;
+            right += dr;
+            if (peaks) {
+                peaks[id][0] = std::max(peaks[id][0], std::abs(float(dl)) / 8388608);
+                peaks[id][1] = std::max(peaks[id][1], std::abs(float(dr)) / 8388608);
+            }
             v.phase += (v.pitch & (v.mode == 1 ? 255u : 511u)) + 1;
         }
         out[0] = float(left) / 8388608;

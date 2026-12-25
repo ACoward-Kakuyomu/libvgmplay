@@ -115,6 +115,11 @@ struct Track {
     unsigned images{}, warned{}, ramp{};
     const vgm_voice_api_v1* voice_api{};
     const vgm_pcm_voice_api_v1* pcm_api{};
+    const vgm_peak_api_v1* peak_api{};
+    std::vector<vgm_peak_info_v1> peak_list;
+    bool measuring{};
+    uint64_t peak_begin{};
+    vgm_status peak_status{VGM_OK};
     std::vector<VoiceInfo> voices;
     Status apply_voices(ChipKey key) {
         bool solo = std::ranges::any_of(voices, &VoiceInfo::solo);
@@ -126,7 +131,7 @@ struct Track {
         }
         return {};
     }
-    bool new2{}, upd_slave{}, asic219{}, initialize_pokey{};
+    bool recording{}, new2{}, upd_slave{}, asic219{}, initialize_pokey{};
     const char* advance_error(const char* reason) const {
         if (std::string_view(core.factory.descriptor.core_id) == "tetorica.nes")
             return "NES advance failed (check DMC RAM supply)";
@@ -140,7 +145,7 @@ struct Track {
     bool custom_melody{}, default_rhythm{};
     Status restore(ChipKey key, const std::vector<uint8_t>& rhythm) {
         images = 0;
-        new2 = false;
+        recording = new2 = false;
         if (initialize_pokey) {
             vgm_write_v1 skctl{sizeof(skctl), VGM_WRITE_REG, 0, 15, 3, 8, 0, 0};
             if (core.factory.api->write(core.instance.get(), &skctl) != VGM_OK)
@@ -191,6 +196,13 @@ struct Track {
         auto a = w.address, v = w.value;
         bool start = (v & 0x80) && !(v & 1);
         bool keys = !(v & 0x80) && (v & 63);
+        if ((id == ChipId::ym2608 && w.port == 1) || id == ChipId::y8950) {
+            const unsigned control = id == ChipId::ym2608 ? 0 : 7;
+            if (a == control)
+                recording = (v & 0xe1) == 0x60;
+            else if (a == control + 8 && recording)
+                images |= 1;
+        }
         switch (id) {
         case ChipId::k053260:
             if (a == 0x28 && (v & 15))
@@ -335,8 +347,8 @@ struct Track {
                 current = target;
         }
         auto count = core.format.channels;
-        auto left = std::min(index, received - 1);
-        auto right = std::min(left + 1, received - 1);
+        auto left = converter ? 0 : std::min(index, received - 1);
+        auto right = converter ? 0 : std::min(left + 1, received - 1);
         auto modulus = rate * den;
         double fraction = double(phase) / double(modulus);
         for (unsigned ch = 0; ch < count; ch++) {
@@ -384,7 +396,7 @@ struct Renderer::State {
           master_gain(o.master_gain) {}
     OperationObserver observer{};
     void* user{};
-    bool replay{};
+    bool replay{}, peak_ready{true};
     uint64_t generation{};
     void update_mix() {
         bool solo = std::ranges::any_of(tracks, [](const auto& pair) { return pair.second.settings.solo; });
@@ -511,8 +523,14 @@ struct Renderer::State {
                 break;
         }
         for (auto& [key, s] : tracks) {
-            if (!s.advance({end}) || (end == ticks && frames && !s.received))
+            if (!s.advance({end}))
                 return Diagnostic{ErrorCode::core_failure, s.advance_error("invalid or missing native PCM"), {}, key};
+            // A complete song can be shorter than one native interval. The SRC already
+            // zero-extends the final partial interval. Give the linear path the same endpoint.
+            if (end == ticks && frames && !s.received && !s.converter) {
+                s.pcm.resize(s.core.format.channels);
+                s.received = 1;
+            }
             if (!s.convert(rate, end == ticks))
                 return Diagnostic{ErrorCode::core_failure, "sample rate conversion failed", {}, key};
         }
@@ -568,6 +586,7 @@ Status Renderer::seek(uint64_t frame) {
     ++s.generation;
     if (s.observer)
         s.observer(s.user, {nullptr, 0, false, true});
+    s.peak_ready = false;
     s.scheduler.emplace(s.source, s.repeats);
     s.elapsed = s.position = 0;
     s.peak = 0;
@@ -598,6 +617,13 @@ Status Renderer::seek(uint64_t frame) {
         if (auto* err = std::get_if<Diagnostic>(&result))
             return *err;
     }
+    for (auto& [key, t] : s.tracks) {
+        if (t.measuring) {
+            t.peak_status = t.peak_api->clear(t.core.instance.get());
+            t.peak_begin = t.expected;
+        }
+    }
+    s.peak_ready = true;
     s.peak = 0;
     return {};
 }
@@ -984,6 +1010,108 @@ Result<vgm_voice_state_v1> Renderer::voice_state(ChipKey key, uint32_t id) {
     return s;
 }
 uint64_t Renderer::playback_generation() const { return state->generation; }
+vgm_status Renderer::peak_info(ChipKey key, std::span<const vgm_peak_info_v1>& out) {
+    auto it = state->tracks.find(key);
+    if (it == state->tracks.end())
+        return VGM_INVALID_ARGUMENT;
+    auto& t = it->second;
+    if (!t.peak_api) {
+        const void* raw{};
+        auto rc = t.core.query_extension(VGM_EXT_VOICE_PEAK, 1, 0, &raw);
+        if (rc != VGM_OK)
+            return rc;
+        auto* a = static_cast<const vgm_peak_api_v1*>(raw);
+        if (a->struct_size < sizeof(*a) || a->major != 1 || a->reserved ||
+            !a->count || !a->info || !a->enable || !a->read || !a->clear)
+            return VGM_CORE_ERROR;
+        auto* v = t.core.instance.get();
+        uint32_t count{};
+        rc = a->count(v, &count);
+        if (rc != VGM_OK)
+            return rc;
+        std::vector<vgm_peak_info_v1> list;
+        auto& format = t.core.format;
+        for (uint32_t i = 0; i < count; ++i) {
+            vgm_peak_info_v1 info{};
+            info.struct_size = sizeof(info);
+            rc = a->info(v, i, &info);
+            if (rc != VGM_OK)
+                return rc;
+            if (info.struct_size < sizeof(info) || !info.name || !*info.name || info.path > VGM_PEAK_DRY_ONLY ||
+                !info.bus_mask || info.bus_mask >> format.channels ||
+                std::ranges::find(list, info.voice_id, &vgm_peak_info_v1::voice_id) != list.end())
+                return VGM_CORE_ERROR;
+            std::copy_n(format.channel_roles, format.channels, info.channel_roles);
+            list.push_back(info);
+        }
+        t.peak_list = std::move(list);
+        t.peak_api = a;
+    }
+    out = t.peak_list;
+    return VGM_OK;
+}
+vgm_status Renderer::enable_peaks(ChipKey key, bool enabled) {
+    std::span<const vgm_peak_info_v1> list;
+    auto rc = peak_info(key, list);
+    if (rc != VGM_OK)
+        return rc;
+    auto& t = state->tracks.at(key);
+    if (t.measuring == enabled)
+        return t.peak_status;
+    rc = t.peak_api->enable(t.core.instance.get(), enabled);
+    if (rc == VGM_OK) {
+        t.measuring = enabled;
+        t.peak_begin = t.expected;
+        t.peak_status = VGM_OK;
+    }
+    return rc;
+}
+vgm_status Renderer::clear_peaks(ChipKey key) {
+    std::span<const vgm_peak_info_v1> list;
+    auto rc = peak_info(key, list);
+    if (rc != VGM_OK)
+        return rc;
+    auto& t = state->tracks.at(key);
+    t.peak_begin = t.expected;
+    t.peak_status = t.peak_api->clear(t.core.instance.get());
+    return t.peak_status;
+}
+vgm_status Renderer::voice_peak(ChipKey key, uint32_t id, vgm_voice_peak_v1& out) {
+    std::span<const vgm_peak_info_v1> list;
+    auto rc = peak_info(key, list);
+    if (rc != VGM_OK)
+        return rc;
+    auto& t = state->tracks.at(key);
+    auto info = std::ranges::find(list, id, &vgm_peak_info_v1::voice_id);
+    if (info == list.end())
+        return VGM_INVALID_ARGUMENT;
+    if (!state->peak_ready)
+        return VGM_FAILED_INSTANCE;
+    if (t.peak_status != VGM_OK)
+        return t.peak_status;
+    vgm_voice_peak_v1 p{};
+    p.struct_size = sizeof(p);
+    rc = t.peak_api->read(t.core.instance.get(), id, &p);
+    if (rc != VGM_OK)
+        return rc;
+    // expected excludes the synthetic silence inserted for a sub-frame song.
+    if (p.struct_size < sizeof(p) || p.end != t.expected || p.begin > p.end ||
+        p.flags > VGM_PEAK_SKIPPED_FIRST || p.state > VGM_PEAK_UNAVAILABLE ||
+        (p.state == VGM_PEAK_DISABLED) == t.measuring ||
+        (!t.measuring && (p.begin != p.end || p.flags)) ||
+        (t.measuring && (p.begin < t.peak_begin || p.begin - t.peak_begin != p.flags ||
+                         (p.state == VGM_PEAK_EMPTY) != (p.begin == p.end))) ||
+        (p.state == VGM_PEAK_VALID) != (p.valid_mask != 0) || (p.valid_mask & ~info->bus_mask))
+        return VGM_CORE_ERROR;
+    for (unsigned i = 0; i < VGM_MAX_CHANNELS; ++i) {
+        if (!(p.valid_mask & (1u << i)))
+            p.peak[i] = 0;
+        else if (!std::isfinite(p.peak[i]) || p.peak[i] < 0)
+            return VGM_CORE_ERROR;
+    }
+    out = p;
+    return VGM_OK;
+}
 vgm_status Renderer::pcm_state(ChipKey key, uint32_t id, vgm_pcm_voice_state_v1& out) {
     auto it = state->tracks.find(key);
     if (it == state->tracks.end())
@@ -1006,6 +1134,7 @@ vgm_status Renderer::pcm_state(ChipKey key, uint32_t id, vgm_pcm_voice_state_v1&
         return VGM_INVALID_ARGUMENT;
     out = {};
     out.struct_size = sizeof(out);
+    out.voice.struct_size = sizeof(out.voice);
     auto rc = t.pcm_api->state(t.core.instance.get(), id, &out);
     if (rc != VGM_OK)
         return rc;
@@ -1014,6 +1143,7 @@ vgm_status Renderer::pcm_state(ChipKey key, uint32_t id, vgm_pcm_voice_state_v1&
         ((v.valid_fields & VGM_VOICE_ACTIVE) && v.active > 1) ||
         ((v.valid_fields & VGM_VOICE_KEY_ON) && v.key_on > 1) ||
         ((v.valid_fields & VGM_VOICE_PAN) && v.pan_mask > 3) ||
+        ((v.valid_fields & VGM_VOICE_FREQUENCY) && (!std::isfinite(v.frequency_hz) || v.frequency_hz < 0)) ||
         ((out.valid_fields & VGM_PCM_SPEED) && (!std::isfinite(out.speed) || out.speed < 0)) ||
         ((out.valid_fields & VGM_PCM_COMPLETE) &&
          (!(out.valid_fields & VGM_PCM_RANGE) || !out.length || out.length > UINT64_MAX - out.origin ||
@@ -1023,7 +1153,9 @@ vgm_status Renderer::pcm_state(ChipKey key, uint32_t id, vgm_pcm_voice_state_v1&
 }
 vgm_status Renderer::copy_samples(ChipKey key, uint32_t id, uint64_t offset, uint64_t count, int16_t* out) {
     auto it = state->tracks.find(key);
-    if (it == state->tracks.end() || !it->second.pcm_api)
+    if (!out || !count || count > PTRDIFF_MAX / sizeof(*out) || offset > UINT64_MAX - count ||
+        it == state->tracks.end() || !it->second.pcm_api ||
+        std::ranges::find(it->second.voices, id, &VoiceInfo::id) == it->second.voices.end())
         return VGM_INVALID_ARGUMENT;
     auto& t = it->second;
     return t.pcm_api->copy(t.core.instance.get(), id, offset, count, out);
@@ -1104,6 +1236,7 @@ Result<size_t> Renderer::pull(std::span<float> out, std::span<const TrackTap> ta
     if (out.size() < 2 || out.size() % 2)
         return Diagnostic{ErrorCode::invalid_input, "expected complete stereo frames", {}, {}};
     auto& s = *state;
+    s.peak_ready = false;
     auto need_samples = [](const auto& item) {
         const auto& t = item.second;
         return t.converter ? t.cursor == t.filtered.size() : t.received <= t.index + 1;
@@ -1153,6 +1286,7 @@ Result<size_t> Renderer::pull(std::span<float> out, std::span<const TrackTap> ta
         while (s.elapsed < s.ticks)
             if (auto error = s.fill())
                 return *error;
+    s.peak_ready = !s.replay;
     return n;
 }
 } // namespace vgm

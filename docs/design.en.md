@@ -6,6 +6,8 @@ Player returns mixed PCM on demand. The application manages buffers and devices.
 
 ## Included sources
 
+The `cmake/`, `generated/` and `assets/original/` paths below refer to the source archive. In binary packages, instruments are in `share/libvgmplay/instruments/original/`.
+
 The `files` arrays in the [component manifest](../third_party/manifest.toml) list the paths supplied for each component. Check individual notices and [third-party terms](../THIRD_PARTY_NOTICES.md) for adapters and upstream code. Supply GoogleTest separately for tests. `cmake/Inputs.cmake` records hashes of pinned build inputs. Review origin, terms and changes before updating dependencies.
 
 - In `generated/emu2413.c`, a single zero-initialized bank replaces the section from the upstream `OPLL_TONE_NUM` definition to just before the phase-counter comment. Multiplication by two replaces a signed left shift. AM phase wraps modulo 64 times the table length.

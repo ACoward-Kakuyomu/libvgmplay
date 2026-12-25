@@ -17,7 +17,7 @@ struct Kdsc {
                                                        1,
                                                        "mame.k053260",
                                                        "MAME K053260",
-                                                       "1.0.0",
+                                                       "1.2.0",
                                                        "f34f02505e32c1993c6a782b6814232cbfc74e36",
                                                        "BSD-3-Clause",
                                                        &support};
@@ -69,7 +69,8 @@ struct Kdsc {
             reg[a] = uint8_t(w.value);
         return true;
     }
-    void sample(float* out) {
+    static constexpr unsigned peak_voices = 4;
+    void sample(float* out, float (*peaks)[2] = nullptr) {
         static constexpr int pan[8][2] = {{0, 0},         {65536, 0},     {59870, 26656}, {53684, 37950},
                                           {46341, 46341}, {37950, 53684}, {26656, 59870}, {0, 65536}};
         int mix[2]{};
@@ -107,8 +108,12 @@ struct Kdsc {
             if (!(reg[0x29] & bit))
                 continue;
             unsigned p = (reg[0x2c + i / 2] >> (3 * (i & 1))) & 7;
-            for (unsigned side = 0; side < 2; ++side)
-                mix[side] += (s.output * (reg[b + 7] & 127) * pan[p][side]) >> 15;
+            for (unsigned side = 0; side < 2; ++side) {
+                int value = (s.output * (reg[b + 7] & 127) * pan[p][side]) >> 15;
+                mix[side] += value;
+                if (peaks)
+                    peaks[i][side] = std::max(peaks[i][side], std::abs(float(value)) / 32768);
+            }
         }
         for (unsigned side = 0; side < 2; ++side)
             out[side] = float(std::clamp(mix[side], -32768, 32767)) / 32768;

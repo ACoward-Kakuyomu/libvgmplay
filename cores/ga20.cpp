@@ -15,7 +15,7 @@ struct Irem {
                                                        1,
                                                        "mame.ga20",
                                                        "MAME GA20",
-                                                       "1.0.0",
+                                                       "1.2.0",
                                                        "f34f02505e32c1993c6a782b6814232cbfc74e36",
                                                        "BSD-3-Clause",
                                                        &support};
@@ -57,7 +57,8 @@ struct Irem {
         }
         return true;
     }
-    void sample(float* out) {
+    static constexpr unsigned peak_voices = 4;
+    void sample(float* out, float (*peaks)[2] = nullptr) {
         int sum = 0;
         for (unsigned i = 0; i < 4; ++i) {
             auto& v = voices[i];
@@ -68,7 +69,10 @@ struct Irem {
                 v.active = false;
                 continue;
             }
-            sum += (int(data) - 128) * int(v.volume);
+            int value = (int(data) - 128) * int(v.volume);
+            sum += value;
+            if (peaks)
+                peaks[i][0] = peaks[i][1] = std::max(peaks[i][0], std::abs(float(value)) / 131072);
             if (--v.count <= regs[8 * i + 4]) {
                 ++v.position;
                 v.count = 256;

@@ -15,7 +15,7 @@ struct Konami {
                                                        1,
                                                        "mame.k054539",
                                                        "MAME K054539",
-                                                       "1.0.0",
+                                                       "1.2.0",
                                                        "f34f02505e32c1993c6a782b6814232cbfc74e36",
                                                        "BSD-3-Clause",
                                                        &support};
@@ -148,7 +148,8 @@ struct Konami {
             for (unsigned i = 0; i < 3; ++i)
                 regs[base + 12 + i] = uint8_t(pos >> (8 * i));
     }
-    void sample(float* out) {
+    static constexpr unsigned peak_voices = 8, peak_path = VGM_PEAK_DRY_ONLY;
+    void sample(float* out, float (*peaks)[2] = nullptr) {
         out[0] = out[1] = 0;
         if (!(regs[0x22f] & 1))
             return;
@@ -162,8 +163,15 @@ struct Konami {
             int v = regs[b + 3], p = regs[b + 5];
             p = p >= 0x81 && p <= 0x8f ? p - 0x81 : p >= 0x11 && p <= 0x1f ? p - 0x11 : 7;
             int pcm = voices[ch].value;
-            left += pcm * volume[v] * pan[p];
-            right += pcm * volume[v] * pan[14 - p];
+            const double l = pcm * volume[v] * pan[p], r = pcm * volume[v] * pan[14 - p];
+            left += l;
+            right += r;
+            if (peaks) {
+                auto& a = peaks[ch][options & 1];
+                auto& b_peak = peaks[ch][1 - (options & 1)];
+                a = std::max(a, float(std::abs(l) / 32768));
+                b_peak = std::max(b_peak, float(std::abs(r) / 32768));
+            }
             // Preserve the two additions of the reverb cursor in MAME 0.289.
             unsigned delay = (regs[b + 6] | (regs[b + 7] << 8)) >> 3;
             unsigned dest = (2 * head + delay) & 8191;

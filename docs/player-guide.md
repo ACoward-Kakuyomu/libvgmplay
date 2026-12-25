@@ -54,6 +54,7 @@ transport は同じ操作ループに機器を模した読み出しを接続し�
 
 monitor は先頭の採用トラックを選び、最大512フレームずつ生成する。全トラックを扱うときは position().track_count 件の track(i).key を使う。chip(i) は元の曲の要求で、互換モードでスキップした分も含み得る。
 
+- `voice peak 0 bus 0` は声 ID 0 のネイティブ出力バス0のピーク。`monitor` は [Voice Peak](player-reference.md#voice-peak-10) を Voice とは独立に照会し、各 pull 後に全声を読み取ってから一度だけ clear する。表示値は生成した全区間の有効な値の最大で、無効なバスを無音とみなさない。トラック操作前の先読みを含む値なので、トラック消音中も変化し得る。`track peak` は消音やゲインを反映したステレオ tap の最大値。
 - マスターとは別に各トラック用に左右2要素 × 要求フレーム数の float 領域を用意する。pull が返したフレーム分だけ読む。VGM_PLAYER_BEFORE はユーザー制御前、VGM_PLAYER_AFTER は制御後。マスターのゲインやフェードは含まない。
 - 例では先頭トラックを0.5倍にして、第1ブロック後にミュートし、第3ブロック後に解除する。約5 ms の補間がある。音量・ミュート・ソロは全48 ID でホスト側が処理する。
 - [Voice 対応範囲](player-api.md) を確認する。列挙添字と voice_id は異なることがある。例は最初の pull 後、STATE を持つ声について有効な正の基準 Hz とコア時刻を表示する。Player 1.1 の pitch に同じ状態を渡して音名、MIDI 番号、セント偏差を表示する。demo.vgm の最初の音は C4（MIDI 60）。MIDI 範囲外でも再生は続く。
@@ -185,7 +186,7 @@ if (kind == VGM_PLAYER_YM2413 || kind == VGM_PLAYER_VRC7) {
 player.open(options);
 ```
 
-[Player 1.2 の条件](player-reference.md) を満たす場合だけ利用できる。標準経路の CRC エラーから自動で切り替えない。
+[Player 1.3 の条件](player-reference.md) を満たす場合だけ利用できる。標準経路の CRC エラーから自動で切り替えない。
 
 ## YM2413 / VRC7 音色ファイルの仕様
 

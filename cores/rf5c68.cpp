@@ -15,7 +15,7 @@ template <uint32_t Id> struct Ricoh {
                                                        1,
                                                        coarse ? "mame.rf5c68" : "mame.rf5c164",
                                                        coarse ? "MAME RF5C68" : "MAME RF5C164",
-                                                       "1.1.0",
+                                                       "1.2.0",
                                                        "f34f02505e32c1993c6a782b6814232cbfc74e36",
                                                        "BSD-3-Clause",
                                                        &support};
@@ -33,6 +33,7 @@ template <uint32_t Id> struct Ricoh {
     uint64_t material{};
     void reset() {
         ram.fill(0);
+        material = 0;
         voices.fill({});
         selected = bank = 0;
         enabled = false;
@@ -146,10 +147,12 @@ template <uint32_t Id> struct Ricoh {
         }
         return VGM_OK;
     }
-    void sample(float* out) {
+    static constexpr unsigned peak_voices = 8;
+    void sample(float* out, float (*peaks)[2] = nullptr) {
         int mix[2]{};
         if (enabled)
-            for (auto& v : voices) {
+            for (unsigned id = 0; id < peak_voices; ++id) {
+                auto& v = voices[id];
                 if (!v.active)
                     continue;
                 auto b = ram[(v.position >> 11) & 65535];
@@ -163,6 +166,8 @@ template <uint32_t Id> struct Ricoh {
                 for (unsigned i = 0; i < 2; ++i) {
                     int level = int(((b & 127) * v.volume * ((v.pan >> (4 * i)) & 15)) >> 5);
                     mix[i] += b & 128 ? level : -level;
+                    if (peaks)
+                        peaks[id][i] = std::max(peaks[id][i], float(level) / 32768);
                 }
             }
         for (unsigned i = 0; i < 2; ++i) {

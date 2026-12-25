@@ -34,12 +34,12 @@ struct Upd {
     static constexpr unsigned channels = 1, divider = 1;
     static constexpr auto caps = VGM_CAP_REG8 | VGM_CAP_TIMING_SAMPLE;
     static constexpr vgm_chip_support_v1 support{VGM_CHIP_UPD7759, 0, caps | VGM_CAP_ROM | VGM_CAP_BANK};
-    static constexpr vgm_chip_support_v1 variants[]{support, {VGM_CHIP_UPD7759, 1, caps}};
+    static constexpr vgm_chip_support_v1 variants[]{support, {VGM_CHIP_UPD7759, VGM_VARIANT_UPD7759_SLAVE, caps}};
     static constexpr vgm_core_descriptor_v1 descriptor{sizeof(vgm_core_descriptor_v1),
                                                        2,
                                                        "mame.upd7759",
                                                        "MAME uPD7759",
-                                                       "1.0.0",
+                                                       "1.2.0",
                                                        "f34f02505e32c1993c6a782b6814232cbfc74e36",
                                                        "BSD-3-Clause",
                                                        variants};
@@ -59,7 +59,7 @@ struct Upd {
     bool slave{}, enabled{}, start{};
     static bool flags(uint64_t value) { return !value; }
     bool configure(uint32_t variant, uint64_t) {
-        slave = variant == 1;
+        slave = variant == VGM_VARIANT_UPD7759_SLAVE;
         return true;
     }
     void reset() {
@@ -203,7 +203,8 @@ struct Upd {
             break;
         }
     }
-    void sample(float* out) {
+    static constexpr unsigned peak_voices = 1;
+    void sample(float* out, float (*peaks)[1] = nullptr) {
         // At the deadline, writes at this boundary have already been delivered.
         if (p.deadline && !--p.deadline) {
             if (fifo.empty())
@@ -216,6 +217,8 @@ struct Upd {
         if (p.delay)
             --p.delay;
         *out = float(p.signal) / 256;
+        if (peaks)
+            peaks[0][0] = std::max(peaks[0][0], std::abs(out[0]));
     }
 };
 } // namespace

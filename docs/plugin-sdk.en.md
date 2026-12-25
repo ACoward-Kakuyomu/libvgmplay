@@ -149,7 +149,7 @@ Optional extension ID 4. Enumerate VGM_VOICE_PCM in Voice 1.0 and provide both s
 
 ## ABI 1.0 layout
 
-Default alignment for Windows x64, Linux x64 and macOS ARM64. Sizes and offsets are in bytes in header declaration order. vgm_status is signed 32-bit. Function pointers and opaque vgm_instance pointers occupy 8 bytes. Starting with product version 1.0.0, the Plugin ABI and the optional Voice and OPLL extensions each preserve existing layouts and semantics within their respective major versions. Chip coverage, observation precision and mute location are outside that guarantee.
+Default alignment for Windows x64, Linux x64 and macOS ARM64. Sizes and offsets are in bytes in header declaration order. vgm_status is signed 32-bit. Function pointers and opaque vgm_instance pointers occupy 8 bytes. The Plugin ABI and the optional Voice, OPLL, PCM Voice (introduced in 1.1.0-rc.1) and Voice Peak (introduced in 1.1.0-rc.2) extensions each preserve existing layouts and semantics within their respective major versions. Chip coverage, observation precision and mute location are outside that guarantee.
 
 | Type | Size | Alignment | Offsets |
 |---|---:|---:|---|
@@ -166,39 +166,41 @@ Default alignment for Windows x64, Linux x64 and macOS ARM64. Sizes and offsets 
 | vgm_voice_info_v1 | 32 | 8 | 0, 4, 8, 12, 16, 24 |
 | vgm_voice_state_v1 | 64 | 8 | 0, 4, 8, 24, 28, 32, 36, 40, 48, 56, 60 |
 | vgm_voice_api_v1 | 56 | 8 | 0, 4, 8, 12, 16, 24, 32, 40, 48 |
+| vgm_pcm_voice_state_v1 | 144 | 8 | 0, 4, 8, 12, 16, 80, 88, 96, 104, 112, 120, 128, 136 |
+| vgm_pcm_voice_api_v1 | 32 | 8 | 0, 4, 8, 12, 16, 24 |
 | vgm_opll_melody_api_v1 / vgm_opll_rhythm_api_v1 | 24 | 8 | 0, 4, 8, 12, 16 |
 
 ## T6W28
 
 mame.t6w28 uses SN76489 variant 2 and CHIP_FLAGS 0x00100006. Require REG8 and PORT. VGM_WRITE_PORT uses address 0, width 8, port 1 for 0x50 and port 0 for 0x30. One physical stereo core runs at clock / 16. Explicit independent external cores on both sides retain the per-instance contract.
 
-### K007232 (0x2A)
+## K007232 (0x2A)
 
 VGM 1.72 command 41 uses REG8 and block 94 targets ROM region 0. Hex port 0 addresses 10–13 set voice 0 left/right then voice 1 left/right volume. 14 and 15 set 128 KiB bank numbers per voice. Direct and DAC stream writes require BANK as well as REG8. Write 05 or 0B to 1F to retrigger the respective voice. mame.k007232 runs at clock/128 stereo. If the first read after an active bank change points to missing data within declared ROM, stop only the previous sound.
 
-### K005289 (0x2B)
+## K005289 (0x2B)
 
 Command 42 requires PACKED, VGM_WRITE_REG, port 0 and width 12. Addresses 00/01 set volume and waveform per voice, 02/03 latch periods and 04/05 update next reload values. C3 uses RAM capability and VGM_REGION_RAM region 0. Set image_size to 65536 for the 16-bit space and restrict actual PROM writes to 0x000–0x1FF. mame.k005289 reports missing reads by voices with nonzero volume. PCM is clock/4 mono.
 
-### MSM5205 (0x2C)
+## MSM5205 (0x2C)
 
 F0 bit 31 selects MSM6585 (variant 1, unsupported by standard cores). MSM5205 is variant 0. Supply D7 as required CHIP_FLAGS even when zero. Bits 0–1 select /96, /48, /64 or external VCK for 0/1/2/3 respectively. Bit 2 selects 3 bits at zero and 4 at one. Higher bits are reserved. mame.msm5205 emits fixed mono PCM at input rate up to 1 MHz and averages two clocks at half rate above 1 through 2 MHz. Higher rates exceed host limits. Built-in PC Engine DATA synchronization is a compatibility behavior outside the external ABI.
 
 Require REG8, port 0 and VGM_WRITE_REG. Command 32 uses width 4. DAC streams use width 8 with one write per byte. Address 0 controls RESET, 1 DATA, 2 external VCK, 4 division and 5 bit width. Retain DATA at its written width and sample it six clocks after the falling edge. Hold previous output until the boundary, then decode for the next PCM sample. Output silence before first DATA.
 
-### MSM5232 (0x2D)
+## MSM5232 (0x2D)
 
 One F4 clock drives both groups. Standard variant 0, REG8, port 0, VGM_WRITE_REG, width 8. Command 43 uses address bit 7 for instance. 00–07 set GF and PD, 08/09 attack, 0A/0B decay and 0C/0D group control. Preserve PD with GF=0. 1E/1F set TA7630P volume per group (low nibble, default 15). 10–1A and 20–23 are unsupported.
 
 `native.msm5232` uses mono, input /16 and fixed 1 µF. PD 00–54 selects pitch and 7F approximate noise. Only built-in compatibility mode retriggers repeated key-ons during decay and maps 5F to noise. No dedicated ABI or extra options. Revision identifies the pinned MAME external volume component. The main core is original MIT work.
 
-### BSMT2000 (0x2E)
+## BSMT2000 (0x2E)
 
 Standard variant, F8 clock, REG16 | ROM | STEREO | TIMING_SAMPLE. C9 address bit 7 selects instance. Pass the remaining seven bits to VGM_WRITE_REG on port 0 and the following two bytes as the decoded BE16 value. Block 95 partially transfers VGM_REGION_ROM region 0. Use 64 KiB banks directly. Resupply ROM after SDK reset.
 
 `pinmame.bsmt2000` starts in mode 1. Address 7F with high byte 0 and low byte 0/1/5/6/7 reinitializes while retaining ROM. These modes have 12/11/12/8/9 voices with periods of 998/1002/1016/772/832 input clocks respectively. Output two channels at input /128, identical in mode 0. Use left volume on both sides until first right volume. No interpolation. Rate 0800h advances one byte per internal update. In modes 0/1 register 77 lets voice 1 modulate voice 0. Compressed voices, test modes and undefined special operations give VGM_UNSUPPORTED.
 
-### ICS2115 (0x2F)
+## ICS2115 (0x2F)
 
 Standard variant, FC clock, REG8 | ROM | STEREO | TIMING_SAMPLE. In 44 aa dd, bit 7 of aa selects instance. Use low seven bits as VGM_WRITE_REG address on port 0. Apply immediately in order, 1 selects register, 2 writes low byte and 3 high byte. Other ports are unsupported. Select voice via low 4F modulo active voice count. Block 96 partially transfers VGM_REGION_ROM region 0 up to 16 MiB. Low four bits of the high byte of 11 select a 1 MiB window. Resupply after reset.
 
@@ -209,3 +211,11 @@ Standard variant, FC clock, REG8 | ROM | STEREO | TIMING_SAMPLE. In 44 aa dd, bi
 Plugin ABI 1.0 table length is unchanged. Use write_memory above for known tables. For built-in or custom melodies call `query_extension(instance, VGM_EXT_OPLL_MELODY, 1, 0, &table)`. Unsupported extensions return VGM_UNSUPPORTED. The plugin owns vgm_opll_melody_api_v1 for the instance lifetime. Require major 1, reserved 0, full 1.0 size or larger and non-NULL load. Immediately after create or reset call `load(instance, bytes, 120)` once in place of the usual transfer. The core copies borrowed bytes during the call. Supply instruments 1–15 in order at 8 bytes each. Reject known tables for the other chip. Exclude external instruments from core license_spdx.
 
 For YM2413 rhythm use `query_extension(instance, VGM_EXT_OPLL_RHYTHM, 1, 0, &table)` (ID 3). Apply melody version, lifetime and validation rules to vgm_opll_rhythm_api_v1. After create or reset and before melody transfer call `load(instance, bytes, 24)` once with 8 bytes each for BD, HH/SD and TOM/CYM. No partial transfers or replacement. Reset clears rhythm and seek resupplies it. Both built-ins return VGM_UNSUPPORTED if 0x0E bit 5 is set without data. Never send rhythm to VRC7. Player sends built-in rhythm only to valid rhythm extensions. Known melody ROM transfers remain possible without the extension. Explicit rhythm selection requires extension support.
+
+## Optional Voice Peak 1.0
+
+A plugin can enumerate peaks independently of Voice. Keep IDs stable across mode changes. Sum the signed contributions of a combined voice on each bus before taking the magnitude. Distinguish an unavailable measurement from a valid zero. See [built-in measurement points](player-api.en.md#voice-peak).
+
+Use Plugin 1.0 query_extension with VGM_EXT_VOICE_PEAK (5), major 1 and minor 0. The vgm_peak_api_v1 callbacks count, info, enable, read and clear replace the [Player](player-reference.en.md) handle and key with the instance. Keep the table and names alive for the instance lifetime. Reuse existing Voice IDs. Use VGM_PEAK_DIRECT or VGM_PEAK_DRY_ONLY for a direct path excluding shared effects. Match bus order and roles to get_pcm_format.
+
+Reset preserves enable and restarts the window at zero. End counts emitted frames. When disabled set begin = end. Include partial clocks at clear or enable in the next completed sample. Only if that sample cannot be reconstructed, omit it, advance begin by one and set VGM_PEAK_SKIPPED_FIRST. Empty, disabled and unavailable states have valid_mask = 0. Valid amplitudes must be finite and nonnegative, with mask bits confined to bus_mask. Never advance synthesis twice for monitoring.

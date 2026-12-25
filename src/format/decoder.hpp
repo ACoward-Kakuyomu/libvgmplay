@@ -22,22 +22,22 @@ struct Decoder {
     const Limits& limits;
     size_t budget, banks;
     size_t start{}, loop{}, end{};
-    size_t second_multi_pcm_clock_at{};
+    size_t second_multi_pcm_clock_at{}, second_k054539_clock_at{};
     std::array<Variant, 48> variants{};
     std::array<size_t, 96> index{};
     size_t chip_count() const { return song.metadata.version >= 0x172 ? variants.size() : 41; }
     uint32_t old_fm{};
     std::optional<uint8_t> opcode{};
     std::array<uint32_t, 128> image_sizes{};
-    size_t rom_scratch{};
     template <class T> void append(std::vector<T>& list, T item, size_t at) {
         if (list.size() == list.capacity()) {
-            auto next = list.empty() ? 1 : list.size() * 2;
-            if (next > list.max_size())
+            if (list.size() > list.max_size() / 2)
                 fail(at, "too many entries", ErrorCode::overflow);
+            auto next = list.empty() ? 1 : list.size() * 2;
             charge(budget, next * sizeof(T), at);
             budget += list.capacity() * sizeof(T);
             list.reserve(next);
+            charge(budget, (list.capacity() - next) * sizeof(T), at);
         }
         list.push_back(std::move(item));
     }

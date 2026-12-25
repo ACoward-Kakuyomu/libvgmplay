@@ -9,6 +9,8 @@ Status Scheduler::block(const Command& cmd, const Block& b, Step& step) {
         const bool ram = b.type == 0x87 || b.type >= 0xc0;
         const uint64_t size = b.type < 0xc0 ? b.image_size : (uint64_t{1} << (b.type < 0xe0 ? 16 : 32));
         if (b.high_bytes) {
+            if (!expanded_rom_.capacity())
+                expanded_rom_.reserve(song_.rom_scratch);
             expanded_rom_.resize(data.size() * 2);
             for (size_t i = 0; i < data.size(); ++i)
                 expanded_rom_[2 * i + 1] = data[i];

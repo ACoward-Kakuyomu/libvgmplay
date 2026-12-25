@@ -2,6 +2,8 @@
 #pragma once
 #include <vgm/plugin_api.h>
 #include <ymfm_opn.h>
+#include <algorithm>
+#include <cmath>
 #include <type_traits>
 
 namespace vgm {
@@ -29,6 +31,20 @@ template <class Engine> struct ObservedOpn : Engine {
     static constexpr unsigned base = small ? 3 : 6;
     bool keys[6]{};
 
+    void observe_peaks(const float* out, float (*peaks)[Engine::OUTPUTS]) const requires (!dac) {
+        for (unsigned i = 0; i < base; ++i)
+            for (unsigned j = 0; j < Engine::FM_OUTPUTS; ++j)
+                peaks[i][j] = std::max(peaks[i][j], std::abs(float(this->held[i][j])) / 32768);
+        for (unsigned i = 0; i < 3; ++i) {
+            if constexpr (small)
+                peaks[base + i][1 + i] = std::max(peaks[base + i][1 + i], std::abs(out[1 + i]));
+            else {
+                auto& s = this->m_ssg_resampler;
+                float value = std::abs(float(s.sums[i])) * 2 / (3 * 32768.f * float(s.denominator));
+                peaks[base + i][2] = std::max(peaks[base + i][2], value);
+            }
+        }
+    }
     void observe_key(const vgm_write_v1& w) {
         unsigned ch = w.value & 3;
         if (!w.port && w.address == 0x28 && ch != 3)

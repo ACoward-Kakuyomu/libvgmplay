@@ -16,7 +16,7 @@ struct MultiPcm {
                                                        1,
                                                        "mame.multipcm",
                                                        "MAME MultiPCM",
-                                                       "1.1.0",
+                                                       "1.2.0",
                                                        "f34f02505e32c1993c6a782b6814232cbfc74e36",
                                                        "BSD-3-Clause",
                                                        &support};
@@ -46,10 +46,12 @@ struct MultiPcm {
     bool memory(const vgm_memory_v1& m) {
         if (m.region_kind != VGM_REGION_ROM || m.region_id || m.image_size > UINT32_MAX)
             return false;
-        if (m.byte_count || m.image_size != rom.size())
+        const bool grow = m.image_size > rom.size();
+        if (grow)
+            rom.resize(size_t(m.image_size));
+        if (m.byte_count || grow)
             for (auto& slot : slots)
                 ++slot.material;
-        rom.resize(size_t(m.image_size));
         if (m.byte_count)
             std::copy_n(m.bytes, size_t(m.byte_count), rom.data() + m.address);
         return true;
@@ -109,8 +111,11 @@ struct MultiPcm {
         s.regs[7] = h[11] & 15;
         if (s.loop >= s.end)
             return false;
-        if (s.playing)
+        if (s.playing) {
+            if (mapped(s.start) >= rom.size())
+                return false;
             trigger(s);
+        }
         return true;
     }
     bool write(const vgm_write_v1& w) {
@@ -266,7 +271,8 @@ struct MultiPcm {
             value = decoded(s, pos++);
         return VGM_OK;
     }
-    void sample(float* out) {
+    static constexpr unsigned peak_voices = 28;
+    void sample(float* out, float (*peaks)[2] = nullptr) {
         static const auto pan = [] {
             std::array<std::array<int, 2>, 2048> table{};
             for (int i = 0; i < 2048; ++i) {
@@ -279,7 +285,8 @@ struct MultiPcm {
             return table;
         }();
         int left = 0, right = 0;
-        for (auto& s : slots) {
+        for (unsigned id = 0; id < peak_voices; ++id) {
+            auto& s = slots[id];
             if (!s.playing)
                 continue;
             auto pos = s.pos >> 12;
@@ -298,8 +305,13 @@ struct MultiPcm {
                 s.tl = std::min(s.target, s.tl + 76);
             pcm = (pcm * lfo(s, 1)) >> 12;
             pcm = (pcm * envelope(s)) >> 10;
-            left += (pcm * gains[0]) >> 12;
-            right += (pcm * gains[1]) >> 12;
+            const int l = (pcm * gains[0]) >> 12, r = (pcm * gains[1]) >> 12;
+            left += l;
+            right += r;
+            if (peaks) {
+                peaks[id][0] = std::max(peaks[id][0], std::abs(float(l)) / 32768);
+                peaks[id][1] = std::max(peaks[id][1], std::abs(float(r)) / 32768);
+            }
         }
         out[0] = float(left) / 32768;
         out[1] = float(right) / 32768;

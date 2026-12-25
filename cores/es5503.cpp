@@ -14,7 +14,7 @@ struct Doc {
                                                        1,
                                                        "mame.es5503",
                                                        "MAME ES5503",
-                                                       "1.0.0",
+                                                       "1.2.0",
                                                        "f34f02505e32c1993c6a782b6814232cbfc74e36",
                                                        "BSD-3-Clause",
                                                        &support};
@@ -39,11 +39,17 @@ struct Doc {
     std::array<Osc, 32> voices{};
     std::array<uint8_t, 131072> ram{};
     std::array<int, channels> mix{};
+    struct Contribution {
+        unsigned bus;
+        int value;
+    };
+    std::array<Contribution, 32> held{};
     unsigned enabled{}, requested{}, cycles{}, elapsed{};
     void reset() {
         voices = {};
         ram.fill(0);
         mix = {};
+        held = {};
         enabled = requested = 1;
         cycles = elapsed = 0;
     }
@@ -115,6 +121,7 @@ struct Doc {
     }
     void update() {
         mix.fill(0);
+        held = {};
         // Preserve the upstream channel/oscillator order for swap, sync and AM.
         for (unsigned bus = 0; bus < outputs; ++bus) {
             for (unsigned i = 0; i < enabled; ++i) {
@@ -134,7 +141,8 @@ struct Doc {
                         voices[i + 1].volume = value;
                 } else {
                     // The highest enabled oscillator contributes three times.
-                    mix[bus] += (int(value) - 128) * int(o.volume) * (i + 1 == enabled ? 3 : 1);
+                    held[i] = {bus, (int(value) - 128) * int(o.volume) * (i + 1 == enabled ? 3 : 1)};
+                    mix[bus] += held[i].value;
                 }
                 if (index >= mask)
                     halt(i, false, shift);
@@ -151,11 +159,17 @@ struct Doc {
             enabled = requested;
         }
     }
-    void sample(float* out) {
+    static constexpr unsigned peak_voices = 32;
+    void sample(float* out, float (*peaks)[channels] = nullptr) {
         integrate(divider);
         elapsed = 0;
         for (unsigned i = 0; i < outputs; ++i)
             out[i] = float(mix[i]) / 262144;
+        if (peaks)
+            for (unsigned i = 0; i < peak_voices; ++i) {
+                auto& peak = peaks[i][held[i].bus];
+                peak = std::max(peak, float(std::abs(held[i].value)) / 262144);
+            }
     }
 };
 } // namespace

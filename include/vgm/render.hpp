@@ -80,7 +80,12 @@ class Renderer {
     Result<size_t> pull(std::span<float>, std::span<const TrackTap>);
     Result<std::span<const VoiceInfo>> voices(ChipKey);
     Result<vgm_voice_state_v1> voice_state(ChipKey, uint32_t id);
+    vgm_status peak_info(ChipKey, std::span<const vgm_peak_info_v1>&);
+    vgm_status enable_peaks(ChipKey, bool);
+    vgm_status clear_peaks(ChipKey);
+    vgm_status voice_peak(ChipKey, uint32_t, vgm_voice_peak_v1&);
     vgm_status pcm_state(ChipKey, uint32_t, vgm_pcm_voice_state_v1&);
+    // Call pcm_state successfully for this voice first. The destination holds count samples.
     vgm_status copy_samples(ChipKey, uint32_t, uint64_t offset, uint64_t count, int16_t*);
     uint64_t playback_generation() const;
     Status set_voice_mute(ChipKey, uint32_t id, bool);

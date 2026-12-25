@@ -12,7 +12,7 @@ struct Dmg {
                                                        1,
                                                        "mame.dmg",
                                                        "MAME Game Boy DMG",
-                                                       "1.0.0",
+                                                       "1.2.0",
                                                        "f34f02505e32c1993c6a782b6814232cbfc74e36",
                                                        "BSD-3-Clause",
                                                        &support};
@@ -665,7 +665,8 @@ struct Dmg {
             sound_w_internal(i, 0x00);
         }
     }
-    void sample(float* out) {
+    static constexpr unsigned peak_voices = 4;
+    void sample(float* out, float (*peaks)[2] = nullptr) {
         if (!m_snd_control.on) {
             out[0] = out[1] = 0;
             return;
@@ -680,6 +681,12 @@ struct Dmg {
                 left += value;
             if (m_snd_control.chan_right[i])
                 right += value;
+            if (peaks) {
+                if (m_snd_control.chan_left[i])
+                    peaks[i][0] = std::max(peaks[i][0], std::abs(float(value * (1 + m_snd_control.vol_left))) / 480);
+                if (m_snd_control.chan_right[i])
+                    peaks[i][1] = std::max(peaks[i][1], std::abs(float(value * (1 + m_snd_control.vol_right))) / 480);
+            }
         }
         out[0] = float(left * (1 + m_snd_control.vol_left)) / 480;
         out[1] = float(right * (1 + m_snd_control.vol_right)) / 480;

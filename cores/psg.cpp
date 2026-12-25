@@ -12,7 +12,7 @@ struct Psg {
                                                        1,
                                                        "emu76489",
                                                        "emu76489",
-                                                       "1.0.0",
+                                                       "1.2.0",
                                                        "bf4ac14ac580d6276341b3b821636d2c1d1b3c52",
                                                        "MIT",
                                                        &support};
@@ -96,7 +96,8 @@ struct Psg {
             s.frequency_hz = double(clock) / (2 * divider * chip->freq[i]);
         }
     }
-    void sample(float* out) {
+    static constexpr unsigned peak_voices = 4;
+    void sample(float* out, float (*peaks)[2] = nullptr) {
         int32_t pcm[2];
         const auto stereo = chip->stereo;
         chip->stereo &= ~(muted * 0x11u);
@@ -105,6 +106,15 @@ struct Psg {
         const bool shift = white_taps != 9 && ((chip->noise_count + 1) & 0x400);
         const auto seed = chip->noise_seed;
         SNG_calc_stereo(chip.get(), pcm);
+        if (peaks) {
+            for (unsigned i = 0; i < 4; ++i) {
+                const float value = std::abs(chip->ch_out[i] * scale);
+                if (chip->stereo & (16u << i))
+                    peaks[i][0] = std::max(peaks[i][0], value);
+                if (chip->stereo & (1u << i))
+                    peaks[i][1] = std::max(peaks[i][1], value);
+            }
+        }
         if (shift) {
             const bool high = chip->noise_mode ? ((std::popcount(seed & white_taps) & 1) != int(xnor))
                                                 : (seed & periodic_tap) != 0;

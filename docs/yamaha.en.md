@@ -22,11 +22,11 @@ OPN uses OPN_FIDELITY_MED for internal prescaler changes. YM2610 clock bit 31 di
 
 YM2608 accepts SSG flags 0–3 at 0x7B and always produces one SSG output regardless of Legacy Output and Single Output. YM2203 accepts only 0 and Legacy Output 1 at 0x7A and produces three independent voices. Neither advertises stereo mask 31.
 
-Core version 1.0.2 of ymfm.opn and ymfm.opna restores the 1.0.0 SSG amplitude by removing the fixed attenuation added in 1.0.1. With `--strict`, the player uses the file gains directly. In default compatibility mode the host sets the built-in SSG gain to 50% of the main gain. Muted SSG stays silent. If the main gain is zero, the host preserves the previous SSG-only level by multiplying the file SSG gain by 0.25 for YM2203 or 0.5 for YM2608. Playback warns when the gain changes. External cores, FM, ADPCM, rhythm and YM2610/B are unaffected.
+Starting with core version 1.1.0, ymfm.opn and ymfm.opna restore the 1.0.0 SSG amplitude by removing the fixed attenuation added in 1.0.1. With `--strict`, the player uses the file gains directly. In default compatibility mode the host sets the built-in SSG gain to 50% of the main gain. Muted SSG stays silent. If the main gain is zero, the host preserves the previous SSG-only level by multiplying the file SSG gain by 0.25 for YM2203 or 0.5 for YM2608. Playback warns when the gain changes. External cores, FM, ADPCM, rhythm and YM2610/B are unaffected.
 
 ## Memory and playback
 
-OPNA ROM 0 uses 81 (DELTA-T) and ROM 1 holds external rhythm data. YM2610 maps 82 and 83 to ROM 0 and 1. Y8950 maps 88 to ROM 0. OPL4 maps 84 to ROM 0 and 87 to RAM 0, with RAM following ROM in a continuous address space. Arbitrary board banking is outside this model. Unwritten areas read as zero and later partial writes win. After reset, reload external rhythm data and replay song blocks in time order.
+OPNA ROM 0 uses 81 (DELTA-T) and ROM 1 holds external rhythm data. YM2610 maps 82 and 83 to ROM 0 and 1. Y8950 maps 88 to ROM 0. In external record mode, YM2608 port 1 register 08 and Y8950 register 0F write ADPCM-B RAM even without a preceding data block. OPL4 maps 84 to ROM 0 and 87 to RAM 0, with RAM following ROM in a continuous address space. Arbitrary board banking is outside this model. Unwritten areas read as zero and later partial writes win. After reset, reload external rhythm data and replay song blocks in time order.
 
 Strict mode rejects missing data when an external sample or waveform header is requested. Compatibility mode suppresses only the affected request and records the first command position per instance and region.
 

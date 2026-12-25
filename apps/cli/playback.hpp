@@ -59,6 +59,7 @@ class Queue {
     explicit Queue(uint64_t length) : end(length) {}
     uint64_t generation{};
     std::atomic<uint64_t> played{}, underflows{}, drained{};
+    // Precondition: stop has joined all callbacks. The epoch check alone cannot protect PCM.
     Status reposition(auto& r, uint64_t frame) {
         if (auto err = r.seek(frame))
             return Failure{err->message};
@@ -124,10 +125,14 @@ template <class Device> Status run(auto& r, Queue& q, Device& device) {
     bool paused = false;
     while (q.drained.load() < 3) {
         if (!paused) {
-            if (auto err = q.fill(r))
-                return Failure{err->message};
-            if (auto err = device.start(q, r.rate()))
-                return Failure{err->message};
+            auto err = q.fill(r);
+            if (!err)
+                err = device.start(q, r.rate());
+            if (err) {
+                if (auto stopped = device.stop())
+                    err->message += "; " + stopped->message;
+                return err;
+            }
         }
         auto key = device.poll();
         if (key != 'p' && key != 'q' && key != 'r' && key != 'f' && key != 'b')

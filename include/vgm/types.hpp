@@ -64,7 +64,7 @@ struct MemoryWrite {
     std::uint32_t region_id;
     std::uint64_t image_size;
     std::uint64_t address;
-    // Borrows from the decoded input or an owned bank that outlives this operation.
+    // Borrowed input, bank or scratch storage. Consume before the next scheduler call.
     std::span<const std::byte> bytes;
 };
 

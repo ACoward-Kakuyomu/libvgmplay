@@ -10,7 +10,7 @@ struct T6w28 {
     static constexpr vgm_chip_support_v1 support{
         VGM_CHIP_SN76489, VGM_VARIANT_T6W28, VGM_CAP_REG8 | VGM_CAP_PORT | VGM_CAP_STEREO | VGM_CAP_TIMING_SAMPLE};
     static constexpr vgm_core_descriptor_v1 descriptor{
-        sizeof(vgm_core_descriptor_v1), 1, "mame.t6w28", "MAME T6W28", "1.1.0",
+        sizeof(vgm_core_descriptor_v1), 1, "mame.t6w28", "MAME T6W28", "1.2.0",
         "f34f02505e32c1993c6a782b6814232cbfc74e36", "BSD-3-Clause", &support};
     static bool flags(uint64_t v) { return v == 0x100006; }
 
@@ -71,13 +71,19 @@ struct T6w28 {
         }
         return true;
     }
-    void sample(float* out) {
+    static constexpr unsigned peak_voices = 4;
+    void sample(float* out, float (*peaks)[2] = nullptr) {
         // All periods are whole native frames. Emit the interval before its closing edge.
         unsigned left = 0, right = 0;
         for (unsigned i = 0; i < 4; ++i) {
             if (i < 3 ? high[i] : (seed & 1) != 0) {
-                left += level[reg[1][2 * i + 1]];
-                right += level[reg[0][2 * i + 1]];
+                const auto l = level[reg[1][2 * i + 1]], r = level[reg[0][2 * i + 1]];
+                left += l;
+                right += r;
+                if (peaks) {
+                    peaks[i][0] = std::max(peaks[i][0], float(l) / 32768);
+                    peaks[i][1] = std::max(peaks[i][1], float(r) / 32768);
+                }
             }
             if (--count[i] == 0) {
                 count[i] = period[i];

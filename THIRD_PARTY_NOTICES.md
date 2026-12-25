@@ -8,7 +8,7 @@ The runtime notices below apply to both shared and static Player distributions. 
 
 https://github.com/okdshin/PicoSHA2/tree/161cb3fc4170fa7a3eca9e582cebd27cc4d1fe29
 
-```
+~~~~text
 MIT License
 
 Copyright (c) 2017 okdshin
@@ -30,11 +30,11 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
-```
+~~~~
 
 ## zlib v1.3.2 (VGZ decoding)
 
-```text
+~~~~text
 Copyright notice:
 
  (C) 1995-2026 Jean-loup Gailly and Mark Adler
@@ -57,7 +57,7 @@ Copyright notice:
 
   Jean-loup Gailly        Mark Adler
   jloup@gzip.org          madler@alumni.caltech.edu
-```
+~~~~
 
 ## emu76489 and emu2149
 
@@ -78,7 +78,7 @@ emu2149.c v1.42 carries the source notice “Copyright (C) 2001-2022 Mitsutaka O
 
 Both upstream LICENSE files contain the same 2014 notice and terms.
 
-~~~
+~~~~text
 The MIT License (MIT)
 
 Copyright (c) 2014 Mitsutaka Okazaki
@@ -100,14 +100,15 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
-~~~
+~~~~
 
 ## ymfm
 
 https://github.com/aaronsgiles/ymfm at 7c14828549bcfc0fde5347aa32518eb25386d68b (code only, unused devices filtered at build time)
+The generated OPN source explicitly instantiates opn_registers_base<true> for OPN2 voice peak monitoring.
 Generated opl.cpp explicitly instantiates operator_map for OPL revisions 1 through 3 for Voice queries.
 
-~~~
+~~~~text
 BSD 3-Clause License
 
 Copyright (c) 2021, Aaron Giles
@@ -137,9 +138,14 @@ SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER
 CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY,
 OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
-~~~
+~~~~
 
 ### SSG amplitude table provenance
+
+The build modifies copies of ymfm_opn.h and ymfm_opn.cpp to retain individual
+FM and SSG contributions for voice peak measurement. Copies of ymfm_opl.h
+and the filtered OPL source also support individual FM peak measurement
+using an adapted output loop from ymfm_fm.ipp (Aaron Giles, BSD-3-Clause).
 
 The amplitude table in ymfm_ssg.cpp credits MAME and adjusts the values
 so that zero maps to zero. The corresponding YM2149 model in MAME's
@@ -194,7 +200,7 @@ and avoids a signed left shift. Both YM2413 implementations use original MIT
 melody and rhythm presets by default. Applications can supply external
 melody and rhythm patches independently.
 
-~~~
+~~~~text
 The MIT License (MIT)
 
 Copyright (c) 2001-2019 Mitsutaka Okazaki
@@ -216,7 +222,7 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
-~~~
+~~~~
 
 ## Audio dependencies
 
@@ -230,7 +236,7 @@ Source and coefficient headers also carry these notices.
 - Copyright (c) 2002-2021, Erik de Castro Lopo <erikd@mega-nerd.com>
 - Copyright (c) 2007-2016, Erik de Castro Lopo <erikd@mega-nerd.com>
 
-```text
+~~~~text
 Copyright (c) 2012-2016, Erik de Castro Lopo <erikd@mega-nerd.com>
 All rights reserved.
 
@@ -256,7 +262,7 @@ PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF
 LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING
 NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS
 SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
-```
+~~~~
 
 ### miniaudio 0.11.23 (CLI device output only)
 
@@ -264,7 +270,7 @@ https://github.com/mackron/miniaudio/tree/f40cf03f80cdb7e741d43e53b7e706e8c1394b
 
 Alternative 2 (MIT No Attribution) selected.
 
-```text
+~~~~text
 This software is available as a choice of the following licenses. Choose
 whichever you prefer.
 
@@ -312,7 +318,7 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
-```
+~~~~
 
 ## MAME sound devices (BSD-3-Clause)
 
@@ -330,7 +336,6 @@ https://github.com/mamedev/mame/tree/f34f02505e32c1993c6a782b6814232cbfc74e36/sr
   Adapted to standalone stereo synthesis with continuous oscillator phase.
 - rf5c68.cpp and rf5c68.h (RF5C68 and RF5C164) — Copyright Olivier Galibert, Aaron Giles
 - segapcm.cpp and segapcm.h (SegaPCM) — Copyright Hiromitsu Shioya, Olivier Galibert
-
 - gb.cpp and gb.h — Copyright Wilbert Pol, Anthony Kruize
 - okim6258.cpp and okim6258.h — Copyright Barry Rodewald
 - okim6295.cpp and okim6295.h — Copyright Mirko Buffoni, Aaron Giles
@@ -366,7 +371,7 @@ The following BSD-3-Clause terms also apply to the YM2149 model credited to
 Couriersud in the SSG section. The original license template is included in
 `third_party/mame/docs/legal/BSD-3-Clause`.
 
-~~~
+~~~~text
 Copyright (c) the respective copyright holders listed above.
 
 Redistribution and use in source and binary forms, with or without
@@ -395,7 +400,7 @@ PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF
 LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING
 NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS
 SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
-~~~
+~~~~
 
 ## Tetorica 32X PWM (BSD-3-Clause)
 
@@ -405,7 +410,7 @@ Adapted upstream from MAME mega32x.cpp at df862b468443b391b24405c322aea60695d182
 
 ### LICENSE
 
-~~~
+~~~~text
 BSD 3-Clause License
 
 Copyright (c) 2026, kyorohiro
@@ -436,11 +441,11 @@ INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN
 CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE)
 ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE
 POSSIBILITY OF SUCH DAMAGE.
-~~~
+~~~~
 
 ### cores/mame-32x-pwm/LICENSE
 
-~~~
+~~~~text
 BSD 3-Clause License
 
 Copyright (c) David Haywood
@@ -468,7 +473,7 @@ SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER
 CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY,
 OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
-~~~
+~~~~
 
 ## Sound chip source inventory
 
@@ -476,10 +481,11 @@ Tetorica https://github.com/kyorohiro/tetorica-soundchip-native at cd57151d84d44
 
 NES APU and FDS — Copyright 2026 Tetorica contributors.
 Modified by libvgmplay at build time for zero DAC reset, full mono nonlinear input,
-exact clock accumulation and missing DMC data detection. See cmake/Nes.cmake.
+exact clock accumulation and missing DMC data detection. See cmake/Nes.cmake in the source archive.
 JSNES portions — Copyright JSNES contributors (Apache-2.0), b8a45d088e922b6abcd87c4eb1b7237919e9d3d2.
 FDS portions — Copyright (C) 2017-2020 FIX94 (MIT), 156fcaca9f4cd9c23d423737994c45cfb05d16ca.
 WonderSwan — MAME d0f1c15a0f6df2dd51a754cb46e6175b7079c8f2 and the Tetorica standalone adaptation (BSD-3-Clause).
+libvgmplay adds read-only access to per-voice DAC values in the generated WonderSwan header.
 
 Rustual Boy VSU — https://github.com/emu-rs/rustual-boy at 447536260072cc8cdfeaac845267057be84df65d (MIT).
 
@@ -789,7 +795,7 @@ DEALINGS IN THE SOFTWARE.
 https://github.com/ValleyBell/qsound-hle at 68e63be325ddce6288adc3f571a4647f634046fb.
 Modified by libvgmplay. Original numerical tables omitted. Independent pan and FIR approximations, no ADPCM or DSP ROM.
 
-```text
+~~~~text
 BSD 3-Clause License
 
 Copyright (c) 2018, ValleyBell, Ian Karlsson
@@ -819,7 +825,7 @@ SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER
 CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY,
 OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
-```
+~~~~
 
 ## ace88 rhythm ROM converter (vgm-rhythm-rom)
 
@@ -828,6 +834,7 @@ Only the WAV converter and command line tool are used. Usage text names vgm-rhyt
 The encoder uses material from Aaron Giles's ymfm ADPCM-A decoder at
 81aec25ccbb98f4873a255f7551ac4dadac59b4a under BSD-3-Clause. No rhythm samples are included.
 
+~~~~text
 MIT License
 
 Copyright (c) 2026 ace88 contributors
@@ -849,7 +856,9 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
+~~~~
 
+~~~~text
 BSD 3-Clause License
 
 Copyright (c) 2021, Aaron Giles
@@ -879,6 +888,7 @@ SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER
 CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY,
 OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+~~~~
 
 ## Mikey (Atari Lynx)
 
@@ -886,6 +896,7 @@ ValleyBell/libvgm d21ebe41f7ee5f085b312d036556ff0b735ac9f1, emu/cores/mikey.c on
 C port by Valley Bell. Timer and audio implementation adapted for libvgmplay in C++20.
 The following terms apply to this component only.
 
+~~~~text
 The MIT License (MIT)
 
 Copyright (c) laoo
@@ -895,6 +906,7 @@ Permission is hereby granted, free of charge, to any person obtaining a copy of 
 The above copyright notice and this permission notice shall be included in all copies or substantial portions of the Software.
 
 THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+~~~~
 
 ## PinMAME BSMT2000 PCM
 
@@ -904,7 +916,7 @@ bsmt2000.c and bsmt2000.h by Aaron Giles, Steve Ellenoff, Martin Adrian and Cars
 Both are marked BSD-3-Clause. Only the PCM portion was adapted to C++ with VGM timing, ROM and register handling.
 No ADPCM decoder, DSP firmware or machine framework is included.
 
-```text
+~~~~text
 The 3-Clause BSD License:
 
 Copyright (C) 1999-2026 PinMAME development team and contributors
@@ -934,4 +946,4 @@ OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF LIABIL
 WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE)
 ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY
 OF SUCH DAMAGE.
-```
+~~~~

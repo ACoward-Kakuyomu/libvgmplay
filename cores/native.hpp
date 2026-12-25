@@ -4,11 +4,38 @@
 #include <vgm/plugin_api.h>
 #include <vgm/time_base.hpp>
 #include <algorithm>
+#include <cmath>
 #include <memory>
 #include <span>
 
 namespace vgm {
+template <unsigned Voices, unsigned Buses> struct PeakLevels {
+    uint64_t begin{};
+    float values[Voices][Buses]{};
+    bool enabled{};
+};
+template <unsigned Buses> struct PeakLevels<0, Buses> {};
+
 template <class Chip> struct Native {
+    static constexpr unsigned peak_count = [] {
+        if constexpr (requires { Chip::peak_voices; })
+            return Chip::peak_voices;
+        return 0u;
+    }();
+    static constexpr bool has_voices = requires(Chip& c) { c.voice_count(); };
+    static unsigned peak_slots(Chip& chip) {
+        if constexpr (has_voices)
+            return chip.voice_count();
+        return peak_count;
+    }
+    static bool valid_peak(Chip& chip, unsigned id) {
+        if (id >= peak_count)
+            return false;
+        if constexpr (has_voices)
+            return voice_index(chip, id) != chip.voice_count();
+        return true;
+    }
+    PeakLevels<peak_count, Chip::channels> peaks;
     Chip chip;
     uint32_t clock;
     Time now{};
@@ -32,7 +59,12 @@ template <class Chip> struct Native {
         if (c->clock_hz > UINT32_MAX || !abi::supports(Chip::descriptor, *c))
             return VGM_UNSUPPORTED;
         uint64_t flags = 0;
-        for (auto& o : std::span(c->options, c->option_count)) {
+        auto options = std::span(c->options, c->option_count);
+        for (size_t i = 0; i < options.size(); ++i) {
+            const auto& o = options[i];
+            for (const auto& prior : options.first(i))
+                if (prior.key == o.key)
+                    return VGM_INVALID_ARGUMENT;
             if (o.struct_size != sizeof(o) || o.reserved || (o.flags & ~uint32_t(VGM_OPTION_REQUIRED)))
                 return VGM_INVALID_ARGUMENT;
             if (o.key == VGM_CONFIG_CHIP_FLAGS) {
@@ -77,6 +109,8 @@ template <class Chip> struct Native {
             s.chip.reset();
             s.now = {};
             s.frame = 0;
+            if constexpr (peak_count)
+                s.peaks = {0, {}, s.peaks.enabled};
             s.failed = false;
             return VGM_OK;
         } catch (...) {
@@ -129,8 +163,18 @@ template <class Chip> struct Native {
         try {
             while (s.frame < end) {
                 auto n = uint32_t(std::min<uint64_t>(256, end - s.frame));
-                for (uint32_t j = 0; j < n; j++)
-                    s.chip.sample(block + j * stride);
+                if constexpr (peak_count) {
+                    if (s.peaks.enabled) {
+                        for (uint32_t j = 0; j < n; ++j)
+                            s.chip.sample(block + j * stride, s.peaks.values);
+                    } else {
+                        for (uint32_t j = 0; j < n; ++j)
+                            s.chip.sample(block + j * stride);
+                    }
+                } else {
+                    for (uint32_t j = 0; j < n; ++j)
+                        s.chip.sample(block + j * stride);
+                }
                 if (emit(user, s.frame, block, n) != VGM_OK)
                     return VGM_SINK_ERROR;
                 s.frame += n;
@@ -159,10 +203,14 @@ template <class Chip> struct Native {
         }();
         if (!w || w->struct_size < sizeof(*w) || w->reserved || w->flags)
             return VGM_INVALID_ARGUMENT;
-        if (w->kind == VGM_WRITE_CLOCK && (Chip::support.capabilities & VGM_CAP_RUNTIME_CLOCK)) {
+        if (w->kind == VGM_WRITE_CLOCK) {
+            if (!(Chip::support.capabilities & VGM_CAP_RUNTIME_CLOCK))
+                return VGM_UNSUPPORTED;
             if (w->port || w->address || w->width_bits != 32 || !w->value)
                 return VGM_INVALID_ARGUMENT;
-        } else if (w->kind == VGM_WRITE_BANK && (Chip::support.capabilities & VGM_CAP_BANK)) {
+        } else if (w->kind == VGM_WRITE_BANK) {
+            if (!(Chip::support.capabilities & VGM_CAP_BANK))
+                return VGM_UNSUPPORTED;
             if (w->port || w->width_bits != 16 || w->value > 65535 || w->address > 255)
                 return VGM_INVALID_ARGUMENT;
         } else if constexpr (Chip::support.chip_id == VGM_CHIP_MSM5205) {
@@ -214,6 +262,27 @@ template <class Chip> struct Native {
         if constexpr ((Chip::support.capabilities & (VGM_CAP_ROM | VGM_CAP_RAM | VGM_CAP_WAVETABLE)) != 0)
             return memory;
         return nullptr;
+    }
+    static unsigned voice_index(Chip& chip, uint32_t id) {
+        unsigned i = 0;
+        while (i < chip.voice_count() && chip.voice_info(i).voice_id != id)
+            ++i;
+        return i;
+    }
+    // Keep exceptions inside the plugin even for optional observation callbacks.
+    template <auto Fn, class... Args>
+    static vgm_status VGM_CALL guarded(vgm_instance* v, Args... args) noexcept {
+        if (!v)
+            return VGM_INVALID_ARGUMENT;
+        if (get(v)->failed)
+            return VGM_FAILED_INSTANCE;
+        try {
+            return Fn(v, args...);
+        } catch (const std::bad_alloc&) {
+            return VGM_OUT_OF_MEMORY;
+        } catch (...) {
+            return VGM_CORE_ERROR;
+        }
     }
     static vgm_status VGM_CALL pcm_state(vgm_instance* v, uint32_t id, vgm_pcm_voice_state_v1* s) {
         if (!v || !s || s->struct_size < sizeof(*s) || id >= get(v)->chip.voice_count())
@@ -296,57 +365,152 @@ template <class Chip> struct Native {
                 return VGM_OK;
             }
         }
+        if constexpr (peak_count) {
+            if (id == VGM_EXT_VOICE_PEAK && major == 1) {
+                static constexpr vgm_peak_api_v1 api{
+                    sizeof(api), 1, 0, 0,
+                    guarded<[](vgm_instance* v, uint32_t* n) -> vgm_status {
+                        if (!n)
+                            return VGM_INVALID_ARGUMENT;
+                        *n = peak_slots(get(v)->chip);
+                        return VGM_OK;
+                    }>,
+                    guarded<[](vgm_instance* v, uint32_t i, vgm_peak_info_v1* d) -> vgm_status {
+                        auto& n = *get(v);
+                        if (!d || d->struct_size < sizeof(*d) || i >= peak_slots(n.chip))
+                            return VGM_INVALID_ARGUMENT;
+                        unsigned slot = i;
+                        const char* name;
+                        if constexpr (has_voices) {
+                            auto voice = n.chip.voice_info(i);
+                            slot = voice.voice_id;
+                            name = voice.name;
+                        } else {
+                            static constexpr const char* names[]{
+                                "Channel 1", "Channel 2", "Channel 3", "Channel 4",
+                                "Channel 5", "Channel 6", "Channel 7", "Channel 8",
+                                "Channel 9", "Channel 10", "Channel 11", "Channel 12",
+                                "Channel 13", "Channel 14", "Channel 15", "Channel 16",
+                                "Channel 17", "Channel 18", "Channel 19", "Channel 20",
+                                "Channel 21", "Channel 22", "Channel 23", "Channel 24",
+                                "Channel 25", "Channel 26", "Channel 27", "Channel 28",
+                                "Channel 29", "Channel 30", "Channel 31", "Channel 32",
+                                "Channel 33", "Channel 34", "Channel 35", "Channel 36",
+                                "Channel 37", "Channel 38", "Channel 39", "Channel 40",
+                                "Channel 41", "Channel 42", "Channel 43", "Channel 44",
+                                "Channel 45", "Channel 46", "Channel 47", "Channel 48"};
+                            static_assert(peak_count <= std::size(names));
+                            name = names[i];
+                        }
+                        vgm_pcm_format_v1 f{};
+                        f.struct_size = sizeof(f);
+                        auto rc = format(v, &f);
+                        if (rc != VGM_OK)
+                            return rc;
+                        *d = {sizeof(*d), slot, VGM_PEAK_DIRECT, (1u << f.channels) - 1, {}, name};
+                        if constexpr (requires { Chip::peak_path; })
+                            d->path = Chip::peak_path;
+                        std::copy_n(f.channel_roles, f.channels, d->channel_roles);
+                        return VGM_OK;
+                    }>,
+                    guarded<[](vgm_instance* v, uint32_t on) -> vgm_status {
+                        auto& n = *get(v);
+                        if (on != 0 && on != 1)
+                            return VGM_INVALID_ARGUMENT;
+                        if (n.peaks.enabled != bool(on))
+                            n.peaks = {n.frame, {}, bool(on)};
+                        return VGM_OK;
+                    }>,
+                    guarded<[](vgm_instance* v, uint32_t id, vgm_voice_peak_v1* d) -> vgm_status {
+                        auto& n = *get(v);
+                        if (!d || d->struct_size < sizeof(*d) || !valid_peak(n.chip, id))
+                            return VGM_INVALID_ARGUMENT;
+                        *d = {};
+                        d->struct_size = sizeof(*d);
+                        d->end = n.frame;
+                        d->begin = n.peaks.enabled ? n.peaks.begin : n.frame;
+                        if (!n.peaks.enabled)
+                            d->state = VGM_PEAK_DISABLED;
+                        else if (d->begin == d->end)
+                            d->state = VGM_PEAK_EMPTY;
+                        else {
+                            d->state = VGM_PEAK_VALID;
+                            d->valid_mask = (1u << n.output_count()) - 1;
+                            std::copy_n(n.peaks.values[id], n.output_count(), d->peak);
+                        }
+                        return VGM_OK;
+                    }>,
+                    guarded<[](vgm_instance* v) -> vgm_status {
+                        auto& n = *get(v);
+                        n.peaks = {n.frame, {}, n.peaks.enabled};
+                        return VGM_OK;
+                    }>};
+                *out = &api;
+                return VGM_OK;
+            }
+        }
         if constexpr (requires { &Chip::pcm_state; }) {
             if (id == VGM_EXT_PCM_VOICE && major == 1) {
-                static constexpr vgm_pcm_voice_api_v1 pcm{sizeof(pcm), 1, 0, 0, pcm_state, pcm_copy};
+                static constexpr vgm_pcm_voice_api_v1 pcm{sizeof(pcm), 1, 0, 0,
+                                                          guarded<pcm_state>, guarded<pcm_copy>};
                 *out = &pcm;
                 return VGM_OK;
             }
         }
-        if (id != VGM_EXT_VOICE || major != 1)
-            return VGM_UNSUPPORTED;
+        if constexpr (has_voices)
+            if (id == VGM_EXT_VOICE && major == 1)
+                return query_voice(out);
+        return VGM_UNSUPPORTED;
+    }
+    static vgm_status query_voice(const void** out) noexcept {
         static constexpr vgm_voice_api_v1 table{
             sizeof(vgm_voice_api_v1), 1, 0, 0,
-            [](vgm_instance* v) -> uint32_t { return v ? get(v)->chip.voice_count() : 0; },
-            [](vgm_instance* v, uint32_t i, vgm_voice_info_v1* info) -> vgm_status {
+            [](vgm_instance* v) noexcept -> uint32_t {
+                try {
+                    return v && !get(v)->failed ? get(v)->chip.voice_count() : 0;
+                } catch (...) {
+                    return 0;
+                }
+            },
+            guarded<[](vgm_instance* v, uint32_t i, vgm_voice_info_v1* info) -> vgm_status {
                 if (!v || !info || info->struct_size < sizeof(*info) || i >= get(v)->chip.voice_count())
                     return VGM_INVALID_ARGUMENT;
                 *info = get(v)->chip.voice_info(i);
                 return VGM_OK;
-            },
-            [](vgm_instance* v, uint32_t i, uint32_t* value) -> vgm_status {
+            }>,
+            guarded<[](vgm_instance* v, uint32_t i, uint32_t* value) -> vgm_status {
+                if (!value || voice_index(get(v)->chip, i) == get(v)->chip.voice_count())
+                    return VGM_INVALID_ARGUMENT;
                 if constexpr (requires { get(v)->chip.muted; }) {
-                    if (!v || !value || i >= get(v)->chip.voice_count())
-                        return VGM_INVALID_ARGUMENT;
                     *value = (get(v)->chip.muted >> i) & 1;
                     return VGM_OK;
                 } else
                     return VGM_UNSUPPORTED;
-            },
-            [](vgm_instance* v, uint32_t i, uint32_t value) -> vgm_status {
+            }>,
+            guarded<[](vgm_instance* v, uint32_t i, uint32_t value) -> vgm_status {
+                if ((value != 0 && value != 1) || voice_index(get(v)->chip, i) == get(v)->chip.voice_count())
+                    return VGM_INVALID_ARGUMENT;
                 if constexpr (requires { get(v)->chip.muted; }) {
-                    if (!v || i >= get(v)->chip.voice_count() || value > 1)
-                        return VGM_INVALID_ARGUMENT;
                     auto& c = get(v)->chip;
+                    get(v)->failed = true;
                     c.apply_mute((c.muted & ~(1u << i)) | (value << i));
+                    get(v)->failed = false;
                     return VGM_OK;
                 } else
                     return VGM_UNSUPPORTED;
-            },
-            [](vgm_instance* v, uint32_t i, vgm_voice_state_v1* s) -> vgm_status {
+            }>,
+            guarded<[](vgm_instance* v, uint32_t i, vgm_voice_state_v1* s) -> vgm_status {
                 if (!v || !s || s->struct_size < sizeof(*s))
                     return VGM_INVALID_ARGUMENT;
                 auto& n = *get(v);
                 if (n.failed)
                     return VGM_FAILED_INSTANCE;
+                const auto index = voice_index(n.chip, i);
+                if (index == n.chip.voice_count())
+                    return VGM_INVALID_ARGUMENT;
                 *s = {};
                 s->struct_size = sizeof(*s);
                 s->time = {n.now.tick, n.now.frac, 0};
-                unsigned index = 0;
-                while (index < n.chip.voice_count() && n.chip.voice_info(index).voice_id != i)
-                    ++index;
-                if (index == n.chip.voice_count())
-                    return VGM_INVALID_ARGUMENT;
                 s->kind = n.chip.voice_info(index).kind;
                 if constexpr (requires { &Chip::pcm_state; }) {
                     vgm_pcm_voice_state_v1 snapshot{};
@@ -358,12 +522,12 @@ template <class Chip> struct Native {
                 } else
                     n.chip.voice_state(i, n.clock, *s);
                 return VGM_OK;
-            }};
+            }>};
         *out = &table;
         return VGM_OK;
     }
     static constexpr decltype(vgm_plugin_api_v1::query_extension) extensions() {
-        if constexpr (requires(Chip& c) { c.voice_count(); })
+        if constexpr (has_voices || peak_count != 0)
             return query;
         return nullptr;
     }

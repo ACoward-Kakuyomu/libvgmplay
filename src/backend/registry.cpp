@@ -106,7 +106,7 @@ Result<Core> Registry::create(const ChipRequirement& req, const Choices& choices
         if (abi::supports(d, config)) {
             vgm_instance* raw = nullptr;
             auto rc = f.api->create(f.index, &config, &raw);
-            Core core{f, {raw, Destroy{f.module, f.api->destroy}}, {}, {}};
+            Core core{f, {rc == VGM_OK ? raw : nullptr, Destroy{f.module, f.api->destroy}}, {}, {}};
             core.format.struct_size = sizeof(core.format);
             if (rc == VGM_OK && raw && f.api->get_pcm_format(raw, &core.format) == VGM_OK &&
                 abi::validate_pcm_format(core.format) == VGM_OK) {

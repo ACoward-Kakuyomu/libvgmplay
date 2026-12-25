@@ -57,7 +57,7 @@ struct Oki58 : OkiClock<3072> {
                                                        1,
                                                        "mame.okim6258",
                                                        "MAME OKIM6258",
-                                                       "1.0.0",
+                                                       "1.2.0",
                                                        "f34f02505e32c1993c6a782b6814232cbfc74e36",
                                                        "BSD-3-Clause",
                                                        &support};
@@ -115,7 +115,8 @@ struct Oki58 : OkiClock<3072> {
             return clock_write(w);
         }
     }
-    void sample(float* out) {
+    static constexpr unsigned peak_voices = 1;
+    void sample(float* out, float (*peaks)[2] = nullptr) {
         static constexpr unsigned divisors[]{1024, 768, 512, 512};
         // hold both the output and fractional phase only at a missing low nibble.
         // A new write wins even on the deadline. A repeated byte cannot rearm the wait.
@@ -140,6 +141,9 @@ struct Oki58 : OkiClock<3072> {
         auto value = playing ? float(held) / 2048 : 0.f;
         out[0] = pan & 2 ? 0 : value;
         out[1] = pan & 1 ? 0 : value;
+        if (peaks)
+            for (unsigned i = 0; i < 2; ++i)
+                peaks[0][i] = std::max(peaks[0][i], std::abs(out[i]));
     }
 };
 #endif
@@ -153,7 +157,7 @@ struct Oki95 : OkiClock<660> {
                                                        1,
                                                        "mame.okim6295",
                                                        "MAME OKIM6295",
-                                                       "1.0.0",
+                                                       "1.2.0",
                                                        "f34f02505e32c1993c6a782b6814232cbfc74e36",
                                                        "BSD-3-Clause",
                                                        &support};
@@ -272,10 +276,12 @@ struct Oki95 : OkiClock<660> {
         }
         return true;
     }
-    void sample(float* out) {
+    static constexpr unsigned peak_voices = 4;
+    void sample(float* out, float (*peaks)[1] = nullptr) {
         auto count = ticks(setting ? 132 : 165);
         int sum = 0;
-        for (auto& v : voices) {
+        for (unsigned id = 0; id < peak_voices; ++id) {
+            auto& v = voices[id];
             for (unsigned i = 0; i < count; ++i) {
                 if (v.pos == v.end) {
                     v.held = 0;
@@ -286,6 +292,8 @@ struct Oki95 : OkiClock<660> {
                 ++v.pos;
             }
             sum += v.held;
+            if (peaks)
+                peaks[id][0] = std::max(peaks[id][0], std::abs(float(v.held)) / 65536);
         }
         *out = float(sum) / 65536;
     }

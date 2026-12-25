@@ -4,6 +4,15 @@
 
 Changes appear newest first. See the [README](README.en.md) for installation and upgrades.
 
+## 1.1.0-rc.2
+
+This second release candidate for 1.1.0 includes the following changes since RC.1.
+
+- [Voice Peak](docs/player-api.en.md#voice-peak) reports peak amplitude by voice and output bus on 49 of 51 built-in cores. Monitoring is off by default and independent of the LEVEL setting. NES, PWM and some mixed signal paths are excluded.
+- Player ABI 1.3 also accepts requests for 1.0 through 1.2. Update headers and libraries together to use the new features. Plugin ABI stays at 1.0 with an optional peak extension. See the [examples](docs/player-guide.en.md).
+- Fixed invalid voice handling on X1-010, start and end handling on YMZ280B, ADPCM-B register uploads on YM2608 and Y8950, and DAC stream loops after repositioning. Affected tracks may sound different.
+- Improved PCM monitoring reset on seek, input and voice ID validation, and CLI error handling.
+
 ## 1.1.0-rc.1
 
 This is a release candidate for 1.1.0. Please check existing applications, audio balance and note displays.
@@ -18,7 +27,7 @@ This is a release candidate for 1.1.0. Please check existing applications, audio
 
 - Moved macOS ARM64 builds and tests to macOS 26 while keeping the deployment target at 15.0.
 - Adjusted the mix in the built-in [Yamaha cores](docs/yamaha.en.md). SSG amplitude is now 25% of its 1.0.0 level on YM2203 and 50% on YM2608. FM, ADPCM, rhythm, YM2610/B and external core levels are unchanged.
-- **Upgrade note** PCM output changes for songs using these SSG buses. VGM volume settings still apply. If your application already attenuates these buses, review that adjustment to avoid reducing the level twice.
+- **Upgrade note** – PCM output changes for songs using these SSG buses. VGM volume settings still apply. If your application already attenuates these buses, review that adjustment to avoid reducing the level twice.
 - Clarified Player and Plugin ABI 1.0 compatibility and improved third-party credits. Removed notices for test-only dependencies absent from the distribution. No API or ABI changes.
 
 ## 1.0.0

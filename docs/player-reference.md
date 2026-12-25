@@ -1,4 +1,4 @@
-# Player 1.2 リファレンス
+# Player 1.3 リファレンス
 
 [English](player-reference.en.md)
 
@@ -10,7 +10,7 @@ C11 は [player.h](../include/vgm/player.h)、C++20 は [player.hpp](../include/
 
 製品 1.0.0 以降、同じ OS・CPU・呼出規約では、同一 major の Player C ABI の後方互換性を維持する。初版より前の開発版は同じ番号でも互換性を保証しない。移行時は正式版のヘッダーとライブラリをそろえて再ビルドする。
 
-`vgm_get_player_api(major, minor)` は現行表なら (1, 2) を指定する。動的ロードには vgm_get_player_api_fn を使う。(1, 0) には minor 0 で last_error までの旧表（対応64ビット環境で248バイト）を返す。(1, 1) は volume と pitch まで（264バイト）、(1, 2) は pcm まで（272バイト）。他の版は NULL。使用前にポインタ、要求した major・minor と要求版の表サイズ以上の struct_size を確認する。公開関数とコールバックは VGM_CALL（Windows では __cdecl）。関数表は読み取り専用でアンロードまで有効。Player と Plugin の版交渉は独立。
+`vgm_get_player_api(major, minor)` は現行表なら (1, 3) を指定する。動的ロードには vgm_get_player_api_fn を使う。(1, 0) には minor 0 で last_error までの旧表（対応64ビット環境で248バイト）を返す。(1, 1) は volume と pitch まで（264バイト）、(1, 2) は pcm まで（272バイト）、(1, 3) は peaks まで（280バイト）。他の版は NULL。使用前にポインタ、要求した major・minor と要求版の表サイズ以上の struct_size を確認する。公開関数とコールバックは VGM_CALL（Windows では __cdecl）。関数表は読み取り専用でアンロードまで有効。Player と Plugin の版交渉は独立。
 
 vgm_player は不透明。1曲・1所有スレッドにつき1つ用意し、すべて破棄後にライブラリを解放する。入力文字列とバイト列は呼出し中保持。出力文字列は借用なので次の操作までにコピーする。構造体はヘッダーの標準配置でゼロ初期化し、struct_size を持つ入出力はその型の sizeof を設定する。指定した型より短い領域、必須ポインタの NULL、無効な状態・添字・列挙値は原則 VGM_INVALID_ARGUMENT。成功するまで出力を読まない。
 
@@ -23,7 +23,7 @@ vgm_player は不透明。1曲・1所有スレッドにつき1つ用意し、す
 | VGM_OUT_OF_MEMORY (4) | 確保失敗。ハンドルを破棄し入力や上限を見直す |
 | VGM_CORE_ERROR (5) | コア処理・音色・内部失敗。診断を保存し破棄する |
 | VGM_SINK_ERROR (6) | WAV 出力先の失敗。途中のファイルは未完成 |
-| VGM_FAILED_INSTANCE (7) | Plugin 側の状態。Player 1.2 は専用の戻り値として使用しない |
+| VGM_FAILED_INSTANCE (7) | Plugin の失敗状態、または生成失敗後のピーク取得。復旧後に再取得する |
 
 C には例外を返さない。ハンドル操作に失敗したら次の操作の前に last_error を読む。defaults、create、件数取得、warning、last_error 自身の成否は直接の戻り値で判断する。生成・再生途中の失敗で巻き戻しは保証しない。失敗時も destroy が必要。
 
@@ -38,7 +38,7 @@ C 欄では表を指す api-> を省略した。p はハンドル、& は呼出�
 | create(&p) | Player() | 空の登録簿を持つ。確保失敗では p は NULL |
 | destroy(p) | ~Player() | 戻り値なし。NULL 可。生成側に解放を任せる |
 | defaults(&limits, &options) | limits() と options() が各構造体を返す | 片方は NULL 可。両方 NULL は不可 |
-| add_standard(p) | void | open 前に組込みを一度登録。重複登録に注意。minimal は実コアなし |
+| add_standard(p) | void | open 前に組込みを一度登録。重複登録に注意。登録対象はビルド設定による |
 | load(p, path) | void | open 前に信頼する絶対パスからネイティブモジュールを実行。無効な版・記述子・重複 ID、ロード無効構成で失敗し得る |
 | core_count(p) | uint64_t | 登録した対応組の総数。NULL は0 |
 | core(p, index, &core) | vgm_player_core | index は core_count 未満。1コアが複数行を持つ |
@@ -54,6 +54,13 @@ C 欄では表を指す api-> を省略した。p はハンドル、& は呼出�
 | warning(p, index, &diag) | vgm_player_diagnostic | index は warning_count 未満。曲の警告が先 |
 | last_error(p, &diag) | PlayerError::diagnostic() | 戻り値は照会の成否。直前の操作結果は diag.status |
 
+次の呼び出しには probe・open が不要。PCM 表を使って再生中の声を操作する場合は open が必要。
+
+| C の呼出し | C++ の結果・既定値 | 挙動、引数の条件 |
+|---|---|---|
+| pcm(1, 0) | `identify_copy`、`pcm_state`、`analyze_pcm` ほか下記参照 | 1.2 追加。PCM 用の借用表を返す。未対応版は NULL |
+| pitch(p, &state, a4_hz, &out) | pitch(state, a4_hz = 440.0) → vgm_player_pitch | 1.1 から。取得済みの状態を十二平均律に変換。probe・open 不要。再生位置は変化しない |
+
 以下は open 成功後に使う。位置や長さはステレオの片側1サンプルずつを1フレームとする。
 
 | C の呼出し | C++ の結果・既定値 | 挙動、引数の条件 |
@@ -64,12 +71,10 @@ C 欄では表を指す api-> を省略した。p はハンドル、& は呼出�
 | seek_seconds(p, seconds) | void | 有限・非負の秒数 × rate の小数部を切り捨てて seek |
 | track(p, index, &track) | vgm_player_track | index は position.track_count 未満。採用したトラックだけを列挙 |
 | control(p, key, field, value) | void | VGM_PLAYER_GAIN は有限・非負、VGM_PLAYER_MUTE と VGM_PLAYER_SOLO は0か1。未知のトラックは失敗。複数ソロ可、ミュート優先 |
-| observe(p, fn, user) | void | 同期通知先を設定。fn が NULL なら解除。seek の再実行も通知 |
+| observe(p, fn, user) | observe(fn, user = nullptr) → void | 同期通知先を設定。fn が NULL なら解除。seek の再実行も通知 |
 | voice_count(p, key, &count) | uint32_t | 指定トラックの声数。非対応は VGM_UNSUPPORTED |
 | voice(p, key, index, &voice) | vgm_player_voice | index は voice_count 未満。制御には返された id を使う。声一覧を取得できた場合、状態取得・制御で未知の id は VGM_INVALID_ARGUMENT、既知の声の未対応機能は VGM_UNSUPPORTED |
 | voice_state(p, key, id, &state) | vgm_voice_state_v1 | 状態対応の声だけ。未知 ID、非対応、無効な状態で失敗 |
-| pcm(1, 0) | identify_copy(format, samples) | 1.2 追加。PCM 用の借用表を返す。未対応版は NULL。下記参照 |
-| pitch(p, &state, a4_hz, &out) | pitch(state, a4_hz = 440.0) → vgm_player_pitch | 1.1 から。取得済みの状態を十二平均律に変換。probe・open 不要。再生位置は変化しない |
 | voice_control(p, key, id, field, value) | voice_control(key, id, field, bool) | MUTE / SOLO に0か1。声単位の GAIN は不可。ソロは同じチップ内の全声をミュート制御できる場合のみ |
 | write_wav(p, format, sink, user) | void | VGM_PLAYER_S16 または VGM_PLAYER_F32。現在位置から有限の残りを RIFF に出力。無期限、非対応形式、4 GiB 級のサイズ超過、出力失敗を診断。S16 は範囲内に制限、F32 は過大値を保持 |
 
@@ -80,7 +85,7 @@ C 欄では表を指す api-> を省略した。p はハンドル、& は呼出�
 - vgm_player_limits は input と decoded が各256 MiB、gd3 が1 MiB、banks が256 MiB、memory が2 GiB。commands は16000000命令、same_tick は1000000命令、stream_writes は 2^30 回。上限超過は診断される。シークでもストリーム書込みのセッション累計は戻らない。
 - vgm_player_options の rate は既定48000 Hz（8000〜192000、コアと SRC 比にも依存）。quality は VGM_PLAYER_SINC、試験用は VGM_PLAYER_LINEAR。master_gain は open 時に固定（再生中の調整は [GUI の例](player-guide.md) を参照）、既定は1、fade_seconds は0、両方とも有限・非負。フェードは末尾に適用される。
 - loop_mode は VGM_PLAYER_AUTO で曲の設定を使う。VGM_PLAYER_REPEAT は repeats（既定0）を追加周回数とする。VGM_PLAYER_UNBOUNDED はループ点必須。limit_ticks は44100 Hz 単位の上限、0は制限なし。無期限時は終端フェードと WAV 不可。
-- opll_melody と vrc7_melody は各120バイト、opll_rhythm は24バイト、opna_rhythm は8192バイト。既定はすべて空。OPNA 素材は YM2608 の曲に限る。required_bank は YM2413 / VRC7 用。OPNA は [chip の照会例](player-guide.md) を参照。check_crc が1で opna_crc32 を照合する。両方の既定は0。旋律の固定 CRC 検査は独立。
+- opll_melody と vrc7_melody は各120バイト、opll_rhythm は24バイト、opna_rhythm は8192バイト。YM2413 は一体形式の opll_bank（144バイト）も指定できる。バッファの既定はすべて空。melody_mode は既定0（既知の旋律の CRC を照合）、任意の120バイト旋律には1を指定する。OPNA 素材は YM2608 の曲に限る。required_bank は YM2413 / VRC7 用。OPNA は [chip の照会例](player-guide.md) を参照。check_crc が1で opna_crc32 を照合する。両方の既定は0。旋律の固定 CRC 検査は独立。
 - vgm_player_info は version（ヘッダーの BCD 整数。0x150 は 1.50、0x171 は 1.71）、ヘッダーの declared_ticks / declared_loop、計測した ticks / loop_ticks、chip_count、gd3[11]。info 成功時の11要素はすべて非 NULL の UTF-8 文字列で、タグなし・空欄は空文字列。GD3 の順は曲名・ゲーム・システム・作曲者の各英語と日本語、日付、作成者、注記。
 - vgm_player_chip は key、variant、clock_hz、required_caps。vgm_player_core は chip、variant、external（外部なら1）、capabilities、id、version、revision、license。`core` と `track` の `core.version` は各実装の版、`revision` は Plugin の `upstream_revision`（上流の固定リビジョン、自作では空の場合あり）。組み込み標準コアの版は [対応表](core-matrix.csv) の `core_version` に対応し、製品版・ABI・上流版とは独立している。
 - vgm_player_track は key、core、clock_hz、required_caps、selection（VGM_PLAYER_DEFAULT、CLI_INSTANCE、CONFIG_INSTANCE、CLI_CHIP、CONFIG_CHIP。各定数に VGM_PLAYER_ 接頭辞）、channels、ネイティブ Hz の分数 rate_num / rate_den、gain、mute、solo。channels は出力バス数。
@@ -201,7 +206,7 @@ YM2413 の opll_rhythm は空（既定）または24バイト。BD、HH/SD、TOM
 
 Player 1.2 の `api->pcm(1, 0)` は独立した読み取り専用表を返す。ポインタ、major・minor、struct_size、identify_copy を確認する。関数は Player ハンドルを使用せず、last_error は更新しない。
 
-`identify_copy(format, samples, count, &key)` には復号済みモノラル全体を int16_t 配列と標本数で渡し、key.struct_size を初期化する。C++20 は `player.identify_copy(format, samples)` に span を渡す。配列は呼出中だけ借用する。形式は VGM_PCM_SIGNED_8、VGM_PCM_C140_COMPRESSED、VGM_PCM_ASIC219_MULAW、VGM_PCM_MULTIPCM_12。入力の振幅や部分範囲を自動補正しない。現時点では呼出側が用意した素材に限る。
+`identify_copy(format, samples, count, &key)` には復号済みモノラル全体を int16_t 配列と標本数で渡し、key.struct_size を初期化する。C++20 は `player.identify_copy(format, samples)` に span を渡す。配列は呼出中だけ借用する。形式は VGM_PCM_SIGNED_8、VGM_PCM_C140_COMPRESSED、VGM_PCM_ASIC219_MULAW、VGM_PCM_MULTIPCM_12。入力の振幅や部分範囲を自動補正しない。
 
 成功時の vgm_player_sample_key は schema と decoder_version が各1、format、sample_count、sha256（全標本を符号付き16ビット LE 順に並べたバイト列の SHA-256、32バイト）。照合にはこの5項目すべてを使う。再生速度・物理番地は含まない。解析区間やループ条件は別に照合する。NULL・空配列・未知形式・短い出力は VGM_INVALID_ARGUMENT、表現可能なバイト長の超過は VGM_OVERFLOW。内部確保があるため音声コールバック内で呼ばない。
 
@@ -214,7 +219,7 @@ Player ABI 1.2 の `vgm_player_api_v1` で `api->pcm(1, 0)` を呼び、`vgm_pla
 | state(p, key, id, &ticket) | pcm_state(key, id) | vgm_player_pcm_state の struct_size を初期化して取得。state.voice.time はコア時刻で先読みを含む |
 | copy(p, &ticket, offset, count, dst, capacity, &needed) | copy_samples(ticket, offset, dst) | origin からの標本単位。count は正。容量不足なら必要標本数と VGM_OVERFLOW を返し転記なし |
 | identify(p, &ticket, &key) | identify(ticket) | COMPLETE の全範囲をコピーして識別。未確定なら VGM_UNSUPPORTED |
-| observe(p, fn, user) | observe_pcm(fn, user) | 発音・素材変更を命令順に同期通知。NULL で解除。対象なしは VGM_UNSUPPORTED |
+| observe(p, fn, user) | observe_pcm(fn, user = nullptr) | 発音・素材変更を命令順に同期通知。NULL で解除。対象なしは VGM_UNSUPPORTED |
 | analyze(&s, samples, count, &def) | analyze_pcm(s, samples) | 全体の復号済み int16_t 配列からキーと代表音程を取得。count は origin からの標本数で s.length と一致させる。Player ハンドル不要 |
 | define_reference(&key, &s, hz, rate, &def) | define_reference(key, s, hz, rate) | 基準周波数と基準速度（復号標本/秒）から hz / rate を求める。出所は VGM_PCM_REFERENCE |
 | define_cycles(&key, &s, cycles, &def) | define_cycles(key, s, cycles) | 外部解析による復号1標本あたりの周期数を指定。出所は VGM_PCM_EXTERNAL_ANALYSIS |
@@ -238,3 +243,19 @@ state.valid_fields の VGM_PCM_SPEED は復号後の標本数/秒（MultiPCM は
 ## 基準周波数から音階を求める
 
 C では state と out の struct_size を初期化し、基準 A4 を Hz で渡す。入力は呼出中だけ参照する。VGM_VOICE_FREQUENCY がない場合、周波数または A4 が正の有限値でない場合、NULL や短い構造体は VGM_INVALID_ARGUMENT。69 + 12 × log2(f / A4) を最近傍の整数に丸め、中間は高い側を採る。結果が 0〜127 の外なら VGM_OVERFLOW。成功時は VGM_OK。vgm_player_pitch は midi、name（C、C#、…、B、終端 NUL 込み4バイトの配列）、octave（中央 C は4）、cents（基準音より高ければ正、半音の中間は −50）を値で返す。取得時刻は入力の time を使う。
+
+## Voice Peak 1.0
+
+Player 1.3 の `api->peaks(1, 0)` が返す vgm_player_peak_api_v1 はライブラリ所有。未対応版は NULL。表の版・サイズ・各関数を確認する。以下は open 後に同一の所有スレッドで pull の外から呼ぶ。C は先頭にハンドルとトラックキーを渡し、出力構造体の struct_size を初期化する。
+
+| C の残りの引数 | C++20（先頭に key） | 動作 |
+|---|---|---|
+| count(&n) | peak_count | 対象数を取得。未対応なら VGM_UNSUPPORTED |
+| info(index, &info) | peak_info(index) | 0始まりの添字から vgm_peak_info_v1 を取得。voice_id、借用名 name、測定経路 path、対象 bus_mask、channel_roles を返す |
+| enable(0 または 1) | enable_peaks(bool) | 初期 OFF。ON で開始し、重複 ON は保持。OFF で破棄 |
+| read(voice_id, &peak) | voice_peak(id) | vgm_voice_peak_v1 のスナップショット。繰り返し取得可 |
+| clear() | clear_peaks() | 対象トラックの全声を一括クリア。再生位置と有効設定は維持 |
+
+begin 以上 end 未満が集計区間。各位置に track.rate_den / track.rate_num を掛けるとリセット起点の秒数になる。先読み分を含み、デバイス消費位置とは異なる。seek は再実行終了までの集計を捨て、ループは継続。flags の VGM_PEAK_SKIPPED_FIRST は復元できない途中標本を除外した印。
+
+state は VGM_PEAK_DISABLED（無効）、VGM_PEAK_EMPTY（新しい標本なし）、VGM_PEAK_UNAVAILABLE（分離不能）、VGM_PEAK_VALID（測定済み）。valid_mask のビットが立つ peak[i] のみ有効で、測定済みの0は無音。声のパン・音量反映後、共通飽和や DAC 丸め、SRC・トラック制御前の絶対値最大。1を超えても保持する。バス別ピークの和はマスターピークと一致するとは限らない。不正な声ID・引数は VGM_INVALID_ARGUMENT、不正な観測結果は VGM_CORE_ERROR。

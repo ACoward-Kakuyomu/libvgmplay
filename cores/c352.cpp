@@ -17,7 +17,7 @@ struct Namco {
                                                        1,
                                                        "mame.c352",
                                                        "MAME C352",
-                                                       "1.0.0",
+                                                       "1.2.0",
                                                        "f34f02505e32c1993c6a782b6814232cbfc74e36",
                                                        "BSD-3-Clause",
                                                        &support};
@@ -125,9 +125,11 @@ struct Namco {
         } else
             v.pos = (f & rev) ? v.pos - 1 : v.pos + 1;
     }
-    void sample(float* out) {
+    static constexpr unsigned peak_voices = 32;
+    void sample(float* out, float (*peaks)[4] = nullptr) {
         int total[4]{};
-        for (auto& v : voices) {
+        for (unsigned id = 0; id < peak_voices; ++id) {
+            auto& v = voices[id];
             if (!(v.reg[3] & busy))
                 continue;
             auto next = v.counter + v.reg[2];
@@ -143,7 +145,10 @@ struct Namco {
                 int target = int((v.reg[i / 2] >> (i % 2 ? 0 : 8)) & 255);
                 if (ramp)
                     v.level[i] += (target > v.level[i]) - (target < v.level[i]);
-                total[i] += ((v.reg[3] & phase[i] ? -s : s) * v.level[i]) >> 8;
+                int value = ((v.reg[3] & phase[i] ? -s : s) * v.level[i]) >> 8;
+                total[i] += value;
+                if (peaks)
+                    peaks[id][i] = std::max(peaks[id][i], std::abs(float(value)) / (8 * 32768));
             }
         }
         for (unsigned i = 0; i < 4; ++i)

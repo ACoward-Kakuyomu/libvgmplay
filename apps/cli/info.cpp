@@ -149,12 +149,9 @@ void show(const Player& player, bool json) {
         cout << "]}\n";
 }
 std::optional<unsigned> chip_id(std::string_view text) {
+    auto lower = [](char c) { return c >= 'A' && c <= 'Z' ? c + 32 : int(c); };
     for (unsigned i = 0; i < std::size(names); i++) {
-        std::string label = names[i];
-        for (auto& c : label)
-            if (c >= 'A' && c <= 'Z')
-                c += 32;
-        if (label == text || names[i] == text)
+        if (std::ranges::equal(std::string_view(names[i]), text, {}, lower, lower))
             return unsigned(i);
     }
     return {};
@@ -221,7 +218,7 @@ int main(int argc, char** argv) try {
                "  cores [--chip name] [--json] [--plugin absolute-path]\n"
                "  plugin inspect <trusted-absolute-path> [--json] (executes native code)\n"
 #ifdef VGM_ENABLE_AUDIO
-               "  play <file> [--strict] [--rate hz] [--loops count|infinite] [--fade seconds] [--limit seconds]\n"
+               "  play <file> [same options as render below, except -o and --format]\n"
 #endif
                "  render <file> -o <wav> [--rate hz] [--format s16|f32] [--loops count|infinite]\n"
                "    [--strict] [--limit seconds] [--fade seconds] [--core chip[:instance]=id] [--plugin "
@@ -364,15 +361,6 @@ int main(int argc, char** argv) try {
     }
     if (render && !play && output.empty())
         return usage();
-    if (cores || render)
-        player.add_standard();
-    for (auto& path : plugins) {
-        std::cerr << "Loading this plugin executes native code: " << path << '\n';
-        auto utf8 = path.u8string();
-        player.load(reinterpret_cast<const char*>(utf8.c_str()));
-    }
-    if (cores || inspect)
-        return list(player, json, filter);
     auto error = [&](int code, std::string_view msg, uint64_t at = 0, std::optional<uint8_t> opcode = {}) {
         if (json) {
             cout << "{\"error\":";
@@ -389,6 +377,23 @@ int main(int argc, char** argv) try {
         }
         return code;
     };
+    try {
+        if (cores || render)
+            player.add_standard();
+        for (auto& path : plugins) {
+            std::cerr << "Loading this plugin executes native code: " << path << '\n';
+            auto utf8 = path.u8string();
+            player.load(reinterpret_cast<const char*>(utf8.c_str()));
+        }
+        if (cores || inspect)
+            return list(player, json, filter);
+    } catch (const PlayerError& e) {
+        if (!json)
+            throw;
+        auto d = e.diagnostic();
+        return error(d.status == VGM_UNSUPPORTED ? 3 :
+                     d.status == VGM_INVALID_ARGUMENT || d.status == VGM_OVERFLOW ? 2 : 4, d.message);
+    }
     std::ifstream in(argv[2], std::ios::binary | std::ios::ate);
     if (!in)
         return error(4, "cannot open input");
@@ -402,14 +407,14 @@ int main(int argc, char** argv) try {
         return error(4, "cannot read input");
     try {
         player.probe(data, mode);
+        if (info) {
+            show(player, json);
+            return 0;
+        }
     } catch (const PlayerError& e) {
         auto d = e.diagnostic();
         return error(d.status == VGM_UNSUPPORTED ? 3 : 2, d.message, d.offset,
                      d.has_opcode ? std::optional{uint8_t(d.opcode)} : std::nullopt);
-    }
-    if (info) {
-        show(player, json);
-        return 0;
     }
     uint64_t reported = player.warning_count();
     for (uint64_t i = 0; i < reported; ++i) {
@@ -516,10 +521,15 @@ int main(int argc, char** argv) try {
     std::ofstream wav(output, std::ios::binary);
     if (!wav)
         return error(4, "cannot open WAV");
-    player.write_wav(format, [](void* user, const uint8_t* buffer, uint64_t size) -> vgm_status {
-        auto& out = *static_cast<std::ofstream*>(user);
-        return out.write(reinterpret_cast<const char*>(buffer), std::streamsize(size)) ? VGM_OK : VGM_SINK_ERROR;
-    }, &wav);
+    try {
+        player.write_wav(format, [](void* user, const uint8_t* buffer, uint64_t size) -> vgm_status {
+            auto& out = *static_cast<std::ofstream*>(user);
+            return out.write(reinterpret_cast<const char*>(buffer), std::streamsize(size)) ? VGM_OK : VGM_SINK_ERROR;
+        }, &wav);
+    } catch (const PlayerError& e) {
+        report();
+        return fail(e.diagnostic());
+    }
     report();
     wav.close();
     if (!wav)
