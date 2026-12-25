@@ -14,7 +14,7 @@ struct Pokey {
                                                        1,
                                                        "mame.pokey",
                                                        "MAME POKEY",
-                                                       "1.0.0",
+                                                       "1.1.0",
                                                        "f34f02505e32c1993c6a782b6814232cbfc74e36",
                                                        "BSD-3-Clause",
                                                        &support};
@@ -35,6 +35,38 @@ struct Pokey {
     std::array<Channel, 4> channelsData{};
     unsigned aud{}, sk{}, div28{}, div114{}, elapsed{}, sum{};
     unsigned p4{}, p5{}, p9{}, p17{};
+    unsigned voice_count() const { return 4; }
+    vgm_voice_info_v1 voice_info(unsigned i) const {
+        constexpr const char* names[]{"Channel 1", "Channel 2", "Channel 3", "Channel 4"};
+        return {sizeof(vgm_voice_info_v1), i, VGM_VOICE_TONE, 0, VGM_VOICE_INFO_STATE, names[i]};
+    }
+    void voice_state(unsigned i, unsigned clock, vgm_voice_state_v1& s) const {
+        const auto& c = channelsData[i];
+        const bool running = (sk & 3) != 0;
+        const bool volume_only = (c.control & 0x10) != 0;
+        s.valid_fields = VGM_VOICE_ACTIVE | VGM_VOICE_LEVEL;
+        s.level = c.control & 15;
+        s.active = s.level && (running || volume_only);
+        if (volume_only)
+            return;
+        if ((c.control & 0xa0) != 0xa0) { // Polynomial waveform or POLY5 clock gate.
+            s.kind = VGM_VOICE_NOISE;
+            return;
+        }
+        if (!running || (i < 2 && ((sk & 8) || (aud & (4u >> i)))))
+            return;
+        const unsigned pair = i / 2;
+        const bool joined = (aud & (16u >> pair)) != 0;
+        if (joined && !(i & 1))
+            return;
+        const bool fast = (aud & (64u >> pair)) && (joined || !(i & 1));
+        const unsigned value = joined ? (unsigned(c.freq) << 8) | channelsData[i - 1].freq : c.freq;
+        // Borrow is checked on the increment tick itself. Only fast clocks
+        // count the remaining three (six when joined) ticks before reload.
+        const unsigned half = fast ? value + (joined ? 7 : 4) : (value + 1) * ((aud & 1) ? 114 : 28);
+        s.valid_fields |= VGM_VOICE_FREQUENCY;
+        s.frequency_hz = clock / (2.0 * half);
+    }
     void shift() {
         p4 = ((p4 << 1) | (~((p4 >> 2) ^ (p4 >> 3)) & 1)) & 15;
         p5 = ((p5 << 1) | (~((p5 >> 2) ^ (p5 >> 4)) & 1)) & 31;

@@ -4,6 +4,16 @@
 
 Changes appear newest first. See the [README](README.en.md) for installation and upgrades.
 
+## 1.1.0-rc.1
+
+This is a release candidate for 1.1.0. Please check existing applications, audio balance and note displays.
+
+- **Mix change** – In default compatibility mode, built-in YM2203 and YM2608 now set SSG gain to 50% of the main gain when both are nonzero. Explicit SSG mutes are preserved. A zero main gain keeps the previous attenuation. With `--strict`, file gains apply without built-in attenuation. Review any additional compensation in your app. [Gain details](docs/yamaha.en.md)
+- Compatibility mode now warns and accepts a validated volume table sharing its extra-header offset with the second clock table when no second chip is declared. Both text and JSON output from `vgmplay info` include per-chip gain details.
+- The [Player API](docs/player-api.en.md) now reports voice state for 25 built-in cores, up from four. Four still support per-voice mute. Convert reference frequencies to note names, MIDI numbers and cents.
+- Identify C140-family and MultiPCM samples, estimate representative pitch for single notes on request and reuse results across songs. RF5C68/164 support position, speed and range copies. [Limitations](docs/open-issues.en.md)
+- **Upgrading** – Player ABI 1.2 also accepts 1.0 and 1.1 requests. Pair new C++ headers with matching libraries. Plugin ABI remains at 1.0 with an optional PCM Voice extension. For this RC, omit the version in CMake package searches and select the installation with `libvgmplay_DIR`.
+
 ## 1.0.1
 
 - Moved macOS ARM64 builds and tests to macOS 26 while keeping the deployment target at 15.0.

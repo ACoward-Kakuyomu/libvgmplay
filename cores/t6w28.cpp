@@ -10,7 +10,7 @@ struct T6w28 {
     static constexpr vgm_chip_support_v1 support{
         VGM_CHIP_SN76489, VGM_VARIANT_T6W28, VGM_CAP_REG8 | VGM_CAP_PORT | VGM_CAP_STEREO | VGM_CAP_TIMING_SAMPLE};
     static constexpr vgm_core_descriptor_v1 descriptor{
-        sizeof(vgm_core_descriptor_v1), 1, "mame.t6w28", "MAME T6W28", "1.0.0",
+        sizeof(vgm_core_descriptor_v1), 1, "mame.t6w28", "MAME T6W28", "1.1.0",
         "f34f02505e32c1993c6a782b6814232cbfc74e36", "BSD-3-Clause", &support};
     static bool flags(uint64_t v) { return v == 0x100006; }
 
@@ -18,6 +18,22 @@ struct T6w28 {
     unsigned level[16]{}, period[4]{}, count[4]{}, seed{};
     bool high[3]{};
 
+    unsigned voice_count() const { return 4; }
+    vgm_voice_info_v1 voice_info(unsigned i) const {
+        constexpr const char* names[]{"Tone 1", "Tone 2", "Tone 3", "Noise"};
+        return {sizeof(vgm_voice_info_v1), i, uint32_t(i == 3 ? VGM_VOICE_NOISE : VGM_VOICE_TONE),
+                0, VGM_VOICE_INFO_STATE, names[i]};
+    }
+    void voice_state(unsigned i, unsigned clock, vgm_voice_state_v1& s) const {
+        s.valid_fields = VGM_VOICE_ACTIVE | VGM_VOICE_PAN;
+        const unsigned volume = 2 * i + 1;
+        s.pan_mask = (reg[1][volume] < 15 ? 1u : 0u) | (reg[0][volume] < 15 ? 2u : 0u);
+        s.active = s.pan_mask != 0;
+        if (i < 3 && reg[1][2 * i]) {
+            s.valid_fields |= VGM_VOICE_FREQUENCY;
+            s.frequency_hz = clock / (2.0 * divider * period[i]);
+        }
+    }
     void reset() {
         *this = {};
         for (auto& bank : reg)

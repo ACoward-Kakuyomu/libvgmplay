@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 #include "native.hpp"
-#include <ymfm_opn.h>
+#include "opn_voices.hpp"
 #include <optional>
 namespace vgm {
 namespace {
@@ -14,13 +14,18 @@ struct Opn2 : ymfm::ymfm_interface {
                                                        2,
                                                        "ymfm.opn2",
                                                        "ymfm YM2612 / YM3438",
-                                                       "1.0.0",
+                                                       "1.1.0",
                                                        "7c14828549bcfc0fde5347aa32518eb25386d68b",
                                                        "BSD-3-Clause",
                                                        variants};
     static bool flags(uint64_t v) { return !v; }
     // ym3438 inherits the register, timer and DAC state; only generate differs.
-    std::optional<ymfm::ym3438> chip;
+    std::optional<ObservedOpn<ymfm::ym3438>> chip;
+    unsigned voice_count() const { return chip->voice_count(); }
+    vgm_voice_info_v1 voice_info(unsigned i) const { return chip->voice_info(i); }
+    void voice_state(unsigned id, unsigned clock, vgm_voice_state_v1& s) {
+        chip->voice_state(id, clock, s);
+    }
     bool cmos{};
     bool configure(uint32_t variant, uint64_t) {
         cmos = variant == VGM_VARIANT_YM3438;
@@ -39,6 +44,7 @@ struct Opn2 : ymfm::ymfm_interface {
             return false;
         chip->write(w.port * 2, uint8_t(w.address));
         chip->write(w.port * 2 + 1, uint8_t(w.value));
+        chip->observe_key(w);
         return true;
     }
     void sample(float* out) {

@@ -16,6 +16,8 @@ After a successful probe, [Player](player-reference.en.md) owns the decompressed
 | 34 | Relative data offset from 1.50 onward. Earlier files start at absolute 40. Minimum header is 64 bytes. |
 | BC | Extra Header from 1.70. Validate size, table offsets, counts and overlaps. Retain second clocks and volumes with instance, paired and relative flags. |
 
+If both tables start at the same offset and no second chip is declared, compatibility mode accepts a valid, nonempty volume table and warns that it ignored the second clock pointer. Every entry must target instance 0 of a declared chip with reserved flag bits clear. Strict mode rejects this overlap.
+
 1.00/1.01 share an FM field. Separate FM fields start in 1.10. The last clock field starts at 30 through 1.50, 74 in 1.51/1.60, B4 in 1.61/1.70, E0 in 1.71 and FC in 1.72. Treat ordinary header bytes overlapping data or the Extra Header as zero. IDs 05, 10, 11 and 1F do not use bit 30 for dual chips. Bit 31 is chip-specific. A command with no clock declaration yields a warning and a 0 Hz request. Core selection checks playback requirements later.
 
 Default `vgm_player_limits` allow 256 MiB each for compressed and expanded inputs, 1 MiB for GD3, 256 MiB total banks/images/RAM, 16 million commands and one million at one timestamp. The 2 GiB variable-data budget counts input, expanded data, old and new allocations during growth, command indexes, requests, diagnostics and strings. It does not cap process RSS. Commands are counted in advance for command regions of at least 4 MiB. Image accounting uses the maximum per type and instance. Bank ranges and destination state are checked during execution.
@@ -56,6 +58,8 @@ Player defaults to automatic looping. Repeats preserve source positions and orde
 | ticks, declared_ticks, loop_ticks, declared_loop_ticks | Measured and declared integer ticks. Divide by 44100 for seconds. |
 | gd3 | title, game, system, author and their _ja counterparts, date, creator, notes. Missing values are empty strings. |
 | chips | Entries with id, name, instance, variant, clock_hz and caps. SDK IDs and capability bits, chip-specific variants. |
+| raw_volume_modifier, volume_modifier, master_gain | Raw byte, decoded exponent and file multiplier when chips are present. |
+| chips[].volume | Linear main and ssg gains, main_mode and ssg_mode (default, absolute, relative, absolute+relative), effective_main and has_ssg. Only when has_ssg is true, builtin_ssg (built-in factor), ssg_before_compat (gain before adjustment), ssg_adjusted (whether compatibility mode changed it), ssg_only_adjusted (whether the SSG-only adjustment applied with main muted) and effective_ssg (resulting reference gain). See [Player](player-reference.en.md) for the formulas. |
 | unsupported | Empty on successful parsing. Core and data availability still matter. |
 | warnings | offset and message |
 

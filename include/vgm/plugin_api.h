@@ -106,7 +106,7 @@ typedef struct vgm_time_v1 {
 #define VGM_VOICE_INFO_STATE UINT32_C(2)
 enum {
     VGM_VOICE_TONE = 1, VGM_VOICE_NOISE, VGM_VOICE_FM, VGM_VOICE_RHYTHM,
-    VGM_VOICE_PULSE, VGM_VOICE_TRIANGLE, VGM_VOICE_DMC, VGM_VOICE_WAVE
+    VGM_VOICE_PULSE, VGM_VOICE_TRIANGLE, VGM_VOICE_DMC, VGM_VOICE_WAVE, VGM_VOICE_PCM
 };
 enum {
     VGM_VOICE_ACTIVE = 1, VGM_VOICE_KEY_ON = 2, VGM_VOICE_FREQUENCY = 4,
@@ -125,6 +125,29 @@ typedef struct vgm_voice_state_v1 {
     uint64_t sample_position;
     uint32_t pan_mask, level;
 } vgm_voice_state_v1;
+/* Optional PCM observation. Positions and lengths are decoded samples. */
+#define VGM_EXT_PCM_VOICE UINT32_C(4)
+enum {
+    VGM_PCM_SIGNED_8 = 1, VGM_PCM_C140_COMPRESSED, VGM_PCM_ASIC219_MULAW, VGM_PCM_MULTIPCM_12,
+    VGM_PCM_RF_SIGN_MAGNITUDE
+};
+enum { VGM_PCM_SPEED = 1, VGM_PCM_START = 2, VGM_PCM_END = 4, VGM_PCM_LOOP = 8,
+       VGM_PCM_RANGE = 16, VGM_PCM_COMPLETE = 32 };
+typedef struct vgm_pcm_voice_state_v1 {
+    uint32_t struct_size, valid_fields, voice_id, format;
+    vgm_voice_state_v1 voice;
+    uint64_t trigger, material;
+    double speed;
+    uint64_t start, end, loop, origin, length;
+} vgm_pcm_voice_state_v1;
+typedef struct vgm_pcm_voice_api_v1 {
+    uint32_t struct_size, major, minor, reserved;
+    vgm_status (VGM_CALL *state)(vgm_instance *, uint32_t voice_id, vgm_pcm_voice_state_v1 *);
+    /* offset is relative to origin. The caller supplies count writable samples. */
+    vgm_status (VGM_CALL *copy)(vgm_instance *, uint32_t voice_id, uint64_t offset,
+                                uint64_t count, int16_t *out);
+} vgm_pcm_voice_api_v1;
+
 /* Optional raw OPLL melody, once after create/reset and before playback. */
 #define VGM_EXT_OPLL_MELODY UINT32_C(2)
 typedef struct vgm_opll_melody_api_v1 {

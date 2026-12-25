@@ -4,6 +4,34 @@ Original libvgmplay code is licensed under the MIT License in `LICENSE`.
 
 The runtime notices below apply to both shared and static Player distributions. Retain the notices and accompanying licenses when redistributing the linked code. miniaudio is used by the two command-line players. The ace88 encoder is used by vgm-rhythm-rom. External melody files retain their separate attribution and terms.
 
+## PicoSHA2 v1.0.1 (PCM sample identification)
+
+https://github.com/okdshin/PicoSHA2/tree/161cb3fc4170fa7a3eca9e582cebd27cc4d1fe29
+
+```
+MIT License
+
+Copyright (c) 2017 okdshin
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
+
 ## zlib v1.3.2 (VGZ decoding)
 
 ```text
@@ -77,6 +105,7 @@ SOFTWARE.
 ## ymfm
 
 https://github.com/aaronsgiles/ymfm at 7c14828549bcfc0fde5347aa32518eb25386d68b (code only, unused devices filtered at build time)
+Generated opl.cpp explicitly instantiates operator_map for OPL revisions 1 through 3 for Voice queries.
 
 ~~~
 BSD 3-Clause License

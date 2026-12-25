@@ -15,7 +15,7 @@ struct Philips {
                                                        1,
                                                        "mame.saa1099",
                                                        "MAME SAA1099",
-                                                       "1.0.0",
+                                                       "1.1.0",
                                                        "f34f02505e32c1993c6a782b6814232cbfc74e36",
                                                        "BSD-3-Clause",
                                                        &support};
@@ -37,6 +37,21 @@ struct Philips {
     int period(unsigned i) const {
         unsigned octave = (regs[16 + i / 2] >> (4 * (i & 1))) & 7;
         return int((511 - regs[8 + i]) << (8 - octave));
+    }
+    unsigned voice_count() const { return 6; }
+    vgm_voice_info_v1 voice_info(unsigned i) const {
+        constexpr const char* names[]{"Tone 1", "Tone 2", "Tone 3", "Tone 4", "Tone 5", "Tone 6"};
+        return {sizeof(vgm_voice_info_v1), i, VGM_VOICE_TONE, 0, VGM_VOICE_INFO_STATE, names[i]};
+    }
+    void voice_state(unsigned i, unsigned clock, vgm_voice_state_v1& s) const {
+        s.valid_fields = VGM_VOICE_ACTIVE | VGM_VOICE_PAN;
+        s.pan_mask = (regs[i] & 15 ? 1u : 0u) | (regs[i] & 240 ? 2u : 0u);
+        const unsigned bit = 1u << i;
+        s.active = (regs[28] & 1) && s.pan_mask && ((regs[20] | regs[21]) & bit);
+        if (regs[20] & bit) {
+            s.valid_fields |= VGM_VOICE_FREQUENCY;
+            s.frequency_hz = clock / (2.0 * period(i));
+        }
     }
     void clockEnvelope(unsigned i) {
         auto& g = groups[i];

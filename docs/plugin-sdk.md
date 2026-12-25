@@ -138,11 +138,22 @@ laoo.mikey は標準 variant、REG8、port 0、入力クロック上限16 MHz、
 
 ## VGM_EXT_VOICE 1.0
 
-query_extension(instance, VGM_EXT_VOICE, 1, 0, &table) が VGM_OK の場合に限り vgm_voice_api_v1 として参照する。major 1、予約値0、1.0 の全長以上を確認し、末尾の未知領域は無視する。count と info は必須。列挙 index は0から count 未満。voice_id はインスタンス内で一意、reset・モード切替でも不変。出力バス番号と独立し、声数は VGM_MAX_CHANNELS に制限されない。name はインスタンス生存中有効な UTF-8。group はコア内の分類番号で、標準では0、NES の FDS は1。info.kind は基本種別。
+query_extension(instance, VGM_EXT_VOICE, 1, 0, &table) が VGM_OK の場合に限り vgm_voice_api_v1 として参照する。major 1、予約値0、1.0 の全長以上を確認し、末尾の未知領域は無視する。count と info は必須。列挙 index は0から count 未満。voice_id はインスタンス内で一意、reset・モード切替でも不変。出力バス番号と独立し、声数は VGM_MAX_CHANNELS に制限されない。name はインスタンス生存中有効な UTF-8。group はコア内の分類番号で、標準では0、NES の FDS と OPN の SSG は1。YM2610 などでは列挙添字と ID は異なる。info.kind は基本種別。
 
+- 状態取得と消音は独立した能力。観測専用の声は VGM_VOICE_INFO_STATE のみを宣言できる。音高を一つに定められない場合は VGM_VOICE_FREQUENCY を外す。基準 Hz と発音・キー状態の有効性は別に判定する。SCC のように周期指定で波形の進行が止まる場合、キー指定が残っていても周波数は無効にする。Player 1.1 の [pitch](player-reference.md) は正の有効な Hz を音階に変換する。結合時も ID を維持し、未提供の項目だけを valid_fields から外す。POKEY の連結下位や HuC6280 の変調元は音高が無効でもゲート・音量を返す。リズム切替などで変わる現在の種別は state.kind で示す。
 - VGM_VOICE_INFO_MUTE には get_mute と set_mute が必要。0 と1のみ。ABI が扱う値は実効 mute。ホストが solo と合成する。設定は reset でも保持する。複数の声に順次設定する場合、途中で拒否されても先に成功した設定は残る。ホストが一括変更を必要とする場合は再生を破棄する。
 - VGM_VOICE_INFO_STATE には state が必要。出力構造体は呼出前に struct_size を設定する。time と kind は常時有効。valid_fields の ACTIVE と KEY_ON はそれぞれゲート状態とキー指示を0か1で示す。FREQUENCY は非負有限の基準 Hz、PAN は bit 0 が左、bit 1 が右。INSTRUMENT は音色番号、POSITION と LEVEL の単位は[対応表](player-api.md) に従う。未提供の値を推定しない。呼出しはインスタンスを進めず、副作用を伴うレジスタ読取りを行わない。
 - この拡張の欠落や不適合だけで通常再生の候補から除外しない。能力がなければ VGM_UNSUPPORTED。範囲外の index・voice_id、NULL、容量不足は VGM_INVALID_ARGUMENT。所有権、非再入、例外禁止は再生 API と共通。
+
+## VGM_EXT_PCM_VOICE 1.0
+
+周期性・信頼度・補正の保存はこの拡張の責務に含めない。完全な素材を取得できるとき、[Player](player-reference.md) が明示要求で推定する。コアは速度や推定値を Voice の基準周波数として報告しない。
+
+任意拡張 ID 4。既存の Voice 1.0 で VGM_VOICE_PCM を列挙し、同じ voice_id で state と copy の両方を提供する。従来の Plugin 表・Voice 表の長さは不変。query_extension が未対応なら通常再生を維持する。表はインスタンスに属し、major 1・予約値0・全長以上と両関数を確認する。
+
+- state(instance, id, &out) は struct_size を受け、voice に通常の Voice 状態とコア時刻を返す。trigger は再発音ごと、material は素材が変わり得るときに更新する。速度だけの変更では世代を変えない。ホストは通知有効時に適用命令の直後に両世代を比較する。命令間だけで発生する自律的な短音は対象外。
+- copy(instance, id, offset, count, out) は origin からの相対範囲を補間・音量・位相反転前の int16_t に転記する。符号付き8ビットは256倍。RF の符号絶対値は bit 7 が正で大きさを256倍。C140 圧縮と ASIC219 μ-law は各コアの復号値、MultiPCM 12ビットは左詰め。無効 ID・範囲は VGM_INVALID_ARGUMENT、素材なし・参照不能は VGM_UNSUPPORTED。失敗時は部分転記しない。
+- [状態フラグ・照会票の寿命](player-reference.md) に従う。状態取得も転記も再生状態を進めない。速度を VGM_VOICE_FREQUENCY に入れない。
 
 ## ABI 1.0 のレイアウト
 

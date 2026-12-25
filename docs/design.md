@@ -9,7 +9,7 @@ Player は合成済み PCM を pull で返す。機器出力とバッファ管�
 [固定版一覧](../third_party/manifest.toml) の files は対象部品に関連する収録パス。アダプタと第三者部分の条件は個々の表示と [通知](../THIRD_PARTY_NOTICES.md) を確認する。GoogleTest は試験専用で別途供給する。ビルドで必要な固定入力のハッシュは cmake/Inputs.cmake にある。出典、許諾、変更差分を確認してから依存を更新する。
 
 - generated/emu2413.c は固定版 emu2413.c の OPLL_TONE_NUM 定義から位相カウンタのコメント直前までをゼロ初期化の単一バンクに置換。符号付き左シフトを2倍の乗算に変更し、AM 位相を表長の64倍で剰余化している。
-- generated/opl.cpp は固定版 ymfm_opl.cpp の YM2413 既定配列を144バイトのゼロに置換し、YM2423 節から opl_registers_base<4> の明示インスタンス化直前までを除外した。両生成物の再作成は cmake/FilterBanks.cmake の手順を参照。元の音色表は含めない。
+- generated/opl.cpp は固定版 ymfm_opl.cpp の YM2413 既定配列を144バイトのゼロに置換し、YM2423 節から opl_registers_base<4> の明示インスタンス化直前までを除外した。Voice 観測のため OPL リビジョン1〜3 の `operator_map` を明示的に実体化する。両生成物の再作成は cmake/FilterBanks.cmake の手順を参照。元の音色表は含めない。
 - 通常ビルドでは上記の加工済みコードを使い、assets/original 内の MIT 音色から CMake が original_opll.hpp を生成する。YM2413 は旋律120バイトにリズム24バイトを続け、VRC7 は旋律120バイト。実機純正音色の復元ではない。外部指定は [利用例](player-guide.md) を参照。
 - NES は cmake/Nes.cmake で固定入力を加工し、変更表示を付ける。ace88 は変換用 CLI の表示名を変更する。対象 OS や構成に依存する配布記録は実際の成果物ごとに確認する。
 

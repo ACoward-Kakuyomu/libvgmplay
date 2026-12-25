@@ -11,6 +11,18 @@ system_dependencies = ["C runtime", "C math"]
 files = ["third_party/libsamplerate/COPYING","third_party/libsamplerate/include/samplerate.h","third_party/libsamplerate/src/common.h","third_party/libsamplerate/src/mid_qual_coeffs.h","third_party/libsamplerate/src/samplerate.c","third_party/libsamplerate/src/src_linear.c","third_party/libsamplerate/src/src_sinc.c","third_party/libsamplerate/src/src_zoh.c"]
 
 [[component]]
+name = "picosha2"
+upstream_url = "https://github.com/okdshin/PicoSHA2"
+commit = "161cb3fc4170fa7a3eca9e582cebd27cc4d1fe29"
+license_expression = "MIT"
+scope = "runtime-pcm-identity"
+runtime_link = true
+upstream_modifications = false
+third_party_dependencies = []
+system_dependencies = ["C++ standard library"]
+files = ["third_party/picosha2/LICENSE","third_party/picosha2/picosha2.h"]
+
+[[component]]
 name = "miniaudio"
 upstream_url = "https://github.com/mackron/miniaudio.git"
 commit = "f40cf03f80cdb7e741d43e53b7e706e8c1394bcf"

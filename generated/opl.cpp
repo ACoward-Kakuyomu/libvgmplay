@@ -2190,6 +2190,11 @@ uint8_t const ym2413::s_default_instruments[144] = {};
 
 //*********************************************************
 
+// libvgmplay: emit the register maps used by Voice in another translation unit.
+template void opl_registers_base<1>::operator_map(opl_registers_base<1>::operator_mapping &) const;
+template void opl_registers_base<2>::operator_map(opl_registers_base<2>::operator_mapping &) const;
+template void opl_registers_base<3>::operator_map(opl_registers_base<3>::operator_mapping &) const;
+
 template class opl_registers_base<4>;
 template class fm_engine_base<opl_registers_base<4>>;
 

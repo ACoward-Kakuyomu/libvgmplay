@@ -18,6 +18,10 @@ Static builds use several archives. Linking another version of zlib or libsample
 
 The implicit destination for bank 08 and final specification status remain unconfirmed.
 
+## PCM pitch estimation
+
+Complete C140-family and MultiPCM samples qualify. RF5C68/164 lack a known end. The estimate represents the trigger based on at most 4096 samples and cannot track pitch changes. Strong harmonics can cause octave errors. Chords and percussion can have high periodicity. Prefer manual corrections and trusted external definitions. See the [example](player-api.en.md).
+
 ## Severity
 
 **High.** External plugins run with host privileges. Explicitly select only trusted files. Check the host and module for compatible OS, CPU, calling convention and ABI.
@@ -33,7 +37,7 @@ The implicit destination for bank 08 and final specification status remain uncon
 | Core selection | Specify external cores explicitly. An explicit failure stops selection. See [selection](render.en.md). |
 | YM2413 and VRC7 | Original MIT presets differ from hardware. Custom banks lack chip metadata. Length cannot detect every mix-up or corruption. See [patches](player-guide.en.md). Only emu2413 supports VRC7. |
 | Output | Band-limited SRC is the default. YM3438 has dedicated DAC handling. |
-| Voice and duration | Four cores expose optional [Voice](player-api.en.md) support. OPLL percussion uses three groups. Account for buffered audio and NES filter history. Cumulative DAC stream limits apply even to unlimited playback. |
+| Voice and duration | Twenty-one cores expose [Voice](player-api.en.md) state. Four also support muting. Base Hz can differ from measured pitch. OPL and OPLL percussion use three groups. Account for buffered audio and NES filter history. Cumulative DAC stream limits apply even to unlimited playback. |
 
 ## Chip-specific behavior
 

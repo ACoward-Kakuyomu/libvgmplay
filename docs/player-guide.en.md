@@ -56,7 +56,8 @@ monitor uses the first selected track and renders at most 512 frames per block. 
 
 - Allocate two floats per requested frame per track, separate from the master. Read only returned frames. VGM_PLAYER_BEFORE and VGM_PLAYER_AFTER select points before and after user controls. Neither includes master gain or fade.
 - The example uses half gain, mutes after block one and unmutes after block three. Changes interpolate over about 5 ms. Host gain, mute and solo work across all 48 IDs.
-- Check [Voice support](player-api.en.md) for emu76489, emu2413, ymfm.opll and tetorica.nes. Enumeration indexes and control IDs differ. The example reports Hz only with a valid field and mutes the first controllable voice during blocks 5–7. Track PCM remains available without Voice.
+- Check [Voice support](player-api.en.md). An enumeration index can differ from voice_id. After the first pull the example reports positive valid base Hz and core time for voices with STATE. It passes that same state to Player 1.1 pitch to display the note, MIDI number and cents. The first demo.vgm note is C4 (MIDI 60). Playback continues outside the MIDI range.
+- Base Hz alone does not indicate a sounding note. For a keyboard, check ACTIVE and KEY_ON only when each is valid. Release can continue after key-off. The example mutes the first unmuted voice supporting MUTE after block 5 and restores it after block 7. It leaves read-only voices alone. Track PCM remains available without Voice.
 - observe delivers synchronous notifications. Reset clears accumulated data. Copy register addresses and values. stream marks DAC stream writes and replay marks seek reconstruction. Exclude replay for playback-only counts. Events count all tracks, peak covers the selected track. Never reenter Player. Allow for lookahead and consumption when updating displays after seeking.
 
 ## GUI controls
@@ -184,7 +185,7 @@ if (kind == VGM_PLAYER_YM2413 || kind == VGM_PLAYER_VRC7) {
 player.open(options);
 ```
 
-Follow [Player 1.0 constraints](player-reference.en.md). Never silently switch to custom mode on a reference CRC failure.
+Follow [Player 1.2 constraints](player-reference.en.md). Never silently switch to custom mode on a reference CRC failure.
 
 ## YM2413 and VRC7 file format
 

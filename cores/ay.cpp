@@ -15,7 +15,7 @@ struct Ay {
                                                        3,
                                                        "emu2149",
                                                        "emu2149",
-                                                       "1.0.0",
+                                                       "1.1.0",
                                                        "02fc5f0b411c35e3d69cc7f161595b56b4fda4f2",
                                                        "MIT",
                                                        variants};
@@ -26,6 +26,22 @@ struct Ay {
     uint32_t divider = 8, initial_mask = 63, mask = 63;
     bool extended_envelope{};
     unsigned envelope_shift[3]{};
+    unsigned raw_level[3]{};
+    unsigned voice_count() const { return 3; }
+    vgm_voice_info_v1 voice_info(unsigned i) const {
+        constexpr const char* names[]{"Tone A", "Tone B", "Tone C"};
+        return {sizeof(vgm_voice_info_v1), i, VGM_VOICE_TONE, 0, VGM_VOICE_INFO_STATE, names[i]};
+    }
+    void voice_state(unsigned i, unsigned clock, vgm_voice_state_v1& s) const {
+        s.valid_fields = VGM_VOICE_ACTIVE | VGM_VOICE_PAN | VGM_VOICE_LEVEL;
+        s.level = raw_level[i];
+        s.pan_mask = (mask >> (2 * i)) & 3;
+        s.active = s.pan_mask && s.level && (!chip->tmask[i] || !chip->nmask[i]);
+        if (!chip->tmask[i] && chip->freq[i]) {
+            s.valid_fields |= VGM_VOICE_FREQUENCY;
+            s.frequency_hz = clock / (2.0 * divider * chip->freq[i]);
+        }
+    }
     bool configure(uint32_t variant, uint64_t options) {
         if (!chip)
             throw std::bad_alloc();
@@ -45,8 +61,8 @@ struct Ay {
         // Upstream clears register 7 but retains the decoded tone and noise masks.
         PSG_writeReg(chip.get(), 7, 0);
         mask = initial_mask;
-        for (auto& shift : envelope_shift)
-            shift = 0;
+        for (unsigned i = 0; i < 3; ++i)
+            envelope_shift[i] = raw_level[i] = 0;
     }
     bool write(const vgm_write_v1& w) {
         if (w.port)
@@ -58,6 +74,9 @@ struct Ay {
         if (w.kind != VGM_WRITE_REG || w.address > 15)
             return false;
         auto value = w.value;
+        // Preserve the AY8914 mode bits before translating the envelope request.
+        if (w.address >= 8 && w.address <= 10)
+            raw_level[w.address - 8] = value & (extended_envelope ? 63 : 31);
         if (extended_envelope && w.address >= 8 && w.address <= 10) {
             const auto mode = (value >> 4) & 3;
             envelope_shift[w.address - 8] = mode ? 3 - mode : 0;

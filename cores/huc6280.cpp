@@ -15,7 +15,7 @@ struct Hudson {
                                                        1,
                                                        "mame.huc6280",
                                                        "MAME HuC6280",
-                                                       "1.0.0",
+                                                       "1.1.0",
                                                        "f34f02505e32c1993c6a782b6814232cbfc74e36",
                                                        "BSD-3-Clause",
                                                        &support};
@@ -128,21 +128,39 @@ struct Hudson {
             c.clock(step);
         return v;
     }
-    void integrate(unsigned until) {
+    int gain(const Voice& c, unsigned shift) const {
         static constexpr int scale[]{0, 3, 5, 7, 9, 11, 13, 15, 16, 19, 21, 23, 25, 27, 29, 31};
+        int attenuation = 93 - scale[(master >> shift) & 15] - scale[(c.balance >> shift) & 15] -
+                          int(c.control & 31);
+        return volume[std::min(31, attenuation)];
+    }
+    unsigned voice_count() const { return 6; }
+    vgm_voice_info_v1 voice_info(unsigned i) const {
+        constexpr const char* names[]{"Wave 1", "Wave 2", "Wave 3", "Wave 4", "Wave 5", "Wave 6"};
+        return {sizeof(vgm_voice_info_v1), i, VGM_VOICE_WAVE, 0, VGM_VOICE_INFO_STATE, names[i]};
+    }
+    void voice_state(unsigned i, unsigned clock, vgm_voice_state_v1& s) const {
+        const auto& c = voices[i];
+        s.valid_fields = VGM_VOICE_LEVEL | VGM_VOICE_PAN | VGM_VOICE_ACTIVE;
+        s.level = c.control & 31;
+        s.pan_mask = (gain(c, 4) ? 1u : 0u) | (gain(c, 0) ? 2u : 0u);
+        s.active = (c.control & 128) && s.pan_mask;
+        if (i >= 4 && (c.noise & 128))
+            s.kind = VGM_VOICE_NOISE;
+        else if (!(c.control & 64) && !(i == 1 && (depth & 3))) {
+            s.valid_fields |= VGM_VOICE_FREQUENCY;
+            s.frequency_hz = clock / (32.0 * c.period());
+        }
+    }
+    void integrate(unsigned until) {
         for (; elapsed < until; ++elapsed) {
             for (unsigned i = 0; i < 6; ++i) {
                 auto& c = voices[i];
                 if (!(c.control & 128))
                     continue;
                 int v = value(i, c);
-                auto level = [&](unsigned shift) {
-                    int attenuation = 93 - scale[(master >> shift) & 15] - scale[(c.balance >> shift) & 15] -
-                                      int(c.control & 31);
-                    return volume[std::min(31, attenuation)];
-                };
-                left += v * level(4);
-                right += v * level(0);
+                left += v * gain(c, 4);
+                right += v * gain(c, 0);
             }
         }
     }

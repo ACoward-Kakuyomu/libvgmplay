@@ -11,6 +11,7 @@
 #include <concepts>
 #include <algorithm>
 #include <fstream>
+#include <iomanip>
 #include <iostream>
 #include <locale>
 #include <sstream>
@@ -44,6 +45,11 @@ void quoted_text(std::string_view value) {
 }
 void show(const Player& player, bool json) {
     auto m = player.info();
+    // Resolve all gains before writing JSON so a bad volume cannot truncate the report.
+    std::vector<vgm_player_volume> volumes;
+    for (uint64_t i = 0; i < m.chip_count; ++i)
+        volumes.push_back(player.volume(i));
+    constexpr const char* modes[]{"default", "absolute", "relative", "absolute+relative"};
     if (json)
         cout << "{\"playable\":false,\"version\":\"";
     else
@@ -70,9 +76,23 @@ void show(const Player& player, bool json) {
         }
     }
     if (json)
-        cout << "},\"chips\":[";
+        cout << '}' << std::setprecision(17);
+    if (!volumes.empty()) {
+        const auto& v = volumes.front();
+        if (json)
+            cout << ",\"volume_modifier\":" << v.modifier << ",\"raw_volume_modifier\":" << v.raw_modifier
+                 << ",\"master_gain\":" << v.master;
+        else
+            cout << "Volume modifier: " << v.modifier << " (x" << v.master << ")\n";
+    }
+    if (json)
+        cout << ",\"chips\":[";
     for (uint64_t i = 0; i < m.chip_count; ++i) {
         auto c = player.chip(i);
+        const auto& v = volumes[i];
+        const double before = v.master * v.ssg * v.builtin_ssg;
+        const bool adjusted = before != v.effective_ssg;
+        const bool ssg_only = adjusted && v.effective_main == 0;
         unsigned id = c.key.chip;
         const bool extension = id >= VGM_CHIP_K007232;
         if (json) {
@@ -81,11 +101,34 @@ void show(const Player& player, bool json) {
             cout << "{\"id\":" << id << ",\"name\":\"" << names[id]
                  << "\",\"instance\":" << unsigned(c.key.instance) << ",\"variant\":" << unsigned(c.variant)
                  << ",\"clock_hz\":" << c.clock_hz << ",\"caps\":" << c.required_caps
-                 << (extension ? ",\"implementation_extension\":true" : "") << "}";
-        } else
+                 << (extension ? ",\"implementation_extension\":true" : "")
+                 << ",\"volume\":{\"main\":" << v.main << ",\"main_mode\":\"" << modes[v.main_mode]
+                 << "\",\"effective_main\":" << v.effective_main << ",\"ssg\":" << v.ssg
+                 << ",\"ssg_mode\":\"" << modes[v.ssg_mode] << "\",\"has_ssg\":" << (v.has_ssg ? "true" : "false");
+            if (v.has_ssg)
+                cout << ",\"builtin_ssg\":" << v.builtin_ssg << ",\"ssg_before_compat\":" << before
+                     << ",\"ssg_only_adjusted\":" << (ssg_only ? "true" : "false")
+                     << ",\"ssg_adjusted\":" << (adjusted ? "true" : "false")
+                     << ",\"effective_ssg\":" << v.effective_ssg;
+            cout << "}}";
+        } else {
             cout << names[id] << " #" << unsigned(c.key.instance) << " variant " << unsigned(c.variant)
                  << " clock " << c.clock_hz << " Hz caps " << c.required_caps
                  << (extension ? " (implementation extension)" : "") << '\n';
+            cout << "  Main volume: " << 100 * v.main << "% (" << modes[v.main_mode] << ")\n";
+            if (v.has_ssg || v.ssg_mode)
+                cout << "  SSG volume: " << 100 * v.ssg << "% (" << modes[v.ssg_mode] << ")"
+                     << (v.has_ssg ? "" : " (no separate built-in SSG output)") << '\n';
+            if (v.has_ssg) {
+                cout << "  Built-in SSG gain: " << 100 * v.builtin_ssg << "%\n"
+                     << "  SSG before compatibility: x" << before << '\n'
+                     << "  Compatibility SSG: "
+                     << (ssg_only ? "SSG-only (main muted)" : adjusted ? "50% of main" : "unchanged") << '\n';
+            }
+            cout << "  Effective main gain: x" << v.effective_main << '\n';
+            if (v.has_ssg)
+                cout << "  Effective SSG gain: x" << v.effective_ssg << '\n';
+        }
     }
     if (json)
         cout << "],\"unsupported\":[";

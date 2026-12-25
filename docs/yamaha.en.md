@@ -22,7 +22,7 @@ OPN uses OPN_FIDELITY_MED for internal prescaler changes. YM2610 clock bit 31 di
 
 YM2608 accepts SSG flags 0–3 at 0x7B and always produces one SSG output regardless of Legacy Output and Single Output. YM2203 accepts only 0 and Legacy Output 1 at 0x7A and produces three independent voices. Neither advertises stereo mask 31.
 
-Starting with version 1.0.1 of the built-in cores, YM2203 scales each SSG voice to 25% of its original amplitude and YM2608 scales the combined SSG bus to 50%. VGM paired volume settings apply on top of these levels. FM, ADPCM, rhythm and YM2610/B levels are unchanged.
+Core version 1.0.2 of ymfm.opn and ymfm.opna restores the 1.0.0 SSG amplitude by removing the fixed attenuation added in 1.0.1. With `--strict`, the player uses the file gains directly. In default compatibility mode the host sets the built-in SSG gain to 50% of the main gain. Muted SSG stays silent. If the main gain is zero, the host preserves the previous SSG-only level by multiplying the file SSG gain by 0.25 for YM2203 or 0.5 for YM2608. Playback warns when the gain changes. External cores, FM, ADPCM, rhythm and YM2610/B are unaffected.
 
 ## Memory and playback
 

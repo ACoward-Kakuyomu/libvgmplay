@@ -36,6 +36,7 @@ void Decoder::extra(size_t p) {
         fail(p, "invalid extra header size");
     h.bytes(p, size);
     size_t first = 0, last = 0;
+    bool shared_volume = false;
     for (unsigned field : {4u, 8u}) {
         if (size <= field || !h.u32(p + field))
             continue;
@@ -43,6 +44,14 @@ void Decoder::extra(size_t p) {
         if (table < p + size)
             fail(p + field, "overlapping extra header");
         auto n = h.u8(table);
+        // Some writers also point the unused second-clock field at the volume table.
+        // Resolve this before checking the longer, five-byte clock entries.
+        if (field == 4 && mode == Mode::compatibility && size >= 12 && n &&
+            h.relative(p + 8) == table &&
+            std::ranges::none_of(song.chips, [](const auto& c) { return c.chip.instance == 1; })) {
+            shared_volume = true;
+            continue;
+        }
         size_t stride = field == 4 ? 5 : 4;
         size_t finish = table + 1 + n * stride;
         h.bytes(table + 1, n * stride);
@@ -63,6 +72,8 @@ void Decoder::extra(size_t p) {
                 if (id == unsigned(ChipId::multi_pcm))
                     second_multi_pcm_clock_at = q + 1;
             } else {
+                if (shared_volume && (h.u8(q + 1) != 0 || !index[2 * id]))
+                    fail(q, "invalid volume target in shared extra table");
                 auto vol = h.u16(q + 2);
                 append(song.metadata.volumes,
                        Volume{{ChipId(id), uint8_t(h.u8(q + 1) & 1)},
@@ -74,6 +85,8 @@ void Decoder::extra(size_t p) {
             }
         }
     }
+    if (shared_volume)
+        warn(p + 4, "ignoring second clock offset shared with volume table (no dual chip)");
 }
 
 void Decoder::gd3(size_t p) {

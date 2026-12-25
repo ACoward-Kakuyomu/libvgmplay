@@ -2,12 +2,96 @@
 #include "native.hpp"
 #include <vgm/registry.hpp>
 #include <ymfm_opm.h>
-#include <ymfm_opn.h>
+#include "opm_pitch.hpp"
+#include "opn_voices.hpp"
 #include <ymfm_opl.h>
 #include <optional>
 namespace vgm {
 namespace {
 using namespace ymfm;
+struct ObservedOpm : ym2151 {
+    using ym2151::ym2151;
+    bool keys[8]{};
+
+    void observe_key(const vgm_write_v1& w) {
+        if (w.address == 8)
+            keys[w.value & 7] = (w.value & 0x78) != 0;
+    }
+    unsigned voice_count() const { return 8; }
+    vgm_voice_info_v1 voice_info(unsigned id) const {
+        static constexpr const char* names[] = {"FM 1", "FM 2", "FM 3", "FM 4", "FM 5", "FM 6", "FM 7", "FM 8"};
+        return {sizeof(vgm_voice_info_v1), id, VGM_VOICE_FM, 0, VGM_VOICE_INFO_STATE, names[id]};
+    }
+    void voice_state(unsigned id, unsigned clock, vgm_voice_state_v1& s) {
+        const auto& r = m_fm.regs();
+        s.valid_fields = VGM_VOICE_ACTIVE | VGM_VOICE_KEY_ON | VGM_VOICE_PAN;
+        s.key_on = keys[id];
+        s.active = carrier_active(m_fm.debug_channel(id), r.ch_algorithm(id));
+        s.pan_mask = r.ch_output_0(id) | (r.ch_output_1(id) << 1);
+        if (id == 7 && r.noise_enable())
+            return;
+        s.valid_fields |= VGM_VOICE_FREQUENCY;
+        s.frequency_hz = opm_frequency_hz(clock, r.ch_block_freq(id));
+    }
+};
+
+template <class Engine> struct ObservedOpl : Engine {
+    using Engine::Engine;
+    static constexpr unsigned count = Engine::fm_engine::CHANNELS;
+    unsigned voice_count() const { return count; }
+    vgm_voice_info_v1 voice_info(unsigned id) const {
+        static constexpr const char* names[] = {
+            "FM 1", "FM 2", "FM 3", "FM 4", "FM 5", "FM 6", "FM 7", "FM 8", "FM 9",
+            "FM 10", "FM 11", "FM 12", "FM 13", "FM 14", "FM 15", "FM 16", "FM 17", "FM 18"};
+        return {sizeof(vgm_voice_info_v1), id, VGM_VOICE_FM, 0, VGM_VOICE_INFO_STATE, names[id]};
+    }
+    void voice_state(unsigned id, unsigned clock, vgm_voice_state_v1& s) {
+        auto& fm = this->m_fm;
+        const auto& r = fm.regs();
+        // The channel pointers are remapped on the next FM tick. Use the
+        // register mapping even immediately after a four-operator switch.
+        typename std::remove_cvref_t<decltype(r)>::operator_mapping map;
+        r.operator_map(map);
+        const auto slots = map.chan[id];
+        if ((slots & 255) == 255)
+            return;
+        auto off = fm.debug_channel(id)->choffs();
+        s.valid_fields = VGM_VOICE_KEY_ON | VGM_VOICE_ACTIVE;
+        if constexpr (count == 18) {
+            s.valid_fields |= VGM_VOICE_PAN;
+            s.pan_mask = (r.ch_output_0(off) | r.ch_output_2(off)) |
+                         ((r.ch_output_1(off) | r.ch_output_3(off)) << 1);
+        }
+        const auto algorithm = r.ch_algorithm(off);
+        unsigned carriers = (algorithm & 1) ? 3 : 2;
+        if (r.rhythm_enable() && id >= 6 && id <= 8) {
+            constexpr unsigned drums[] = {0x10, 0x09, 0x06};
+            s.kind = VGM_VOICE_RHYTHM;
+            s.key_on = (r.read(0xbd) & drums[id - 6]) != 0;
+            carriers = id == 6 ? 2 : 3;
+        } else {
+            s.key_on = (r.read(uint16_t(0xb0 + off)) >> 5) & 1;
+            if ((slots >> 24) != 255) {
+                constexpr unsigned four_op[] = {8, 9, 10, 13};
+                carriers = four_op[algorithm & 3];
+            }
+            const auto bf = r.ch_block_freq(off);
+            if (bf & 1023) {
+                // OPL4 clocks FM 192 times per 171 PCM frames at clock / 768.
+                constexpr unsigned divider = std::is_same_v<Engine, ymf278b> ? 684 : count == 18 ? 288 : 72;
+                s.valid_fields |= VGM_VOICE_FREQUENCY;
+                s.frequency_hz = double(clock) * (bf & 1023) * (1u << (bf >> 10)) / (1048576.0 * divider);
+            }
+        }
+        for (unsigned i = 0; i < 4; ++i) {
+            if ((carriers & (1u << i)) && envelope_active(fm.debug_operator((slots >> (8 * i)) & 255))) {
+                s.active = 1;
+                break;
+            }
+        }
+    }
+};
+
 // The two slots are local to an instance. OPNA orders Delta-T before rhythm;
 // OPNB orders A before B. OPL4 has ROM followed by a separately writable RAM.
 struct Bus : ymfm_interface {
@@ -62,14 +146,20 @@ struct Yamaha : Bus {
                                                    : VGM_OUTPUT_LEFT;
         }
     }
-    std::optional<Engine> engine;
+    static constexpr bool opn = Id == VGM_CHIP_YM2203 || opna || opnb;
+    std::optional<std::conditional_t<opn, ObservedOpn<Engine>, Engine>> engine;
+    unsigned voice_count() const { return engine->voice_count(); }
+    vgm_voice_info_v1 voice_info(unsigned i) const { return engine->voice_info(i); }
+    void voice_state(unsigned id, unsigned clock, vgm_voice_state_v1& s) {
+        engine->voice_state(id, clock, s);
+    }
     void reset() {
         timers[0] = timers[1] = -1;
         busy = 0;
         image[0].clear();
         image[1].clear();
         engine.emplace(*this);
-        if constexpr (Id == VGM_CHIP_YM2203 || opna || opnb)
+        if constexpr (opn)
             engine->set_fidelity(OPN_FIDELITY_MED);
         engine->reset();
     }
@@ -117,6 +207,8 @@ struct Yamaha : Bus {
             return false;
         engine->write(w.port * 2, uint8_t(w.address));
         engine->write(w.port * 2 + 1, uint8_t(w.value));
+        if constexpr (opn || Id == VGM_CHIP_YM2151)
+            engine->observe_key(w);
         return true;
     }
     void sample(float* out) {
@@ -124,26 +216,19 @@ struct Yamaha : Bus {
         engine->generate(&pcm);
         for (unsigned i = 0; i < channels; ++i)
             out[i] = pcm.data[i] / 32768.f;
-        // Scale only ymfm's SSG buses, before the file's paired volume.
-        if constexpr (Id == VGM_CHIP_YM2203) {
-            for (unsigned i = 1; i < channels; ++i)
-                out[i] *= 0.25f;
-        } else if constexpr (opna) {
-            out[2] *= 0.5f;
-        }
         advance(divider);
     }
 };
-using Opm = Yamaha<ym2151, VGM_CHIP_YM2151, 64, 1>;
+using Opm = Yamaha<ObservedOpm, VGM_CHIP_YM2151, 64, 1>;
 using Opn = Yamaha<ym2203, VGM_CHIP_YM2203, 12, 1>;
 using Opna = Yamaha<ym2608, VGM_CHIP_YM2608, 24, 2>;
 using Opnb = Yamaha<ym2610, VGM_CHIP_YM2610, 144, 2>;
 using OpnbB = Yamaha<ym2610b, VGM_CHIP_YM2610, 144, 2, VGM_VARIANT_YM2610B>;
-using Opl2 = Yamaha<ym3812, VGM_CHIP_YM3812, 72, 1>;
-using Opl = Yamaha<ym3526, VGM_CHIP_YM3526, 72, 1>;
-using Y8950 = Yamaha<y8950, VGM_CHIP_Y8950, 72, 1>;
-using Opl3 = Yamaha<ymf262, VGM_CHIP_YMF262, 288, 2>;
-using Opl4 = Yamaha<ymf278b, VGM_CHIP_YMF278B, 768, 3>;
+using Opl2 = Yamaha<ObservedOpl<ym3812>, VGM_CHIP_YM3812, 72, 1>;
+using Opl = Yamaha<ObservedOpl<ym3526>, VGM_CHIP_YM3526, 72, 1>;
+using Y8950 = Yamaha<ObservedOpl<y8950>, VGM_CHIP_Y8950, 72, 1>;
+using Opl3 = Yamaha<ObservedOpl<ymf262>, VGM_CHIP_YMF262, 288, 2>;
+using Opl4 = Yamaha<ObservedOpl<ymf278b>, VGM_CHIP_YMF278B, 768, 3>;
 constexpr vgm_core_descriptor_v1 describe(const char* id, const char* name, const char* version,
                                           const vgm_chip_support_v1& support) {
     return {sizeof(vgm_core_descriptor_v1),
@@ -155,23 +240,23 @@ constexpr vgm_core_descriptor_v1 describe(const char* id, const char* name, cons
             "BSD-3-Clause",
             &support};
 }
-template <> const vgm_core_descriptor_v1 Opm::descriptor = describe("ymfm.opm", "ymfm YM2151", "1.0.0", Opm::support);
-template <> const vgm_core_descriptor_v1 Opn::descriptor = describe("ymfm.opn", "ymfm YM2203", "1.0.1", Opn::support);
+template <> const vgm_core_descriptor_v1 Opm::descriptor = describe("ymfm.opm", "ymfm YM2151", "1.1.0", Opm::support);
+template <> const vgm_core_descriptor_v1 Opn::descriptor = describe("ymfm.opn", "ymfm YM2203", "1.1.0", Opn::support);
 template <>
-const vgm_core_descriptor_v1 Opna::descriptor = describe("ymfm.opna", "ymfm YM2608", "1.0.1", Opna::support);
+const vgm_core_descriptor_v1 Opna::descriptor = describe("ymfm.opna", "ymfm YM2608", "1.1.0", Opna::support);
 template <>
-const vgm_core_descriptor_v1 Opnb::descriptor = describe("ymfm.opnb", "ymfm YM2610", "1.0.0", Opnb::support);
+const vgm_core_descriptor_v1 Opnb::descriptor = describe("ymfm.opnb", "ymfm YM2610", "1.1.0", Opnb::support);
 template <>
-const vgm_core_descriptor_v1 OpnbB::descriptor = describe("ymfm.opnb-b", "ymfm YM2610B", "1.0.0", OpnbB::support);
+const vgm_core_descriptor_v1 OpnbB::descriptor = describe("ymfm.opnb-b", "ymfm YM2610B", "1.1.0", OpnbB::support);
 template <>
-const vgm_core_descriptor_v1 Opl2::descriptor = describe("ymfm.opl2", "ymfm YM3812", "1.0.0", Opl2::support);
-template <> const vgm_core_descriptor_v1 Opl::descriptor = describe("ymfm.opl", "ymfm YM3526", "1.0.0", Opl::support);
+const vgm_core_descriptor_v1 Opl2::descriptor = describe("ymfm.opl2", "ymfm YM3812", "1.1.0", Opl2::support);
+template <> const vgm_core_descriptor_v1 Opl::descriptor = describe("ymfm.opl", "ymfm YM3526", "1.1.0", Opl::support);
 template <>
-const vgm_core_descriptor_v1 Y8950::descriptor = describe("ymfm.y8950", "ymfm Y8950", "1.0.0", Y8950::support);
+const vgm_core_descriptor_v1 Y8950::descriptor = describe("ymfm.y8950", "ymfm Y8950", "1.1.0", Y8950::support);
 template <>
-const vgm_core_descriptor_v1 Opl3::descriptor = describe("ymfm.opl3", "ymfm YMF262", "1.0.0", Opl3::support);
+const vgm_core_descriptor_v1 Opl3::descriptor = describe("ymfm.opl3", "ymfm YMF262", "1.1.0", Opl3::support);
 template <>
-const vgm_core_descriptor_v1 Opl4::descriptor = describe("ymfm.opl4", "ymfm YMF278B", "1.0.0", Opl4::support);
+const vgm_core_descriptor_v1 Opl4::descriptor = describe("ymfm.opl4", "ymfm YMF278B", "1.1.0", Opl4::support);
 } // namespace
 Status add_yamaha(Registry& r) {
     for (auto entry : {Native<Opm>::entry, Native<Opn>::entry, Native<Opna>::entry, Native<Opnb>::entry,

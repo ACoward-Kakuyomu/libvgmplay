@@ -6,11 +6,13 @@
 
 libvgmplay converts VGM and VGZ files to stereo PCM. The C++20 engine exposes a Player C API and a C++20 wrapper for both shared and static linking. Your application handles audio devices. Use `vgmplay` and `vgmplay-static` to play and inspect files.
 
-Player and Plugin both use ABI 1.0. When upgrading from a development build, rebuild with matching headers and binaries. The library registers 41 chip IDs through VGM 1.71 and seven additions from the 1.72 family. See the [core matrix](docs/core-matrix.csv) and [limitations](docs/open-issues.en.md).
+Player supports ABI 1.2, 1.1 and 1.0. Plugin uses ABI 1.0. When upgrading from a development build, rebuild with matching headers and binaries. The library registers 41 chip IDs through VGM 1.71 and seven additions from the 1.72 family. See the [core matrix](docs/core-matrix.csv) and [limitations](docs/open-issues.en.md).
 
 Compatibility mode is the default. Check warnings for corrections and skipped chips. For strict processing pass `--strict` to info / play / render or `VGM_PLAYER_STRICT` to C++ `Player::probe`. Playback cannot start if all requested chips are skipped.
 
 ## Build
+
+This is a release candidate. Use `find_package(libvgmplay CONFIG REQUIRED)` and point `libvgmplay_DIR` to `lib/cmake/libvgmplay` under the extracted prefix. Versioned searches exclude RCs.
 
 Use CMake 3.24 or later, Ninja and C11/C++20 compilers. On Windows use x64 Developer PowerShell. Run these commands offline from the source root.
 
@@ -53,9 +55,9 @@ To target the same minimum version when rebuilding on macOS, add `-DCMAKE_OSX_DE
 
 Pushes to main and manual CI runs retain the source ZIP, Windows ZIP, Linux and macOS tar.gz archives and SHA256SUMS for 14 days. Put all five files together. Check the archives with `sha256sum -c SHA256SUMS` on Linux, `shasum -a 256 -c SHA256SUMS` on macOS or `Get-FileHash -Algorithm SHA256` on Windows.
 
-Version 1.0.1 has no distribution signature or notarization. Your OS may warn you or restrict execution. Checksums from the same source cannot establish the publisher’s identity.
+Version 1.1.0-rc.1 has no distribution signature or notarization. Your OS may warn you or restrict execution. Checksums from the same source cannot establish the publisher’s identity.
 
-Pushing a tag matching the product version creates a GitHub Release using verified artifacts from that commit. The tag for this release is `v1.0.1`. Missing run history or expired artifacts trigger a rebuild. Existing releases are never overwritten.
+Pushing a tag matching the product version creates a GitHub Release using verified artifacts from that commit. The pre-release tag is `v1.1.0-rc.1`. Missing run history or expired artifacts trigger a rebuild. Existing releases are never overwritten.
 
 ## Support and contributions
 

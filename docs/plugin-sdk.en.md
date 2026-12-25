@@ -130,11 +130,22 @@ laoo.mikey uses standard variant, REG8 port 0, up to 16 MHz input and clock/16 s
 
 ## VGM_EXT_VOICE 1.0
 
-Use vgm_voice_api_v1 only when `query_extension(instance, VGM_EXT_VOICE, 1, 0, &table)` returns VGM_OK. Require major 1, reserved zero and at least full 1.0 size. Ignore unknown tails. Require count and info. Indices range from zero to count exclusive. voice_id is unique per instance and stable across reset and mode changes. Voice IDs are independent of output buses. VGM_MAX_CHANNELS does not limit voice count. name is UTF-8 valid for the instance lifetime. group is core-local, normally 0 and 1 for NES FDS. info.kind gives the basic type.
+Use vgm_voice_api_v1 only when `query_extension(instance, VGM_EXT_VOICE, 1, 0, &table)` returns VGM_OK. Require major 1, reserved zero and at least full 1.0 size. Ignore unknown tails. Require count and info. Indices range from zero to count exclusive. voice_id is unique per instance and stable across reset and mode changes. Voice IDs are independent of output buses. VGM_MAX_CHANNELS does not limit voice count. name is UTF-8 valid for the instance lifetime. group is core-local, normally 0 and 1 for NES FDS and OPN SSG. Enumeration indices can differ from IDs, as on YM2610. info.kind gives the basic type.
 
+- State and mute are independent capabilities. A read-only voice may advertise only VGM_VOICE_INFO_STATE. Clear VGM_VOICE_FREQUENCY when there is no single reference pitch. Decide frequency, gate and key validity independently. When a period setting stops waveform progression as on SCC, clear frequency validity even if the key remains on. Player 1.1 [pitch](player-reference.en.md) converts positive valid Hz to a note. Keep IDs stable across pairing and clear only unavailable fields in valid_fields. A POKEY low channel in a joined pair or a HuC6280 modulator still reports gate and level without pitch. Use state.kind for the current role, including rhythm mode changes.
 - VGM_VOICE_INFO_MUTE requires get_mute and set_mute with 0 or 1. The ABI carries effective mute after host solo processing. Preserve it across reset. Earlier successful changes survive a later rejection in a sequence. Discard playback if atomic updates are required.
 - VGM_VOICE_INFO_STATE requires state. Set output struct_size first. time and kind are always valid. In valid_fields, ACTIVE and KEY_ON indicate gate state and key command as 0 or 1. FREQUENCY gives finite nonnegative reference Hz. PAN bits 0 and 1 mean left and right. INSTRUMENT is the patch number. See [units](player-api.en.md) for POSITION and LEVEL. Never infer missing values. Queries must neither advance the instance nor read registers with side effects.
 - A missing or nonconforming extension alone does not disqualify ordinary playback. Missing capabilities give VGM_UNSUPPORTED. Invalid index or voice_id, NULL or insufficient capacity gives VGM_INVALID_ARGUMENT. Playback ownership, non-reentrancy and exception rules apply.
+
+## VGM_EXT_PCM_VOICE 1.0
+
+This extension does not manage periodicity, confidence or saved corrections. The [Player](player-reference.en.md) estimates pitch on request from a complete copy. Cores must not report a playback rate or estimated pitch as the voice reference frequency.
+
+Optional extension ID 4. Enumerate VGM_VOICE_PCM in Voice 1.0 and provide both state and copy for the same voice IDs. Existing Plugin and Voice table sizes remain unchanged. Playback works without this extension. Require an instance-owned table with major 1, reserved zero, sufficient size and both functions.
+
+- state(instance, id, &out) accepts struct_size and returns the ordinary voice state including core time in voice. Change trigger on each onset and material when sample contents may change. Speed changes alone preserve both. With observation enabled the host compares generations after each applied operation. Autonomous short sounds entirely between writes are outside this contract.
+- copy(instance, id, offset, count, out) reads relative to origin into int16_t samples before interpolation, gain and polarity effects. Multiply signed bytes by 256. RF sign-magnitude uses bit 7 for positive and scales magnitude by 256. Use core decoder values for C140 compression and ASIC219 μ-law, and left-align MultiPCM 12-bit data. Return VGM_INVALID_ARGUMENT for bad IDs or ranges and VGM_UNSUPPORTED for unavailable samples. Never partially write on failure.
+- Follow the [state flags and ticket lifetime](player-reference.en.md). Reads must never advance playback. Leave VGM_VOICE_FREQUENCY clear for sample speed.
 
 ## ABI 1.0 layout
 

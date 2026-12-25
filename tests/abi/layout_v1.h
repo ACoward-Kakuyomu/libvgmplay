@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: MIT */
-/* ABI 1.0, default packing on supported 64-bit targets. */
+/* Plugin 1.0 and Player 1.1, default packing on supported 64-bit targets. */
 #include <vgm/player.h>
 #if UINTPTR_MAX == UINT64_MAX
 #ifdef __cplusplus
@@ -93,7 +93,7 @@ CHECK(offsetof(vgm_plugin_api_v1, advance_to) == 64);
 CHECK(offsetof(vgm_plugin_api_v1, write) == 72);
 CHECK(offsetof(vgm_plugin_api_v1, write_memory) == 80);
 CHECK(offsetof(vgm_plugin_api_v1, query_extension) == 88);
-CHECK(VGM_ABI_MAJOR == 1 && VGM_PLAYER_MAJOR == 1 && VGM_PLAYER_MINOR == 0);
+CHECK(VGM_ABI_MAJOR == 1 && VGM_PLAYER_MAJOR == 1 && VGM_PLAYER_MINOR == 2);
 CHECK(VGM_EXT_VOICE == 1 && VGM_EXT_OPLL_MELODY == 2 && VGM_EXT_OPLL_RHYTHM == 3);
 CHECK(sizeof(vgm_get_player_api_fn) == 8);
 CHECK(sizeof(vgm_opll_rhythm_api_v1) == 24);
@@ -255,7 +255,26 @@ CHECK(offsetof(vgm_player_event, time) == 48);
 CHECK(offsetof(vgm_player_event, key) == 64);
 CHECK(offsetof(vgm_player_event, write) == 72);
 CHECK(offsetof(vgm_player_event, memory) == 80);
-CHECK(sizeof(vgm_player_api_v1) == 248 && ALIGN(vgm_player_api_v1) == 8);
+CHECK(sizeof(vgm_player_volume) == 72 && ALIGN(vgm_player_volume) == 8);
+CHECK(offsetof(vgm_player_volume, master) == 24);
+CHECK(offsetof(vgm_player_volume, effective_ssg) == 64);
+CHECK(sizeof(vgm_player_pitch) == 24 && offsetof(vgm_player_pitch, cents) == 16);
+CHECK(offsetof(vgm_player_api_v1, pitch) == 256);
+CHECK(VGM_EXT_PCM_VOICE == 4);
+CHECK(sizeof(vgm_pcm_voice_api_v1) == 32);
+CHECK(sizeof(vgm_pcm_voice_state_v1) == 144);
+CHECK(offsetof(vgm_pcm_voice_state_v1, speed) == 96);
+CHECK(sizeof(vgm_player_pcm_state) == 176);
+CHECK(offsetof(vgm_player_pcm_definition, has_periodicity) == 120);
+CHECK(sizeof(vgm_player_pcm_definition) == 144);
+CHECK(sizeof(vgm_player_pcm_pitch) == 48);
+CHECK(offsetof(vgm_player_pcm_api_v1, define_reference) == 64);
+CHECK(offsetof(vgm_player_pcm_api_v1, analyze) == 88);
+CHECK(sizeof(vgm_player_pcm_api_v1) == 96);
+CHECK(sizeof(vgm_player_sample_key) == 56);
+CHECK(offsetof(vgm_player_sample_key, sha256) == 24);
+CHECK(offsetof(vgm_player_api_v1, pcm) == 264);
+CHECK(sizeof(vgm_player_api_v1) == 272 && ALIGN(vgm_player_api_v1) == 8);
 CHECK(offsetof(vgm_player_api_v1, struct_size) == 0);
 CHECK(offsetof(vgm_player_api_v1, major) == 4);
 CHECK(offsetof(vgm_player_api_v1, minor) == 8);
@@ -288,6 +307,7 @@ CHECK(offsetof(vgm_player_api_v1, write_wav) == 216);
 CHECK(offsetof(vgm_player_api_v1, warning_count) == 224);
 CHECK(offsetof(vgm_player_api_v1, warning) == 232);
 CHECK(offsetof(vgm_player_api_v1, last_error) == 240);
+CHECK(offsetof(vgm_player_api_v1, volume) == 248);
 #undef CHECK
 #undef ALIGN
 #endif

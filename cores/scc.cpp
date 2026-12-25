@@ -16,7 +16,7 @@ struct Scc {
                                                        2,
                                                        "mame.scc",
                                                        "MAME K051649 / K052539",
-                                                       "1.0.0",
+                                                       "1.1.0",
                                                        "f34f02505e32c1993c6a782b6814232cbfc74e36",
                                                        "BSD-3-Clause",
                                                        variants};
@@ -37,6 +37,22 @@ struct Scc {
     void set_clock(uint32_t hz) {
         // eight chip clocks span four input clocks for half-clock MSX logs.
         divider = (hz == 1789772 || hz == 1789773) ? clocks_per_sample / 2 : clocks_per_sample;
+    }
+    unsigned voice_count() const { return 5; }
+    vgm_voice_info_v1 voice_info(unsigned i) const {
+        constexpr const char* names[]{"Wave 1", "Wave 2", "Wave 3", "Wave 4", "Wave 5"};
+        return {sizeof(vgm_voice_info_v1), i, VGM_VOICE_WAVE, 0, VGM_VOICE_INFO_STATE, names[i]};
+    }
+    void voice_state(unsigned i, unsigned clock, vgm_voice_state_v1& s) const {
+        const auto& v = voices[i];
+        s.valid_fields = VGM_VOICE_KEY_ON | VGM_VOICE_ACTIVE | VGM_VOICE_LEVEL;
+        s.key_on = v.key;
+        s.level = unsigned(v.level);
+        if (v.frequency > 8) {
+            s.active = v.key && v.level;
+            s.valid_fields |= VGM_VOICE_FREQUENCY;
+            s.frequency_hz = double(clock) * clocks_per_sample / (divider * 32.0 * (v.frequency + 1));
+        }
     }
     void reset() {
         voices = {};

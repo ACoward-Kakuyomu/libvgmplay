@@ -107,7 +107,7 @@ foreach ($entry in (Get-Content "$prefix/third_party/manifest.toml" -Raw) -split
             (Get-FileHash $file).Hash -ne (Get-FileHash "$prefix/$file").Hash) { throw "Changed $file" }
     }
 }
-if ($components.Count -ne 28 -or $components.name -contains 'googletest' -or
+if ($components.Count -ne 29 -or $components.name -notcontains 'picosha2' -or $components.name -contains 'googletest' -or
     $components.name -contains 'actions/upload-artifact') { throw 'Unexpected product inventory' }
 if ((Get-FileHash assets/original/LICENSE).Hash -ne
     (Get-FileHash "$prefix/share/libvgmplay/instruments/original/LICENSE").Hash) { throw 'Bank license mismatch' }

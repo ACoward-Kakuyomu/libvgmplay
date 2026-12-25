@@ -7,8 +7,8 @@ $work = (New-Item -Type Directory "$buildPath/verify-$([guid]::NewGuid().ToStrin
 if ($Tests) {
     ctest --test-dir $buildPath --no-tests=error --output-on-failure --output-junit "$work/result.xml"
     [xml]$report = Get-Content "$work/result.xml" -Raw
-    if ($report.testsuite.tests -ne 12 -or $report.testsuite.skipped -ne 0 -or $report.SelectNodes('//skipped').Count) {
-        throw 'Expected twelve mandatory Player and Plugin tests'
+    if ($report.testsuite.tests -ne 21 -or $report.testsuite.skipped -ne 0 -or $report.SelectNodes('//skipped').Count) {
+        throw 'Expected twenty-one mandatory Player and Plugin tests'
     }
 }
 cmake --install $buildPath --prefix "$work/staging"
@@ -38,6 +38,8 @@ try {
         }
     }
     & "./guide/guide$ext" tone demo.vgm
+    $monitor = & "./guide/guide$ext" monitor demo.vgm
+    if ("$monitor" -cnotmatch 'C4 \(MIDI 60, [^)]* cents\)') { throw "Incorrect demo pitch: $monitor" }
     & $cli info demo.vgm --json
     & "./guide/guide$ext" wav demo.vgm demo.wav --loops 1
     if ((Get-Item demo.wav).Length -ne 768058) { throw 'Truncated guide WAV' }

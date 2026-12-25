@@ -80,6 +80,9 @@ class Renderer {
     Result<size_t> pull(std::span<float>, std::span<const TrackTap>);
     Result<std::span<const VoiceInfo>> voices(ChipKey);
     Result<vgm_voice_state_v1> voice_state(ChipKey, uint32_t id);
+    vgm_status pcm_state(ChipKey, uint32_t, vgm_pcm_voice_state_v1&);
+    vgm_status copy_samples(ChipKey, uint32_t, uint64_t offset, uint64_t count, int16_t*);
+    uint64_t playback_generation() const;
     Status set_voice_mute(ChipKey, uint32_t id, bool);
     Status set_voice_solo(ChipKey, uint32_t id, bool);
     Result<TrackMix> track_mix(ChipKey) const;

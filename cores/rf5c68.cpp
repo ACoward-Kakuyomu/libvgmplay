@@ -15,7 +15,7 @@ template <uint32_t Id> struct Ricoh {
                                                        1,
                                                        coarse ? "mame.rf5c68" : "mame.rf5c164",
                                                        coarse ? "MAME RF5C68" : "MAME RF5C164",
-                                                       "1.0.0",
+                                                       "1.1.0",
                                                        "f34f02505e32c1993c6a782b6814232cbfc74e36",
                                                        "BSD-3-Clause",
                                                        &support};
@@ -23,11 +23,14 @@ template <uint32_t Id> struct Ricoh {
     struct Voice {
         uint32_t position{}, step{}, loop{}, start{}, volume{}, pan{};
         bool active{};
+        uint32_t origin{};
+        uint64_t trigger{};
     };
     std::array<Voice, 8> voices{};
     std::array<uint8_t, 65536> ram{};
     uint32_t selected{}, bank{};
     bool enabled{};
+    uint64_t material{};
     void reset() {
         ram.fill(0);
         voices.fill({});
@@ -40,8 +43,10 @@ template <uint32_t Id> struct Ricoh {
         const auto first = bank | m.address;
         if (first > ram.size() || m.byte_count > ram.size() - first)
             return false;
-        if (m.byte_count)
+        if (m.byte_count) {
             std::copy_n(m.bytes, size_t(m.byte_count), ram.data() + first);
+            ++material;
+        }
         return true;
     }
     bool write(const vgm_write_v1& w) {
@@ -49,6 +54,7 @@ template <uint32_t Id> struct Ricoh {
             return false;
         auto data = w.value;
         if (w.kind == VGM_WRITE_MMIO) {
+            ++material;
             ram[bank | w.address] = uint8_t(data);
             return true;
         }
@@ -88,6 +94,10 @@ template <uint32_t Id> struct Ricoh {
             break;
         case 8:
             for (auto& voice : voices) {
+                if (!voice.active && !(data & 1)) {
+                    voice.origin = voice.position >> 11;
+                    ++voice.trigger;
+                }
                 voice.active = !(data & 1);
                 if (!voice.active)
                     voice.position = voice.start;
@@ -98,6 +108,43 @@ template <uint32_t Id> struct Ricoh {
             return false;
         }
         return true;
+    }
+    unsigned voice_count() const { return 8; }
+    vgm_voice_info_v1 voice_info(unsigned i) const {
+        static constexpr const char* names[]{
+            "PCM 1", "PCM 2", "PCM 3", "PCM 4",
+            "PCM 5", "PCM 6", "PCM 7", "PCM 8"};
+        return {sizeof(vgm_voice_info_v1), i, VGM_VOICE_PCM, 0, VGM_VOICE_INFO_STATE, names[i]};
+    }
+    void pcm_state(unsigned i, unsigned hz, vgm_pcm_voice_state_v1& s) const {
+        const auto& v = voices[i];
+        auto& a = s.voice;
+        a.valid_fields = VGM_VOICE_ACTIVE | VGM_VOICE_KEY_ON | VGM_VOICE_LEVEL | VGM_VOICE_PAN;
+        a.active = enabled && v.active;
+        a.key_on = v.active;
+        a.level = v.volume;
+        a.pan_mask = (v.pan & 15 ? 1u : 0u) | (v.pan & 240 ? 2u : 0u);
+        s.trigger = v.trigger;
+        s.material = material;
+        if (!v.active)
+            return;
+        a.valid_fields |= VGM_VOICE_POSITION;
+        a.sample_position = (v.position >> 11) & 65535;
+        s.valid_fields = VGM_PCM_SPEED | VGM_PCM_START | VGM_PCM_LOOP | VGM_PCM_RANGE;
+        s.speed = double(hz) * v.step / (2048. * divider);
+        s.format = VGM_PCM_RF_SIGN_MAGNITUDE;
+        s.start = s.origin = v.origin;
+        s.loop = v.loop;
+    }
+    vgm_status copy_samples(unsigned, unsigned pos, std::span<int16_t> out) const {
+        for (unsigned j = 0; j < out.size(); ++j)
+            if (ram[(pos + j) & 65535] == 255)
+                return VGM_UNSUPPORTED;
+        for (auto& value : out) {
+            auto b = ram[pos++ & 65535];
+            value = int16_t((b & 127) * (b & 128 ? 256 : -256));
+        }
+        return VGM_OK;
     }
     void sample(float* out) {
         int mix[2]{};

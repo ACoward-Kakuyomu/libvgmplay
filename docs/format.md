@@ -20,6 +20,8 @@
 | 34 | 1.50からdata相対位置。以前は絶対40。最小ヘッダ64バイト |
 | BC | 1.70からExtra Header。サイズと各表への相対位置、件数、重なりを検証。第二クロックと、instance・paired・相対指定を含む音量を保持 |
 
+互換モードでは、第2音源の宣言がなく、両表が同じ位置を指す場合に限り、空でない有効な音量表を優先する。全項目が宣言済み音源の instance 0 を対象とし、予約ビットがゼロであることを確認し、第2クロック表の参照を警告付きで無視する。strict ではこの重なりを拒否する。
+
 1.00/1.01は共有FM、1.10から個別FM。clock IDの最終位置は1.50まで30、
 1.51/1.60は74、1.61/1.70はB4、1.71はE0、1.72はFC。dataやExtraと重なる通常フィールドは
 該当バイトをゼロとして読む。bit30をdualに使わないIDは05、10、11、1F。
@@ -71,6 +73,8 @@ JSON成功時のフィールドは以下の通り。
 | ticks、declared_ticks、loop_ticks、declared_loop_ticks | 計測と宣言の整数tick。秒換算の分母は44100 |
 | gd3 | title、game、system、authorと各_ja、date、creator、notes。欠落時は空文字列 |
 | chips | id、name、instance、variant、clock_hz、capsの配列。識別子とcapabilityビットはSDK準拠、variantはチップ別 |
+| raw_volume_modifier、volume_modifier、master_gain | 音源がある場合に全体音量の生値、変換済み指数、倍率を表示 |
+| chips[].volume | main・ssg は線形倍率、main_mode・ssg_mode は default、absolute、relative、absolute+relative。effective_main、has_ssg と、has_ssg が真の場合のみ builtin_ssg（組込み基準）、ssg_before_compat（補正前の倍率）、ssg_adjusted（互換補正で変化したか）、ssg_only_adjusted（主音量ゼロ時の SSG 単独補正か）、effective_ssg（最終参考倍率）を表示。[計算式](player-reference.md) |
 | unsupported | 解析成功時は空配列。実際の再生可否はコアの選択やデータ供給にも依存する |
 | warnings | offsetとmessage |
 

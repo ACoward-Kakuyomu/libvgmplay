@@ -15,8 +15,8 @@
 extern "C" {
 #endif
 #define VGM_PLAYER_MAJOR UINT32_C(1)
-/* Player C ABI 1.0. Releases with the same ABI major preserve backward compatibility. */
-#define VGM_PLAYER_MINOR UINT32_C(0)
+/* Player C ABI 1.2. Earlier minors return their original prefix and version. */
+#define VGM_PLAYER_MINOR UINT32_C(2)
 #define VGM_PLAYER_ALL_INSTANCES UINT32_MAX
 typedef struct vgm_player vgm_player;
 typedef struct vgm_player_key { uint32_t chip, instance; } vgm_player_key;
@@ -57,6 +57,16 @@ typedef struct vgm_player_chip {
     vgm_player_key key;
     uint64_t clock_hz, required_caps;
 } vgm_player_chip;
+/* File gains after probe, independent of open, controls and external cores.
+   Mode bits describe the last absolute assignment and subsequent relative factors. */
+enum { VGM_VOLUME_DEFAULT = 0, VGM_VOLUME_ABSOLUTE = 1, VGM_VOLUME_RELATIVE = 2 };
+typedef struct vgm_player_volume {
+    uint32_t struct_size, raw_modifier;
+    int32_t modifier;
+    uint32_t main_mode, ssg_mode, has_ssg;
+    double master, main, ssg;
+    double builtin_ssg, effective_main, effective_ssg; /* SSG factors zero if !has_ssg */
+} vgm_player_volume;
 typedef struct vgm_player_core {
     uint32_t struct_size, chip, variant, external;
     uint64_t capabilities;
@@ -107,6 +117,82 @@ typedef struct vgm_player_event {
 typedef void (VGM_CALL *vgm_player_observer)(void *, const vgm_player_event *);
 typedef vgm_status (VGM_CALL *vgm_player_sink)(void *, const uint8_t *, uint64_t);
 
+/* Since 1.1. Name is inline ASCII, e.g. "C#". MIDI 60 is C4. */
+typedef struct vgm_player_pitch {
+    uint32_t struct_size, midi;
+    int32_t octave;
+    char name[4];
+    double cents;
+} vgm_player_pitch;
+
+/* Since 1.2. Sample identity includes all fields except struct_size.
+   The digest covers complete decoded mono samples in signed 16-bit LE order. */
+typedef struct vgm_player_sample_key {
+    uint32_t struct_size, schema, format, decoder_version;
+    uint64_t sample_count;
+    uint8_t sha256[32];
+} vgm_player_sample_key;
+
+/* Ticket valid only for the issuing live player, generation and material. */
+typedef struct vgm_player_pcm_state {
+    uint32_t struct_size, reserved;
+    vgm_player_key key;
+    vgm_player *owner;
+    uint64_t playback;
+    vgm_pcm_voice_state_v1 state;
+} vgm_player_pcm_state;
+
+typedef vgm_status (VGM_CALL *vgm_player_pcm_read)(const vgm_player_pcm_state *, uint64_t offset,
+                                                   uint64_t count, int16_t *out);
+typedef void (VGM_CALL *vgm_player_pcm_observer)(void *, const vgm_player_pcm_state *, vgm_player_pcm_read);
+
+enum { VGM_PCM_REFERENCE = 1, VGM_PCM_EXTERNAL_ANALYSIS = 2, VGM_PCM_AUTOCORRELATION = 3 };
+/* Value only. Offsets are relative to the decoded material origin. */
+typedef struct vgm_player_pcm_definition {
+    uint32_t struct_size, source;
+    vgm_player_sample_key key;
+    uint64_t start, loop;
+    uint32_t has_loop, reserved;
+    double cycles_per_sample;
+    uint32_t has_pitch, analysis_version;
+    uint64_t analysis_offset, analysis_count; /* Relative to origin, in decoded samples. */
+    /* Intrinsic correlation and optional external confidence are independent.
+       For VGM_PCM_EXTERNAL_ANALYSIS set has_confidence=1 and confidence in [0,1]
+       before resolve. Leave absent fields zero. */
+    uint32_t has_periodicity, has_confidence;
+    double periodicity, confidence;
+} vgm_player_pcm_definition;
+
+typedef struct vgm_player_pcm_pitch {
+    uint32_t struct_size, source, has_note, has_frequency;
+    double frequency_hz;
+    vgm_player_pitch note; /* Valid only when has_note is set. */
+} vgm_player_pcm_pitch;
+
+typedef struct vgm_player_pcm_api_v1 {
+    uint32_t struct_size, major, minor, reserved;
+    vgm_status (VGM_CALL *identify_copy)(uint32_t format, const int16_t *samples,
+                                         uint64_t count, vgm_player_sample_key *out);
+    vgm_status (VGM_CALL *state)(vgm_player *, vgm_player_key, uint32_t, vgm_player_pcm_state *);
+    vgm_status (VGM_CALL *copy)(vgm_player *, const vgm_player_pcm_state *, uint64_t offset,
+                                uint64_t count, int16_t *out, uint64_t capacity, uint64_t *needed);
+    vgm_status (VGM_CALL *identify)(vgm_player *, const vgm_player_pcm_state *, vgm_player_sample_key *);
+    vgm_status (VGM_CALL *observe)(vgm_player *, vgm_player_pcm_observer, void *);
+    vgm_status (VGM_CALL *relative)(const vgm_player_sample_key *current, double speed,
+                                    const vgm_player_sample_key *reference, double reference_speed,
+                                    double *semitones);
+    /* Supply matching key and state snapshots. No registration or sample reads. */
+    vgm_status (VGM_CALL *define_reference)(const vgm_player_sample_key *, const vgm_pcm_voice_state_v1 *,
+                                            double hz, double samples_per_second, vgm_player_pcm_definition *);
+    vgm_status (VGM_CALL *define_cycles)(const vgm_player_sample_key *, const vgm_pcm_voice_state_v1 *,
+                                         double cycles_per_sample, vgm_player_pcm_definition *);
+    vgm_status (VGM_CALL *resolve)(const vgm_player_sample_key *, const vgm_pcm_voice_state_v1 *,
+                                   const vgm_player_pcm_definition *, double a4_hz, vgm_player_pcm_pitch *);
+    /* Complete immutable copy, starting at origin. A rejected estimate is OK with has_pitch zero. */
+    vgm_status (VGM_CALL *analyze)(const vgm_pcm_voice_state_v1 *, const int16_t *samples,
+                                   uint64_t count, vgm_player_pcm_definition *out);
+} vgm_player_pcm_api_v1;
+
 /* One owner thread per handle. Initialize struct_size on every versioned input/output.
    All strings are UTF-8 and borrowed. Only destroy releases a player.
    Use one handle per playback. Probe copies input and open copies sound banks. */
@@ -143,6 +229,12 @@ typedef struct vgm_player_api_v1 {
     uint64_t (VGM_CALL *warning_count)(const vgm_player *);
     vgm_status (VGM_CALL *warning)(const vgm_player *, uint64_t index, vgm_player_diagnostic *);
     vgm_status (VGM_CALL *last_error)(const vgm_player *, vgm_player_diagnostic *);
+    /* Since 1.1. Same index as chip(). */
+    vgm_status (VGM_CALL *volume)(vgm_player *, uint64_t index, vgm_player_volume *);
+    /* Since 1.1. Requires VGM_VOICE_FREQUENCY. Pass 440.0 for standard tuning. */
+    vgm_status (VGM_CALL *pitch)(vgm_player *, const vgm_voice_state_v1 *, double a4_hz, vgm_player_pitch *);
+    /* Since 1.2. Independent, borrowed PCM API table. */
+    const vgm_player_pcm_api_v1 *(VGM_CALL *pcm)(uint32_t major, uint32_t minor);
 } vgm_player_api_v1;
 
 typedef const vgm_player_api_v1 *(VGM_CALL *vgm_get_player_api_fn)(uint32_t major, uint32_t minor);

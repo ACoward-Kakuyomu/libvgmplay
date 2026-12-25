@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 #include <vgm/render.hpp>
+#include "file_volume.hpp"
 #include "../backend/opll_melody.hpp"
 #include "original_opll.hpp"
 #include "../backend/msm5205.hpp"
@@ -113,6 +114,7 @@ struct Track {
     size_t cursor{};
     unsigned images{}, warned{}, ramp{};
     const vgm_voice_api_v1* voice_api{};
+    const vgm_pcm_voice_api_v1* pcm_api{};
     std::vector<VoiceInfo> voices;
     Status apply_voices(ChipKey key) {
         bool solo = std::ranges::any_of(voices, &VoiceInfo::solo);
@@ -383,6 +385,7 @@ struct Renderer::State {
     OperationObserver observer{};
     void* user{};
     bool replay{};
+    uint64_t generation{};
     void update_mix() {
         bool solo = std::ranges::any_of(tracks, [](const auto& pair) { return pair.second.settings.solo; });
         for (auto& [key, t] : tracks) {
@@ -562,6 +565,7 @@ Status Renderer::seek(uint64_t frame) {
     auto& s = *state;
     if (frame > s.frames || frame > INT64_MAX)
         return Diagnostic{ErrorCode::invalid_input, "seek past end", {}, {}};
+    ++s.generation;
     if (s.observer)
         s.observer(s.user, {nullptr, 0, false, true});
     s.scheduler.emplace(s.source, s.repeats);
@@ -627,10 +631,7 @@ Result<Renderer> Renderer::open(const Song& song, const Registry& registry, cons
     if (o.rate < 8000 || o.rate > 192000 || !std::isfinite(o.fade_seconds) || o.fade_seconds < 0 ||
         (!loops && (!song.loop || (!o.limit_ticks && !unbounded))) || (unbounded && o.fade_seconds != 0))
         return Diagnostic{ErrorCode::invalid_input, "invalid output rate, fade or unbounded loop", {}, {}};
-    int modifier = m.volume_modifier;
-    if (modifier > 192)
-        modifier = modifier == 193 ? -64 : modifier - 256;
-    double master = std::exp2(modifier / 32.);
+    const double master = file_master(m);
     auto ticks = song.ticks;
     if (loops) {
         if (song.loop_ticks && *loops > (UINT64_MAX - ticks) / song.loop_ticks)
@@ -792,7 +793,7 @@ Result<Renderer> Renderer::open(const Song& song, const Registry& registry, cons
         auto gain = o.gain.contains(key) ? o.gain.at(key) : 1.;
         if (!std::isfinite(gain) || gain < 0)
             return Diagnostic{ErrorCode::invalid_input, "invalid chip gain", {}, key};
-        double main_level = 1, paired_level = 1;
+        FileLevel main, paired;
         for (auto& v : m.volumes) {
             if (v.chip != key)
                 continue;
@@ -804,14 +805,24 @@ Result<Renderer> Renderer::open(const Song& song, const Registry& registry, cons
                 r.state->warnings.push_back(error);
                 continue;
             }
-            auto& level = v.paired ? paired_level : main_level;
-            level = (v.relative ? level : 1.) * (v.value / 256.);
+            (v.paired ? paired : main).apply(v);
         }
-        main_level *= master;
-        paired_level *= master;
-        if (!std::isfinite(gain * main_level) || !std::isfinite(gain * paired_level))
+        const double main_level = main.gain * master, file_paired = paired.gain * master;
+        const auto& descriptor = core.factory.descriptor;
+        const std::string_view core_id = descriptor.core_id;
+        const bool builtin_opn = !core.factory.module && (core_id == "ymfm.opn" || core_id == "ymfm.opna");
+        const double paired_level = builtin_opn
+            ? builtin_paired_level(song.mode, key.id, main_level, file_paired)
+            : file_paired;
+        if (!std::isfinite(file_paired) || !std::isfinite(gain * main_level) ||
+            !std::isfinite(gain * paired_level))
             return Diagnostic{ErrorCode::overflow, "volume overflow", {}, key};
         auto& warnings = r.state->warnings;
+        if (paired_level != file_paired)
+            warnings.push_back({ErrorCode::unsupported,
+                                main_level == 0 ? "compatibility: preserving SSG-only level with main muted"
+                                                : "compatibility: setting built-in SSG gain to 50% of main",
+                                {}, key});
         warnings.insert(warnings.end(), core.warnings.begin(), core.warnings.end());
 #ifdef VGM_CORE_OKIM6258
         if (key.id == ChipId::okim6258 && song.mode == Mode::compatibility && req.clock_hz == 8000000 &&
@@ -847,7 +858,6 @@ Result<Renderer> Renderer::open(const Song& song, const Registry& registry, cons
                                 "MSM5205 compatibility: synchronizing ADPCM to PC Engine DATA writes",
                                 {}, key});
 #endif
-        const auto& descriptor = core.factory.descriptor;
         const bool opll = needs_opll_melody(key, descriptor.core_id);
         if (opll)
             request.required_caps |= VGM_CAP_ROM;
@@ -972,6 +982,51 @@ Result<vgm_voice_state_v1> Renderer::voice_state(ChipKey key, uint32_t id) {
         ((s.valid_fields & VGM_VOICE_PAN) && s.pan_mask > 3))
         return Diagnostic{ErrorCode::core_failure, "invalid voice state", {}, key};
     return s;
+}
+uint64_t Renderer::playback_generation() const { return state->generation; }
+vgm_status Renderer::pcm_state(ChipKey key, uint32_t id, vgm_pcm_voice_state_v1& out) {
+    auto it = state->tracks.find(key);
+    if (it == state->tracks.end())
+        return VGM_INVALID_ARGUMENT;
+    auto& t = it->second;
+    if (!t.pcm_api) {
+        const void* table{};
+        auto rc = t.core.query_extension(VGM_EXT_PCM_VOICE, 1, 0, &table);
+        if (rc != VGM_OK)
+            return rc;
+        auto api = static_cast<const vgm_pcm_voice_api_v1*>(table);
+        if (api->struct_size < sizeof(*api) || api->major != 1 || api->reserved || !api->state || !api->copy)
+            return VGM_CORE_ERROR;
+        auto list = voices(key);
+        if (std::holds_alternative<Diagnostic>(list))
+            return VGM_CORE_ERROR;
+        t.pcm_api = api;
+    }
+    if (std::ranges::find(t.voices, id, &VoiceInfo::id) == t.voices.end())
+        return VGM_INVALID_ARGUMENT;
+    out = {};
+    out.struct_size = sizeof(out);
+    auto rc = t.pcm_api->state(t.core.instance.get(), id, &out);
+    if (rc != VGM_OK)
+        return rc;
+    auto& v = out.voice;
+    if (out.struct_size < sizeof(out) || out.voice_id != id || v.struct_size < sizeof(v) || v.time.reserved ||
+        ((v.valid_fields & VGM_VOICE_ACTIVE) && v.active > 1) ||
+        ((v.valid_fields & VGM_VOICE_KEY_ON) && v.key_on > 1) ||
+        ((v.valid_fields & VGM_VOICE_PAN) && v.pan_mask > 3) ||
+        ((out.valid_fields & VGM_PCM_SPEED) && (!std::isfinite(out.speed) || out.speed < 0)) ||
+        ((out.valid_fields & VGM_PCM_COMPLETE) &&
+         (!(out.valid_fields & VGM_PCM_RANGE) || !out.length || out.length > UINT64_MAX - out.origin ||
+          out.format < VGM_PCM_SIGNED_8 || out.format > VGM_PCM_MULTIPCM_12)))
+        return VGM_CORE_ERROR;
+    return VGM_OK;
+}
+vgm_status Renderer::copy_samples(ChipKey key, uint32_t id, uint64_t offset, uint64_t count, int16_t* out) {
+    auto it = state->tracks.find(key);
+    if (it == state->tracks.end() || !it->second.pcm_api)
+        return VGM_INVALID_ARGUMENT;
+    auto& t = it->second;
+    return t.pcm_api->copy(t.core.instance.get(), id, offset, count, out);
 }
 Status Renderer::set_voice_mute(ChipKey key, uint32_t id, bool value) {
     return control_voice(key, id, value, false);

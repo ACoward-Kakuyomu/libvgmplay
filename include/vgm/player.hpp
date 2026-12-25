@@ -76,6 +76,7 @@ class Player {
     }
     auto info() const { return get<vgm_player_info>(api_->info); }
     auto chip(uint64_t i) const { return get<vgm_player_chip>(api_->chip, i); }
+    auto volume(uint64_t i) const { return get<vgm_player_volume>(api_->volume, i); }
     void choose(vgm_player_key key, const char* id, bool config = false) {
         check(api_->choose(handle_, key, id, config));
     }
@@ -109,6 +110,83 @@ class Player {
     }
     auto voice(vgm_player_key key, uint32_t index) const {
         return get<vgm_player_voice>(api_->voice, key, index);
+    }
+  private:
+    static void check_pcm(vgm_status rc, const char* message) {
+        if (rc != VGM_OK) {
+            vgm_player_diagnostic d{};
+            d.struct_size = sizeof(d);
+            d.status = rc;
+            d.message = message;
+            throw PlayerError(d);
+        }
+    }
+    const vgm_player_pcm_api_v1* pcm_api() const {
+        const auto* pcm = api_->pcm ? api_->pcm(1, 0) : nullptr;
+        if (!pcm || pcm->major != 1 || pcm->struct_size < sizeof(*pcm) ||
+            !pcm->identify_copy || !pcm->state || !pcm->copy || !pcm->identify || !pcm->observe || !pcm->relative ||
+            !pcm->define_reference || !pcm->define_cycles || !pcm->resolve || !pcm->analyze)
+            throw std::runtime_error("PCM API unavailable");
+        return pcm;
+    }
+
+  public:
+    auto analyze_pcm(const vgm_pcm_voice_state_v1& state, std::span<const int16_t> samples) const {
+        vgm_player_pcm_definition out{};
+        out.struct_size = sizeof(out);
+        check_pcm(pcm_api()->analyze(&state, samples.data(), samples.size(), &out), "PCM analysis failed");
+        return out;
+    }
+    auto define_reference(const vgm_player_sample_key& key, const vgm_pcm_voice_state_v1& s,
+                          double hz, double samples_per_second) const {
+        vgm_player_pcm_definition out{};
+        out.struct_size = sizeof(out);
+        check_pcm(pcm_api()->define_reference(&key, &s, hz, samples_per_second, &out), "invalid PCM reference");
+        return out;
+    }
+    auto define_cycles(const vgm_player_sample_key& key, const vgm_pcm_voice_state_v1& s, double cycles) const {
+        vgm_player_pcm_definition out{};
+        out.struct_size = sizeof(out);
+        check_pcm(pcm_api()->define_cycles(&key, &s, cycles, &out), "invalid PCM cycles per sample");
+        return out;
+    }
+    auto resolve_pcm(const vgm_player_sample_key& key, const vgm_pcm_voice_state_v1& s,
+                     const vgm_player_pcm_definition& definition, double a4_hz = 440.) const {
+        vgm_player_pcm_pitch out{};
+        out.struct_size = sizeof(out);
+        check_pcm(pcm_api()->resolve(&key, &s, &definition, a4_hz, &out), "invalid or inapplicable PCM definition");
+        return out;
+    }
+    double relative(const vgm_player_sample_key& current, double speed,
+                    const vgm_player_sample_key& reference, double reference_speed) const {
+        double semitones{};
+        auto rc = pcm_api()->relative(&current, speed, &reference, reference_speed, &semitones);
+        check_pcm(rc, "relative pitch requires matching PCM samples and positive speeds");
+        return semitones;
+    }
+    auto pcm_state(vgm_player_key key, uint32_t id) const {
+        return get<vgm_player_pcm_state>(pcm_api()->state, key, id);
+    }
+    void copy_samples(const vgm_player_pcm_state& ticket, uint64_t offset, std::span<int16_t> dst) const {
+        uint64_t needed{};
+        check(pcm_api()->copy(handle_, &ticket, offset, dst.size(), dst.data(), dst.size(), &needed));
+    }
+    auto identify(const vgm_player_pcm_state& ticket) const {
+        return get<vgm_player_sample_key>(pcm_api()->identify, &ticket);
+    }
+    void observe_pcm(vgm_player_pcm_observer fn, void* user = nullptr) {
+        check(pcm_api()->observe(handle_, fn, user));
+    }
+    auto identify_copy(uint32_t format, std::span<const int16_t> samples) const {
+        const auto* pcm = pcm_api();
+        vgm_player_sample_key out{};
+        out.struct_size = sizeof(out);
+        auto rc = pcm->identify_copy(format, samples.data(), samples.size(), &out);
+        check_pcm(rc, "PCM sample identification failed");
+        return out;
+    }
+    auto pitch(const vgm_voice_state_v1& state, double a4_hz = 440.) const {
+        return get<vgm_player_pitch>(api_->pitch, &state, a4_hz);
     }
     auto voice_state(vgm_player_key key, uint32_t id) const {
         return get<vgm_voice_state_v1>(api_->voice_state, key, id);

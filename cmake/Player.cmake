@@ -1,7 +1,8 @@
 foreach(kind IN ITEMS SHARED STATIC)
     string(TOLOWER "${kind}" name)
     set(target vgm_player_${name})
-    add_library(${target} ${kind} src/player/player.cpp)
+    add_library(${target} ${kind} src/player/player.cpp src/player/pcm.cpp)
+    target_include_directories(${target} SYSTEM PRIVATE third_party/picosha2)
     add_library(libvgmplay::${name} ALIAS ${target})
     target_include_directories(${target} PUBLIC "$<BUILD_INTERFACE:${PROJECT_SOURCE_DIR}/include>"
                                                 "$<INSTALL_INTERFACE:include>")

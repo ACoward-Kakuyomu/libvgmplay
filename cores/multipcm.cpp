@@ -16,7 +16,7 @@ struct MultiPcm {
                                                        1,
                                                        "mame.multipcm",
                                                        "MAME MultiPCM",
-                                                       "1.0.0",
+                                                       "1.1.0",
                                                        "f34f02505e32c1993c6a782b6814232cbfc74e36",
                                                        "BSD-3-Clause",
                                                        &support};
@@ -26,6 +26,7 @@ struct MultiPcm {
         uint8_t regs[8]{};
         unsigned start{}, end{}, loop{}, pos{}, step = 2048, phase[2]{};
         bool packed{}, playing{};
+        uint64_t trigger{}, material{};
         int prev{}, tl{}, target{}, volume{}, sustain{}, rates[4]{};
         Stage stage{};
         std::array<uint8_t, 3> env{};
@@ -45,6 +46,9 @@ struct MultiPcm {
     bool memory(const vgm_memory_v1& m) {
         if (m.region_kind != VGM_REGION_ROM || m.region_id || m.image_size > UINT32_MAX)
             return false;
+        if (m.byte_count || m.image_size != rom.size())
+            for (auto& slot : slots)
+                ++slot.material;
         rom.resize(size_t(m.image_size));
         if (m.byte_count)
             std::copy_n(m.bytes, size_t(m.byte_count), rom.data() + m.address);
@@ -84,6 +88,7 @@ struct MultiPcm {
         s.rates[decay2] = rate(s.env[1] & 15);
         s.rates[release] = rate(s.env[2] & 15);
         s.sustain = 15 - (s.env[1] >> 4);
+        ++s.trigger;
         s.stage = attack;
         s.volume = s.prev = 0;
         s.pos = 0;
@@ -112,9 +117,13 @@ struct MultiPcm {
         if (w.kind == VGM_WRITE_BANK) {
             if (!w.address || w.address > 3)
                 return false;
+            const auto before = std::array{banks[0], banks[1]};
             for (unsigned i = 0; i < 2; ++i)
                 if (w.address & (1u << i))
                     banks[i] = w.value;
+            if (!banked || before != std::array{banks[0], banks[1]})
+                for (auto& slot : slots)
+                    ++slot.material;
             banked = true;
             return true;
         }
@@ -203,6 +212,60 @@ struct MultiPcm {
         int n = i < 64 ? 2 * i : i < 128 ? 255 - 2 * i : i < 192 ? 256 - 2 * i : 2 * i - 511;
         return int(256 * std::pow(2.f, cents[depth] * float(n) / 153600)) << 4;
     }
+    unsigned voice_count() const { return 28; }
+    vgm_voice_info_v1 voice_info(unsigned i) const {
+        static constexpr const char* names[]{
+            "PCM 1", "PCM 2", "PCM 3", "PCM 4",
+            "PCM 5", "PCM 6", "PCM 7", "PCM 8",
+            "PCM 9", "PCM 10", "PCM 11", "PCM 12",
+            "PCM 13", "PCM 14", "PCM 15", "PCM 16",
+            "PCM 17", "PCM 18", "PCM 19", "PCM 20",
+            "PCM 21", "PCM 22", "PCM 23", "PCM 24",
+            "PCM 25", "PCM 26", "PCM 27", "PCM 28"};
+        return {sizeof(vgm_voice_info_v1), i, VGM_VOICE_PCM, 0, VGM_VOICE_INFO_STATE, names[i]};
+    }
+    void pcm_state(unsigned i, unsigned hz, vgm_pcm_voice_state_v1& s) const {
+        const auto& slot = slots[i];
+        auto& a = s.voice;
+        a.valid_fields = VGM_VOICE_ACTIVE | VGM_VOICE_KEY_ON | VGM_VOICE_PAN | VGM_VOICE_LEVEL;
+        a.active = slot.playing;
+        a.key_on = (slot.regs[4] >> 7) & 1;
+        a.level = slot.tl >> 12;
+        const int p = slot.regs[0] >> 4;
+        a.pan_mask = p == 8 ? 0 : p == 7 ? 2 : p == 9 ? 1 : 3;
+        s.trigger = slot.trigger;
+        s.material = slot.material;
+        if (!slot.playing)
+            return;
+        a.valid_fields |= VGM_VOICE_POSITION;
+        a.sample_position = slot.pos >> 12;
+        s.format = slot.packed ? VGM_PCM_MULTIPCM_12 : VGM_PCM_SIGNED_8;
+        s.valid_fields = VGM_PCM_SPEED | VGM_PCM_START | VGM_PCM_END | VGM_PCM_LOOP |
+                         VGM_PCM_RANGE | VGM_PCM_COMPLETE;
+        s.speed = double(hz) * slot.step / (4096. * divider);
+        s.end = s.length = slot.end;
+        s.loop = slot.loop;
+    }
+    int16_t decoded(const Slot& s, unsigned pos) const {
+        if (!s.packed)
+            return int16_t(int8_t(rom.at(mapped(s.start + pos))) * 256);
+        auto addr = s.start + pos / 2 * 3;
+        int mid = rom.at(mapped(addr + 1));
+        return int16_t(rom.at(mapped(addr + (pos & 1 ? 2 : 0))) * 256 +
+                       (pos & 1 ? mid & 240 : (mid & 15) * 16));
+    }
+    vgm_status copy_samples(unsigned i, unsigned pos, std::span<int16_t> out) const {
+        const auto& s = slots[i];
+        for (unsigned j = pos; j < pos + out.size(); ++j) {
+            auto addr = s.start + (s.packed ? j / 2 * 3 : j);
+            if (mapped(addr + (s.packed && (j & 1) ? 2 : 0)) >= rom.size() ||
+                (s.packed && mapped(addr + 1) >= rom.size()))
+                return VGM_UNSUPPORTED;
+        }
+        for (auto& value : out)
+            value = decoded(s, pos++);
+        return VGM_OK;
+    }
     void sample(float* out) {
         static const auto pan = [] {
             std::array<std::array<int, 2>, 2048> table{};
@@ -220,14 +283,7 @@ struct MultiPcm {
             if (!s.playing)
                 continue;
             auto pos = s.pos >> 12;
-            int value;
-            if (s.packed) {
-                auto addr = s.start + pos / 2 * 3;
-                int mid = rom.at(mapped(addr + 1));
-                value = int16_t(rom.at(mapped(addr + (pos & 1 ? 2 : 0))) * 256 +
-                                (pos & 1 ? mid & 240 : (mid & 15) * 16));
-            } else
-                value = int8_t(rom.at(mapped(s.start + pos))) * 256;
+            int value = decoded(s, pos);
             int frac = s.pos & 4095;
             int pcm = (value * frac + s.prev * (4096 - frac)) >> 12;
             s.pos += unsigned(uint64_t(s.step) * lfo(s, 0) >> 12);

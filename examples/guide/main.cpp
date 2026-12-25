@@ -140,6 +140,7 @@ void monitor(Player& p, uint64_t frame, Events& events) {
     p.observe(observe, &events);
     if (frame)
         p.seek(frame);
+    std::vector<uint32_t> state_ids;
     std::optional<uint32_t> mutable_voice;
     try {
         auto count = p.voice_count(key);
@@ -147,11 +148,8 @@ void monitor(Player& p, uint64_t frame, Events& events) {
         for (uint32_t i = 0; i < count; ++i) {
             auto voice = p.voice(key, i);
             std::cout << voice.name << " id " << voice.id << '\n';
-            if (voice.capabilities & VGM_VOICE_INFO_STATE) {
-                auto state = p.voice_state(key, voice.id);
-                if (state.valid_fields & VGM_VOICE_FREQUENCY)
-                    std::cout << state.frequency_hz << " Hz\n";
-            }
+            if (voice.capabilities & VGM_VOICE_INFO_STATE)
+                state_ids.push_back(voice.id);
             if (voice.capabilities & VGM_VOICE_INFO_MUTE) {
                 if (!mutable_voice && !voice.mute)
                     mutable_voice = voice.id;
@@ -170,6 +168,25 @@ void monitor(Player& p, uint64_t frame, Events& events) {
     float peak = 0;
     while (auto n = p.pull(master, taps)) {
         ++block;
+        // Sample after the first pull so the initial register writes have run.
+        if (block == 1) {
+            for (auto id : state_ids) {
+                auto state = p.voice_state(key, id);
+                if (!(state.valid_fields & VGM_VOICE_FREQUENCY) || state.frequency_hz <= 0)
+                    continue;
+                std::cout << "voice " << id << " at tick " << state.time.tick << ": "
+                          << state.frequency_hz << " Hz, ";
+                try {
+                    auto note = p.pitch(state);
+                    std::cout << note.name << note.octave << " (MIDI " << note.midi << ", "
+                              << note.cents << " cents)\n";
+                } catch (const vgm::PlayerError& e) {
+                    if (e.diagnostic().status != VGM_OVERFLOW)
+                        throw;
+                    std::cout << "outside MIDI range\n";
+                }
+            }
+        }
         if (block == 1 || block == 3)
             p.control(key, VGM_PLAYER_MUTE, block == 1);
         if (mutable_voice && (block == 5 || block == 7))

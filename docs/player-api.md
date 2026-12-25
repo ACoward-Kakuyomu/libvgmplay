@@ -1,4 +1,4 @@
-# Player API 1.0
+# Player API 1.2
 
 [English](player-api.en.md)
 
@@ -8,7 +8,7 @@
 
 ## インストール先からの利用
 
-`find_package(libvgmplay 1.0 CONFIG REQUIRED)` は 1.0 以上の 1.x を選択する。1.0.1 に限定する場合は `find_package(libvgmplay 1.0.1 EXACT CONFIG REQUIRED)` を使う。複数の版があるときは `libvgmplay_DIR` を目的の prefix の lib/cmake/libvgmplay に設定し、VERSION.txt と照合する。
+1.1.0-rc.1 は `find_package(libvgmplay CONFIG REQUIRED)` で選ぶ。版指定検索では RC は選ばれない。複数の版があるときは `libvgmplay_DIR` を目的の prefix の lib/cmake/libvgmplay に設定し、VERSION.txt と照合する。
 
 再生用 API は、音源を実装する [Plugin API 1.0](plugin-sdk.md) と独立している。両者はチップ ID、status、書込み、Voice などの固定幅型を共有する。Player はデバイスを開かない。
 
@@ -41,9 +41,9 @@ void render(std::span<const uint8_t> file) {
 
 ## C11 の呼出規約と所有権
 
-- `<vgm/player.h>` を使用。公開シンボルは `vgm_get_player_api` だけ。VGM_CALL は Windows で __cdecl。標準の構造体配置で呼ぶ。1, 0 を渡し、異なる版や NULL、短い表を拒否する。テーブルはライブラリ所有でアンロードまで有効。すべてのハンドル破棄後にアンロードする。
+- `<vgm/player.h>` を使用。公開シンボルは `vgm_get_player_api` だけ。VGM_CALL は Windows で __cdecl。標準の構造体配置で呼ぶ。1, 1 を渡し、異なる版や NULL、短い表を拒否する。テーブルはライブラリ所有でアンロードまで有効。すべてのハンドル破棄後にアンロードする。
 - create で曲ごとに作り、途中失敗時も同じテーブルの destroy で解放する。destroy(NULL) は安全。ハンドルは単一スレッドで順に操作する。コールバックからの再入・例外送出は禁止。C++ の Player は RAII で破棄し、エラーは呼出側で PlayerError に変換する。C ABI には例外を通さない。
-- サイズ付き入出力はゼロ初期化し、先頭の struct_size にその型の sizeof を設定する。1.0 の型より短い領域は拒否する。defaults で limits と options の片方または両方に既定値を受け取る。未指定の probe の limits、open の options は NULL 可。
+- サイズ付き入出力はゼロ初期化し、先頭の struct_size にその型の sizeof を設定する。指定した型より短い領域は拒否する。defaults で limits と options の片方または両方に既定値を受け取る。未指定の probe の limits、open の options は NULL 可。
 - 入力バイト列・UTF-8 の NUL 終端文字列は呼出し中だけ保持する。probe と open は必要な入力をコピーする。出力文字列は借用で、次のハンドル操作までに必要分をコピーする。出力 PCM は呼出側所有。通知のイベント・メモリ・WAV バイト列は同期呼出し中だけ有効。user は登録解除または破棄まで呼出側で維持する。
 - VGM_OK 以外では次の操作前に last_error で status、message、has_source・has_chip・has_opcode に対応する位置と識別子を読む。warning_count と warning で曲と再生の警告を順に取得する。create、defaults、照会関数の引数不正は戻り値で判定する。
 
@@ -61,9 +61,54 @@ void render(std::span<const uint8_t> file) {
 
 無期限再生でも DAC stream の書込み上限はセッション累計で既定 2^30 回。毎秒88,200書込みなら約3時間23分で超過する。複数 stream とチャンネル選択も合算する。長時間使う場合は probe に渡す vgm_player_limits の stream_writes を調整する。
 
+probe 後に各チップの添字で Player::volume(i) を呼ぶと、コアを開かずにファイル音量と組込み SSG 補正を確認できる。[音量のリファレンス](player-reference.md) を参照。この機能には Player ABI 1.1 が必要。既存の 1.0 利用者には従来の関数表を返す。
+
 ## Voice 対応表（任意拡張 1.0）
 
-現行の全48 ID はホストの音源別制御と PCM 取得の対象。次の4コアでは個別の声を列挙し、状態を取得して制御できる。その他の標準コアは Voice 非対応。外部コアは VGM_EXT_VOICE の照会結果に従う。SDK の [拡張契約](plugin-sdk.md) も参照。
+現行の全48 ID はホストの音源別制御と PCM 取得の対象。次の25コアで声を列挙して状態を取得でき、うち4コアでは制御もできる。その他の標準コアは Voice 非対応。外部コアは VGM_EXT_VOICE の照会結果に従う。SDK の [拡張契約](plugin-sdk.md) も参照。
+
+上記の音源別 PCM 取得とは別に、C140 系・MultiPCM・RF5C68/164 では [PCM 声の位置・速度・素材](player-reference.md) を観測できる。速度は発音周波数ではない。
+
+C140 系と MultiPCM では、例えば毎秒16,000標本で 440 Hz と分かっている素材から次のように音名を求める。show_note はアプリの表示処理。再発音時にはキーと状態を取り直し、保存した def と照合する。
+
+```cpp
+auto ticket = player.pcm_state(chip, voice_id);
+auto key = player.identify(ticket);
+auto def = player.define_reference(key, ticket.state, 440.0, 16000.0);
+auto result = player.resolve_pcm(key, ticket.state, def);
+if (result.has_note) show_note(result.note.midi, result.note.cents);
+```
+
+基準音程が不明の単音では次のように解析できる。上の例と同じ有効な ticket と `<vector>` を使用する。以下は解析区間内だけを表示する例。発音全体で代表値を表示する場合は inside の条件を外す。
+
+```cpp
+std::vector<int16_t> samples(ticket.state.length);
+player.copy_samples(ticket, 0, samples);
+auto estimate = player.analyze_pcm(ticket.state, samples);
+auto pitch = player.resolve_pcm(estimate.key, ticket.state, estimate);
+const auto& voice = ticket.state.voice;
+const auto begin = ticket.state.origin + estimate.analysis_offset;
+const bool inside = (voice.valid_fields & VGM_VOICE_POSITION) &&
+                    voice.sample_position >= begin &&
+                    voice.sample_position - begin < estimate.analysis_count;
+if (pitch.has_note && inside) show_note(pitch.note.midi, pitch.note.cents);
+```
+
+#### PCM 音程の保存と補正
+
+配布物を runtime に展開し、新しい出力ディレクトリ名を指定する。C++20 の `examples/player/pcm_cache.cpp` は合成した復号済み標本を使うため、音楽ファイルは不要。Windows では実行ファイル名に .exe を付けてもよい。
+
+```sh
+cmake -S runtime/share/libvgmplay/examples/player -B consumer -G Ninja -DCMAKE_BUILD_TYPE=Release "-Dlibvgmplay_DIR=$PWD/runtime/lib/cmake/libvgmplay"
+cmake --build consumer --target cache_static
+./consumer/cache_static pcm-results
+```
+
+tone.txt と silent.txt に識別情報・発音条件・方式版・解析区間・周期数・周期性・手動補正をテキストで保存し、読み直す。手動補正は毎秒16,000標本での Hz を別に保持し、再解析で上書きしない。実行例では保存済み推定400 Hz、信頼する外部定義480 Hz、手動補正440 Hz の順に表示が変わる。無音は推定不能も保存し、解析は計1回。
+
+利用側は同じキーと発音条件の候補を手動補正、信頼する外部定義、保存済み解析、新規解析の順に選び、絶対音程を得られなければ基準速度に対する相対半音だけを利用できる。方式版や区間が異なる推定を使い回さない。例のファイル形式はアプリ固有。ライブラリは保存や再試行を行わない。
+
+鍵盤表示では STATE の対応を確認し、取得した valid_fields に VGM_VOICE_FREQUENCY があり、frequency_hz が正の場合だけPlayer 1.1 の `auto note = player.pitch(state);` で音階に変換する。MIDI 範囲外は PlayerError になる。音高の設定が残っていても発音中とは限らない。KEY_ON と ACTIVE は各ビットがあるときだけ参照する。
 
 | コア | voice_id と名称 | 状態で有効な値 | 消音位置 |
 |---|---|---|---|
@@ -71,6 +116,34 @@ void render(std::span<const uint8_t> file) {
 | emu2413 | VRC7 は FM 0〜5 のみ。YM2413 は 0〜8 FM、リズム時は末尾3 ID の役割が変化 | key-on、旋律の基準 Hz・音色番号・減衰値 | 各声計算後のモノラル和 |
 | ymfm.opll | emu2413 の YM2413 と共通 | emu2413 と共通 | 消音群も計算し、加算先を分ける |
 | tetorica.nes | 0・1 Pulse、2 Triangle、3 Noise、4 DMC、FDS 付きのみ5 Wave | ゲート・長さ等に基づく active、Pulse・Triangle の基準 Hz、Triangle 以外の内部音量値、DMC の読出し番地 | APU は非線形表の前、FDS は加算前 |
+| mame.c140 | System 2・21 は0〜23、ASIC219 は0〜15 | LEVEL は左右の大きい設定値、PAN は有効経路。周波数レジスタが0なら ACTIVE は偽。ASIC219 のノイズは素材なし | 読み取り専用 |
+| mame.multipcm | 0〜27（スロット順） | LEVEL は現在の TL、PAN は有効経路。キーオフ後のリリース中も ACTIVE | 読み取り専用 |
+| mame.rf5c68 / mame.rf5c164 | 各0〜7 | LEVEL は音量設定、PAN は左右経路、KEY_ON は声別ゲート、ACTIVE は全体有効時の声別ゲート | 読み取り専用 |
+| mame.pokey | ID 0〜3 | LEVEL は AUDC 下位4ビット。ACTIVE は音量が非ゼロでカウンター動作中または Volume Only。直接クロックの純音で基準 Hz | 読み取り専用 |
+| mame.huc6280 | ID 0〜5 | LEVEL は声別音量下位5ビット。PAN は主音量と声別バランスを含む有効な左右経路。ACTIVE は出力有効かつ経路あり | 読み取り専用 |
+| mame.scc | SCC・SCC+ の波形 0〜4 | KEY_ON はキー指定、LEVEL は音量下位4ビット。周期値が9以上で周波数が有効、さらにキー有効かつ音量非ゼロで ACTIVE | 読み取り専用 |
+| emu2149 | AY8910・YM2149・AY8914 の A〜C は ID 0〜2 | ゲート・パン・基準 Hz、LEVEL は音量レジスタ下位5ビット（AY8914 は6ビット） | 読み取り専用 |
+| mame.t6w28 | トーン 0〜2、ノイズ 3。SN76489 の instance 0 に集約 | ゲート・パン、トーンの基準 Hz | 読み取り専用 |
+| mame.saa1099 | ID 0〜5 | ゲート・パン・トーンの基準 Hz | 読み取り専用 |
+| ymfm.opl / ymfm.opl2 / ymfm.y8950 | YM3526・YM3812・Y8950 の FM 1〜9 は ID 0〜8 | キー・活動状態・旋律の基準 Hz | 読み取り専用 |
+| ymfm.opl3 / ymfm.opl4 | YMF262・YMF278B の FM 1〜18 は ID 0〜17 | 同上と左右の出力経路（A+C、B+D） | 読み取り専用 |
+| ymfm.opm | FM 1〜8 は ID 0〜7 | FM キー・活動状態・パンと KC/KF による基準 Hz。ノイズ有効時の FM8 は周波数なし | 読み取り専用 |
+| ymfm.opn | FM 1〜3 は ID 0〜2、SSG A〜C は 3〜5 | FM・SSG は下記 | 読み取り専用 |
+| ymfm.opna / ymfm.opnb-b | FM 1〜6 は 0〜5、SSG は 6〜8 | FM・SSG、FM パン | 読み取り専用 |
+| ymfm.opnb | FM 2・3・5・6 は 1・2・4・5、SSG は 6〜8 | 同上。列挙添字と ID が異なる | 読み取り専用 |
+| ymfm.opn2 | YM2612 / YM3438 の FM 1〜6 は 0〜5 | FM、パン。DAC 有効時の FM6 は有効フィールドなし | 読み取り専用 |
+
+POKEY の連結時は上位側（ID 1 または3）に合成音高を表示する。下位側、ハイパス対象、Two-tone 時の ID 0・1、多項式による波形やゲート、Volume Only、カウンター停止中は周波数なし。フィルター用クロックを供給する声は個別に判定する。
+
+HuC6280 は周期0を4096として波形32点の基準 Hz を返す。変調中の ID 0 は変調前の値。変調元の ID 1、DDA、ノイズでは周波数のみ無効。ノイズ時は state.kind が NOISE になる。
+
+SCC・SCC+ の基準 Hz は補正後のクロックで波形32点を1周する頻度。波形内に複数周期がある場合は聴感上の音程と異なり得る。
+
+emu2149、mame.t6w28、mame.saa1099 は KEY_ON を持たない。ACTIVE は音量・左右出力と音源の有効設定によるゲートで、瞬時の波形やエンベロープ値を示さない。PAN は AY 系ではステレオマスク、他の2コアでは左右の音量設定が無音でない側。左右独立の音量を LEVEL にはまとめない。ノイズ単独時と AY 系・T6W28 の周期0では周波数なし。SAA1099 の周波数レジスタ値0は有効。
+
+上記 OPL 系5コアは group 0。4オペレーター結合時も列挙は固定し、各バンクの FM 1〜3 がそれぞれ FM 4〜6 と結合した場合、後者の valid_fields は0になる。リズム時は ID 6〜8 の state.kind が RHYTHM に変わる。順にバスドラム、ハイハットとスネア、タムとシンバルで、群内のいずれかのキー指示で KEY_ON になる。ACTIVE はキャリアのリリースを含む。リズム時の3群と F-Number が0の声は周波数なし。Y8950 の ADPCM と YMF278B の PCM は列挙しない。
+
+YM2151 と OPN 系の FM は group 0。KEY_ON は最後の手動キー指示で1つ以上のオペレーターがオン、ACTIVE は出力側のエンベロープがリリースの静音域に達していない状態。YM2608 の3声モードでは FM 4〜6 は非活動。YM2151 は位相表の量子化と入力クロックを反映し、オペレーターの倍率・デチューン・LFO を除く。OPN 系の周波数は確定した F-Number、Block と分周から求め、F-Number が0のときと特殊モードの FM3 は無効。SSG は group 1。LEVEL は音量レジスタ下位5ビット（bit 4 はエンベロープ指定）。ACTIVE はトーンかノイズが有効で LEVEL が非ゼロ。周波数はトーン有効かつ正の周期のみ。いずれも実音量や可聴性を保証しない。ADPCM・リズムは列挙しない。
 
 YM2413 の ID 6 はバスドラム、7 はハイハットとスネア、8 はタムとシンバルに切り替わる。ID と設定は維持し、動作中の種類は state.kind で判別する。ペアの key-on は少なくとも一方のオンを示す。リズム時のペア内の個別制御はできない。
 

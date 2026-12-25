@@ -1,4 +1,4 @@
-# Player 1.0 reference
+# Player 1.2 reference
 
 [日本語](player-reference.md)
 
@@ -10,9 +10,9 @@ Use [player.h](../include/vgm/player.h) for C11, [player.hpp](../include/vgm/pla
 
 Starting with product version 1.0.0, the Player C ABI preserves backward compatibility within each ABI major version on the same OS, CPU and calling convention. Earlier development builds may be incompatible even if the numbers match. When migrating, rebuild with headers and libraries from the stable release.
 
-Call `vgm_get_player_api(major, minor)` with VGM_PLAYER_MAJOR and VGM_PLAYER_MINOR (1, 0). Use vgm_get_player_api_fn for dynamic loading. Either version mismatch returns NULL. Even if an older DLL returns a table, check `major == 1`, `minor == 0` and `struct_size >= sizeof(vgm_player_api_v1)` before use. Functions and callbacks use VGM_CALL (`__cdecl` on Windows). The read-only table lives until unload. Player and Plugin negotiate independently.
+Call `vgm_get_player_api(major, minor)` with (1, 2) for the current table. Dynamic loaders use vgm_get_player_api_fn. A (1, 0) request returns minor 0 with the original prefix ending at last_error (248 bytes on supported 64-bit targets). Request (1, 1) for the prefix through volume and pitch (264 bytes), or (1, 2) for the table through pcm (272 bytes). Other versions return NULL. Check the pointer, requested major and minor, and struct_size against the requested layout before use. Functions and callbacks use VGM_CALL (`__cdecl` on Windows). The read-only table lives until unload. Player and Plugin negotiate independently.
 
-Allocate one opaque vgm_player per song and owner thread. Destroy all handles before unloading. Keep input strings and bytes alive through the call. Copy borrowed output strings before the next operation. Zero-initialize structs with the headers' default layout and set each input or output struct_size to sizeof its type. Shorter buffers than 1.0 requires, NULL required pointers, invalid states, indices or enum values generally give VGM_INVALID_ARGUMENT. Read outputs only on success.
+Allocate one opaque vgm_player per song and owner thread. Destroy all handles before unloading. Keep input strings and bytes alive through the call. Copy borrowed output strings before the next operation. Zero-initialize structs with the headers' default layout and set each input or output struct_size to sizeof its type. Undersized buffers, NULL required pointers, invalid states, indices or enum values generally give VGM_INVALID_ARGUMENT. Read outputs only on success.
 
 | vgm_status | Meaning and action |
 |---|---|
@@ -23,7 +23,7 @@ Allocate one opaque vgm_player per song and owner thread. Destroy all handles be
 | VGM_OUT_OF_MEMORY (4) | Allocation failed. Destroy the handle and review input and limits. |
 | VGM_CORE_ERROR (5) | Core, instrument or internal failure. Save diagnostics and destroy the handle. |
 | VGM_SINK_ERROR (6) | WAV sink failure. Partial files are incomplete. |
-| VGM_FAILED_INSTANCE (7) | Plugin state. Player 1.0 does not return this as a distinct result. |
+| VGM_FAILED_INSTANCE (7) | Plugin state. Player 1.2 does not return this as a distinct result. |
 
 Exceptions never enter C. After a handle operation fails, read last_error before the next operation. For defaults, create, counts, warning and last_error itself, check the direct result. Failure during generation or playback may leave partial state. Always call destroy.
 
@@ -45,6 +45,7 @@ The C column omits `api->`. p denotes the handle and & caller-provided output. E
 | `probe(p, bytes, mode, limits)` | `probe(span<const uint8_t>, mode = VGM_PLAYER_COMPAT, limits = nullptr)` | Validate VGM/VGZ in memory. One successful call. Use VGM_PLAYER_STRICT or VGM_PLAYER_COMPAT. NULL limits select defaults. Release input after return. |
 | `info(p, &info)` | `vgm_player_info` | After successful probe. Only open determines playability. |
 | `chip(p, index, &chip)` | `vgm_player_chip` | index < info.chip_count. No core needed. |
+| `volume(p, index, &volume)` | `volume(index)` → vgm_player_volume | Since 1.1. Same index as chip, after successful probe. No core or open required. |
 | `choose(p, key, id, from_config)` | `choose(key, id, config = false)` | Before open, pass a nonempty ID. Use 0 for direct and 1 for configuration. Priority is direct instance, configured instance, direct chip, configured chip, automatic. No duplicate slots or automatic fallback for explicit mismatches. |
 | `initial_gain(p, key, gain)` | `void` | Set or replace a finite nonnegative linear multiplier per instance before open. |
 | `required_bank(p, &bank)` | `uint32_t` | After probe, registration and selection, identify the optional bank to override. Returns VGM_PLAYER_NO_BANK, VGM_PLAYER_YM2413 or VGM_PLAYER_VRC7. OPNA is separate. |
@@ -67,6 +68,8 @@ After open succeeds, count one left/right sample pair as one frame for positions
 | `voice_count(p, key, &count)` | `uint32_t` | Voice count for this track. VGM_UNSUPPORTED if unavailable. |
 | `voice(p, key, index, &voice)` | `vgm_player_voice` | index < voice_count. Use the returned id for control. |
 | `voice_state(p, key, id, &state)` | `vgm_voice_state_v1` | Requires state support. When a voice list is available, both state and control return VGM_INVALID_ARGUMENT for unknown IDs and VGM_UNSUPPORTED for unsupported operations on known voices. Invalid states also fail. |
+| pcm(1, 0) | identify_copy(format, samples) | Since 1.2. Returns the borrowed PCM table or NULL for an unsupported version. See below. |
+| pitch(p, &state, a4_hz, &out) | pitch(state, a4_hz = 440.0) → vgm_player_pitch | Since 1.1. Convert a captured state to equal temperament without advancing playback. No probe or open required. |
 | `voice_control(p, key, id, field, value)` | `voice_control(key, id, field, bool)` | 0/1 for MUTE or SOLO. No per-voice GAIN. Solo requires mute support on every voice of the chip. |
 | `write_wav(p, format, sink, user)` | `void` | Write finite remaining audio as RIFF in VGM_PLAYER_S16 (clamped) or VGM_PLAYER_F32 (preserves overs). Reports unbounded duration, unsupported formats, RIFF size overflow around 4 GiB and output errors. |
 
@@ -89,6 +92,16 @@ After open succeeds, count one left/right sample pair as one frame for positions
 - `vgm_player_observer` returns void and takes (user, event). `vgm_player_event` carries time, file_tick, offset, source_tick, order, key, variant, stream (DAC origin) and replay (seek). Discard prior display state on reset when write and memory are both NULL.
 - `vgm_time_v1` uses tick and frac (2^-32 tick units). Divide ticks by 44100 for seconds. `vgm_write_v1` holds kind, port, address, value, width_bits and flags. `vgm_memory_v1` holds region_kind, region_id, flags, image_size, address, byte_count and bytes. Leave reserved fields untouched.
 - `vgm_player_sink` returns vgm_status for (user, bytes, size in bytes). Return VGM_OK only for complete acceptance, otherwise failure. Both callbacks are synchronous and non-reentrant. Keep user alive during registration or the WAV call. Read borrowed data only inside the callback.
+
+## File volume and built-in reference gains
+
+Initialize vgm_player_volume.struct_size. The result contains only values. An invalid index, missing probe, short or null output or non-finite combined gain returns VGM_INVALID_ARGUMENT. Success returns VGM_OK.
+
+- raw_modifier is byte 0x7C. modifier is the decoded exponent (0–192 unchanged, 193 maps to −64, higher values subtract 256). master = 2^(modifier / 32).
+- main and ssg are linear file gains for the chip instance, initially 1. Each Extra Header entry uses its low 15 bits divided by 256. Absolute entries replace the gain and clear previous flags. Relative entries multiply it. main_mode and ssg_mode are VGM_VOLUME_DEFAULT (0), VGM_VOLUME_ABSOLUTE (1), VGM_VOLUME_RELATIVE (2), or both flags (3).
+- effective_main = master × main. For YM2203, YM2608 and YM2610/B, has_ssg and builtin_ssg are 1. In strict mode effective_ssg = master × ssg. For chips without a separate SSG output, has_ssg, builtin_ssg and effective_ssg are zero. The paired file setting remains visible.
+- Compatibility mode adjusts effective_ssg only for built-in YM2203 and YM2608. A zero SSG gain stays zero. If only the main gain is zero, multiply master × ssg by 0.25 for YM2203 or 0.5 for YM2608. Otherwise use effective_main × 0.5. The file gains and mode flags remain unchanged.
+- These are reference gains before user controls. They exclude register levels, external core behavior, actual routing, fades and measured peaks. No core is selected.
 
 ## Chip and variant display names
 
@@ -183,3 +196,45 @@ Built-ins fill omitted parts with original MIT instruments. Follow required_bank
 YM2413 opll_bank takes 144 bytes, the first 120 custom melody and last 24 rhythm. It defaults to empty. When supplied, use melody_mode 0 and empty opll_melody, vrc7_melody and opll_rhythm. opna_rhythm can coexist.
 
 YM2413 opll_rhythm is empty by default or 24 bytes in three groups of 8 for BD, HH/SD and TOM/CYM. Override rhythm alone if desired. VRC7 forbids rhythm. open copies all materials for both instances and seeks. Invalid chip, state, length, mandatory arguments or mode give VGM_INVALID_ARGUMENT. Unsupported extensions give VGM_UNSUPPORTED. Malformed extension tables or core rejection give VGM_CORE_ERROR. See last_error.
+
+## Identifying a copied PCM sample
+
+Player 1.2 returns a borrowed read-only table from `api->pcm(1, 0)`. Check the pointer, major, minor, struct_size and identify_copy. The function takes no Player handle and leaves last_error unchanged.
+
+Call `identify_copy(format, samples, count, &key)` with the entire decoded mono int16_t array, its sample count and an initialized key.struct_size. In C++20 pass a span to `player.identify_copy(format, samples)`. The array is borrowed for the call. Formats are VGM_PCM_SIGNED_8, VGM_PCM_C140_COMPRESSED, VGM_PCM_ASIC219_MULAW and VGM_PCM_MULTIPCM_12. The function takes caller-provided samples as supplied, without adjusting levels or detecting partial ranges.
+
+Compare all five fields of vgm_player_sample_key: schema and decoder_version (both 1), format, sample_count and sha256 (32 bytes over signed 16-bit little-endian samples). Rate and physical address are excluded. Match analysis windows and loop conditions separately. Null pointers, empty arrays, unknown formats and short outputs return VGM_INVALID_ARGUMENT. Excessive byte lengths return VGM_OVERFLOW. The function may allocate memory, so keep it outside audio callbacks.
+
+## PCM voices and relative pitch
+
+Call `api->pcm(1, 0)` on the Player ABI 1.2 `vgm_player_api_v1` table to obtain the `vgm_player_pcm_api_v1` table. The `vgm_player_pcm_observer` registered with `observe` receives user data, a state ticket and a `vgm_player_pcm_read` function. During the callback, call `read(ticket, offset, count, out)` to copy the requested range to your `int16_t` array. Playback operations run after open on the owner thread.
+
+| C | C++20 | Meaning |
+|---|---|---|
+| state(p, key, id, &ticket) | pcm_state(key, id) | Initialize vgm_player_pcm_state.struct_size. state.voice.time includes core read-ahead. |
+| copy(p, &ticket, offset, count, dst, capacity, &needed) | copy_samples(ticket, offset, dst) | Positive count in samples relative to origin. Short buffers return the required count and VGM_OVERFLOW without writing data. |
+| identify(p, &ticket, &key) | identify(ticket) | Copy and hash the COMPLETE range. VGM_UNSUPPORTED for an unknown extent. |
+| observe(p, fn, user) | observe_pcm(fn, user) | Synchronous trigger and material notifications in operation order. NULL unregisters. VGM_UNSUPPORTED if no track qualifies. |
+| analyze(&s, samples, count, &def) | analyze_pcm(s, samples) | Returns the key and representative pitch from a complete decoded int16_t copy. Supply s.length samples starting at origin. No handle required. |
+| define_reference(&key, &s, hz, rate, &def) | define_reference(key, s, hz, rate) | Divide reference Hz by decoded samples per second. Source is VGM_PCM_REFERENCE. |
+| define_cycles(&key, &s, cycles, &def) | define_cycles(key, s, cycles) | Supply externally estimated cycles per decoded sample. Source is VGM_PCM_EXTERNAL_ANALYSIS. |
+| resolve(&key, &s, &def, a4, &out) | resolve_pcm(key, s, def, a4 = 440) | Returns frequency_hz as current speed times cycles_per_sample and preserves source. Outside MIDI 0–127 the call succeeds with has_note zero. Ignore note in that case. |
+| relative(&current, speed, &reference, base, &out) | relative(current, speed, reference, base) | Matching keys give 12 × log2(speed / base) semitones, negative below the reference. Mismatched keys or rates that are not finite and positive return VGM_INVALID_ARGUMENT. No handle required. |
+
+Keep the ticket unchanged and local to its live Player. Refresh after retrigger, material generation change or seek. Rate changes alone preserve it. In fn(user, &ticket, read), use only read(&ticket, offset, count, dst) with adequate storage. Never reenter the Player or throw. Callback arguments expire on return. Hash and analyze later. Seek replay suppresses notifications, so query again after seek. ROM/RAM writes and bank changes may notify even when bytes match.
+
+analyze runs synchronously and retains no input. It identifies the entire copy and examines up to 4096 samples from the loop target if enabled, otherwise from onset. It never tiles short windows. Request analysis explicitly for likely single notes outside audio callbacks and notifications. Partial copies, unknown extents and invalid arguments return VGM_INVALID_ARGUMENT. Identification errors propagate.
+
+- VGM_PCM_AUTOCORRELATION identifies a normalized autocorrelation estimate. analysis_version is 1. analysis_offset is relative to origin and analysis_count is the window length in samples. External definitions set all three fields to zero. The search covers periods of 8–512 samples with at least four cycles. Strong harmonics can cause octave errors. Chords and percussion can produce misleading notes.
+- Successful built-in estimates set has_periodicity and report periodicity, the normalized correlation at the selected integer lag (0–1). Even a chord can approach 1. Pitch confidence remains unknown (has_confidence is zero). A rejected estimate has neither field valid.
+- For external analysis, optionally set has_confidence = 1 and confidence to a finite value in [0,1] on the definition from define_cycles before resolve. Zero is valid. Leave both fields zero if unknown. External periodicity, confidence on a reference or built-in estimate, nonfinite and out-of-range values return VGM_INVALID_ARGUMENT. No automatic ranking uses confidence.
+- No estimate is a normal VGM_OK result. When def.has_pitch is zero, ignore the cycle rate. Both has_frequency and has_note from resolve are zero. A valid frequency may fall outside MIDI. This is a representative estimate for the entire trigger, including positions outside the window. It gives neither instantaneous pitch nor a probability of correctness.
+- For another trigger, pass a fresh key and state with the saved def to resolve. It scales by speed without analyzing again. Invalid algorithm versions or windows return VGM_INVALID_ARGUMENT. Discard stale estimates on mismatch.
+
+Supply the key and s (ticket.state) from the same complete material on C140 variants or MultiPCM. The vgm_player_pcm_definition value stores the key, relative start and loop offsets from origin, has_loop, source and cycles_per_sample. No registration or rereading occurs. A different key, relative onset, loop presence or enabled loop offset returns VGM_UNSUPPORTED. Invalid inputs including nonpositive or nonfinite frequencies, rates, cycles or quotients return VGM_INVALID_ARGUMENT. A zero or infinite product returns VGM_OVERFLOW. Use vgm_player_pcm_pitch only on success. C++ throws PlayerError on failure.
+
+Check state.valid_fields. VGM_PCM_SPEED means decoded samples per second before MultiPCM pitch modulation. START, END and LOOP mark onset, exclusive end and loop target. RANGE allows copying. COMPLETE means length is known. state.voice.sample_position is the integer cursor before the next update. On C140 variants origin is the earlier of onset and enabled loop target within the bank. MultiPCM starts at zero. Compare onset and loop relative to origin. Signed linear bytes are multiplied by 256. RF offsets start at the latched onset and cover at most one RAM traversal. Ranges containing 0xFF and whole-sample identification are unsupported on RF. Playback output is unchanged.
+
+## Converting a base frequency to a note
+
+In C, initialize struct_size on state and out and pass the A4 reference in Hz. Input is borrowed for this call. Missing VGM_VOICE_FREQUENCY, nonpositive or nonfinite frequency or A4, null pointers and short structures return VGM_INVALID_ARGUMENT. Round 69 + 12 × log2(f / A4) to the nearest integer with ties upward. A rounded value outside 0–127 returns VGM_OVERFLOW. On VGM_OK, vgm_player_pitch contains midi, name (C, C#, …, B in four inline bytes including NUL), octave (middle C is C4) and cents (positive for sharp, −50 on a tie). Use time from the original state.

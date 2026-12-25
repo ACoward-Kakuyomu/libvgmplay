@@ -77,6 +77,19 @@ if ("$linked" -notmatch $pattern -or "$standalone" -match $pattern -or
 }
 $gzip = [IO.Compression.GZipStream]::new([IO.File]::Create("$work/tone.vgz"),[IO.Compression.CompressionMode]::Compress)
 try { $gzip.Write([IO.File]::ReadAllBytes("$work/tone.vgm")) } finally { $gzip.Dispose() }
+foreach ($kind in 'static','shared') {
+    $cache = "$work/player/cache_$kind"
+    if ($IsWindows) {
+        $cache += '.exe'
+        if ($kind -eq 'shared') {
+            Copy-Item -LiteralPath $cache -Destination "$Prefix/bin/" -Force
+            $cache = "$Prefix/bin/cache_shared.exe"
+        }
+    }
+    $report = & $cache "cache-$kind"
+    if ($report -notcontains 'reused 400 external 480 manual 440 Hz' -or
+        $report -notcontains 'unknown, analyses 1') { throw "PCM cache example failed for $kind" }
+}
 $expected = $null
 foreach ($inputPath in 'tone.vgm','tone.vgz') {
     foreach ($cli in $Shared,$Static) {
@@ -104,4 +117,4 @@ foreach ($inputPath in 'tone.vgm','tone.vgz') {
         }
     }
 }
-'Player API 1.0, relocated Shared/Static C11, C++20 and CLI PCM and seek passed'
+'Player API 1.2, relocated Shared/Static C11, C++20 and CLI PCM and seek passed'

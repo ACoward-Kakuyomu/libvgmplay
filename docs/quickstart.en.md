@@ -46,7 +46,7 @@ cmake --build guide-static
 `GUIDE_LINK` belongs to the example. In your application, link `libvgmplay::shared` or `libvgmplay::static` as described in the [CMake instructions](player-api.en.md). After moving the installation, configure a fresh build directory.
 
 - [Examples and troubleshooting](player-guide.en.md)
-- [Player 1.0 functions and structures](player-reference.en.md)
+- [Player 1.2 functions and structures](player-reference.en.md)
 - [Redistribution checklist](distribution.en.md)
 
 ## Visual Studio on Windows x64
