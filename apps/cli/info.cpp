@@ -226,6 +226,7 @@ int main(int argc, char** argv) try {
                "    [--custom-opll-melody file | --custom-vrc7-melody file]\n"
                "    [--opll-bank file]\n"
                "    [--opll-rhythm file] [--opll-melody file] [--vrc7-melody file] [--opna-rhythm file] [--opna-crc32 hex]\n"
+               "    [--opl4-rom file] [--opl4-crc32 hex]\n"
                "    [--volume factor] (linear gain, default 1, 0 mutes)\n";
         return 1;
     };
@@ -259,7 +260,8 @@ int main(int argc, char** argv) try {
     uint32_t format = VGM_PLAYER_S16;
     std::optional<unsigned> filter;
     uint32_t custom = VGM_PLAYER_NO_BANK;
-    std::filesystem::path output, rhythm, drums, combined, melody, vrc7_melody;
+    std::filesystem::path output, rhythm, opl4_path, drums, combined, melody, vrc7_melody;
+    std::optional<uint32_t> opl4_crc;
     std::vector<std::filesystem::path> plugins;
     if (inspect)
         plugins.emplace_back(argv[3]);
@@ -298,13 +300,19 @@ int main(int argc, char** argv) try {
             drums = v;
         else if (arg == "--opna-rhythm" && !v.empty() && rhythm.empty())
             rhythm = v;
-        else if (arg == "--opna-crc32" && !options.check_crc) {
+        else if (arg == "--opl4-rom" && !v.empty() && opl4_path.empty())
+            opl4_path = v;
+        else if ((arg == "--opna-crc32" && !options.check_crc) || (arg == "--opl4-crc32" && !opl4_crc)) {
             uint32_t value{};
             auto [end, ec] = std::from_chars(v.data(), v.data() + v.size(), value, 16);
             if (v.size() != 8 || ec != std::errc{} || end != v.data() + v.size())
                 return usage();
-            options.opna_crc32 = value;
-            options.check_crc = 1;
+            if (arg == "--opl4-crc32")
+                opl4_crc = value;
+            else {
+                options.opna_crc32 = value;
+                options.check_crc = 1;
+            }
         } else if (!play && arg == "-o")
             output = v;
         else if (!play && arg == "--format") {
@@ -465,6 +473,18 @@ int main(int argc, char** argv) try {
             return error(4, "cannot read OPLL rhythm file");
         options.opll_rhythm = {drum_bytes, 24};
     }
+    std::vector<uint8_t> opl4_bytes;
+    if (!opl4_path.empty()) {
+        std::ifstream rom(opl4_path, std::ios::binary | std::ios::ate);
+        if (!rom)
+            return error(4, "cannot open OPL4 ROM");
+        if (rom.tellg() != 0x200000)
+            return error(2, "expected 2097152-byte OPL4 ROM");
+        opl4_bytes.resize(0x200000);
+        if (!rom.seekg(0).read(reinterpret_cast<char*>(opl4_bytes.data()), 0x200000))
+            return error(4, "cannot read OPL4 ROM");
+    } else if (opl4_crc)
+        return error(2, "--opl4-crc32 requires --opl4-rom");
     if (!rhythm.empty()) {
         std::ifstream rom(rhythm, std::ios::binary | std::ios::ate);
         if (!rom)
@@ -486,7 +506,10 @@ int main(int argc, char** argv) try {
     };
     try {
         options.melody_mode = custom ? 1 : 0;
-        player.open(options);
+        if (opl4_bytes.empty())
+            player.open(options);
+        else
+            player.open(options, opl4_bytes, opl4_crc);
     } catch (const PlayerError& e) {
         report();
         auto d = e.diagnostic();
@@ -511,6 +534,8 @@ int main(int argc, char** argv) try {
         return error(4, "output would overwrite YM2413 bank");
     if (!drums.empty() && std::filesystem::equivalent(drums, output, ec))
         return error(4, "output would overwrite OPLL rhythm bank");
+    if (!opl4_path.empty() && std::filesystem::equivalent(opl4_path, output, ec))
+        return error(4, "output would overwrite OPL4 ROM");
     if (!rhythm.empty() && std::filesystem::equivalent(rhythm, output, ec))
         return error(4, "output would overwrite OPNA rhythm ROM");
     if (std::filesystem::equivalent(argv[2], output, ec))

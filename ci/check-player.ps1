@@ -112,4 +112,4 @@ foreach ($inputPath in 'tone.vgm','tone.vgz') {
         }
     }
 }
-'Player API 1.3, relocated Shared/Static C11, C++20 and CLI PCM and seek passed'
+'Player API 1.4, relocated Shared/Static C11, C++20 and CLI PCM and seek passed'

@@ -57,12 +57,15 @@ struct Oki58 : OkiClock<3072> {
                                                        1,
                                                        "mame.okim6258",
                                                        "MAME OKIM6258",
-                                                       "1.2.0",
+                                                       "1.2.1",
                                                        "f34f02505e32c1993c6a782b6814232cbfc74e36",
                                                        "BSD-3-Clause",
                                                        &support};
     static bool flags(uint64_t f) { return !(f & ~uint64_t{15}); }
-    bool playing{}, bounded_wait{}, fresh{};
+    Oki6258Wait wait_mode{};
+    // ceil(176400 * 2 * divisor / 8000000) native frames per byte.
+    static constexpr unsigned byte_frames[]{46, 34, 23, 23};
+    bool playing{}, fresh{};
     unsigned wait_left{};
     int held{};
     unsigned latch{}, current_byte{}, shift{}, pan{};
@@ -94,6 +97,10 @@ struct Oki58 : OkiClock<3072> {
                 decoder = {-2, 0};
                 held = 0;
                 shift = 0;
+                if (wait_mode == Oki6258Wait::stream) {
+                    fresh = false;
+                    wait_left = 3 * byte_frames[setting & 3];
+                }
             }
             playing = (w.value & 2) != 0;
             if (!playing)
@@ -130,8 +137,10 @@ struct Oki58 : OkiClock<3072> {
                 // A write between nibbles must not replace the high nibble.
                 if (shift == 0) {
                     current_byte = latch;
-                    // ceil(176400 * 2 * 512 / 8000000) native frames per byte.
-                    wait_left = bounded_wait && fresh ? 23 : 0;
+                    // Only slow streams can arrive late at the rounded byte rates.
+                    bool wait = wait_mode == Oki6258Wait::direct ||
+                                (wait_mode == Oki6258Wait::stream && (setting & 3) < 2);
+                    wait_left = wait && fresh ? byte_frames[setting & 3] : 0;
                     fresh = false;
                 }
                 held = decoder.decode((current_byte >> shift) & 15, setting & 8 ? 2048 : 512);
@@ -302,11 +311,11 @@ struct Oki95 : OkiClock<660> {
 } // namespace
 #ifdef VGM_CORE_OKIM6258
 extern const vgm_get_plugin_api_fn okim6258_entry = Native<Oki58>::entry;
-bool enable_okim6258_wait(Core& core) {
+bool enable_okim6258_wait(Core& core, Oki6258Wait mode) {
     constexpr vgm_host_api_v1 host{sizeof(host), VGM_ABI_MAJOR, VGM_ABI_MINOR, 0};
     if (core.factory.module || core.factory.api != okim6258_entry(host.abi_major, host.abi_minor, &host))
         return false;
-    Native<Oki58>::get(core.instance.get())->chip.bounded_wait = true;
+    Native<Oki58>::get(core.instance.get())->chip.wait_mode = mode;
     return true;
 }
 #endif

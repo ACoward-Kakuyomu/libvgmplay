@@ -18,7 +18,13 @@ TEST(PlayerApi, PcmIdentity) {
     ASSERT_NE(nullptr, api);
     ASSERT_EQ(2u, api->minor);
     ASSERT_EQ(offsetof(vgm_player_api_v1, peaks), api->struct_size);
-    auto current = vgm_get_player_api(1, 3);
+    const auto* previous = vgm_get_player_api(1, 3);
+    ASSERT_NE(previous, nullptr);
+    ASSERT_EQ(previous->struct_size, offsetof(vgm_player_api_v1, open_with_opl4_rom));
+    ASSERT_NE(previous->peaks, nullptr);
+    auto current = vgm_get_player_api(1, 4);
+    ASSERT_NE(current, nullptr);
+    ASSERT_NE(current->open_with_opl4_rom, nullptr);
     ASSERT_NE(nullptr, current);
     ASSERT_EQ(sizeof(*current), current->struct_size);
     ASSERT_NE(nullptr, current->peaks);
@@ -263,7 +269,7 @@ TEST(PlayerApi, RelativePcmPitch) {
 }
 TEST(PlayerApi, NegotiationAndShortBuffers) {
     EXPECT_EQ(nullptr, vgm_get_player_api(2, 0));
-    for (unsigned minor : {4u, 99u})
+    for (unsigned minor : {5u, 99u})
         EXPECT_EQ(nullptr, vgm_get_player_api(1, minor));
     auto* api = vgm_get_player_api(1, 0);
     ASSERT_NE(nullptr, api);
@@ -474,6 +480,58 @@ TEST(PlayerApi, AllSkippedFailsBeforePlayback) {
     }
 }
 #ifdef TEST_CORE_VERSIONS
+TEST(PlayerApi, ExternalOpl4Rom) {
+    // Wave zero points at 16 bytes of RAM directly above the ROM.
+    Bytes rom(0x200000);
+    rom[0] = 0x20;
+    rom[5] = 0xff;
+    rom[6] = rom[8] = 0xf0;
+    auto score = [&](bool embedded, bool dual) {
+        Bytes commands;
+        for (unsigned i = 0; i <= unsigned(dual); ++i) {
+            const auto chip = static_cast<uint8_t>(i << 7);
+            if (embedded) {
+                commands.insert(commands.end(), {0x67,0x66,0x84, 8,0,32,chip, 0,0,32,0, 0,0,0,0});
+                commands.insert(commands.end(), rom.begin(), rom.end());
+            }
+            commands.insert(commands.end(), {0x67,0x66,0x87, 24,0,0,chip, 16,0,0,0, 0,0,0,0});
+            commands.insert(commands.end(), 16, 64);
+            const auto port = static_cast<uint8_t>(2 | chip);
+            commands.insert(commands.end(), {0xd0,static_cast<uint8_t>(1 | chip),5,3, 0xd0,port,8,0,
+                                             0xd0,port,0x50,1, 0xd0,port,0x68,0x90});
+        }
+        commands.insert(commands.end(), {0x62,0x62,0x66});
+        auto bytes = file(commands, 0x171, 256);
+        put(bytes, 0x60, 33868800u | (dual ? 0x40000000u : 0u));
+        return bytes;
+    };
+    Player other;
+    other.add_standard();
+    other.probe(file({0x62,0x66}));
+    EXPECT_THROW(other.open(other.options(), rom), PlayerError);
+    for (bool dual : {false, true}) {
+        Player p, reference;
+        p.add_standard();
+        reference.add_standard();
+        p.probe(score(false, dual), VGM_PLAYER_STRICT);
+        reference.probe(score(true, dual));
+        auto options = p.options();
+        EXPECT_THROW(reference.open(options, rom), PlayerError);
+        EXPECT_THROW(p.open(options, Bytes(1)), PlayerError);
+        EXPECT_THROW(p.open(options, rom, 0u), PlayerError);
+        reference.open(options);
+        p.open(options, Bytes(rom));
+        std::vector<float> a(1024), b(1024);
+        ASSERT_EQ(reference.pull(a), 512u);
+        ASSERT_TRUE(std::ranges::any_of(a, [](float x) { return x != 0; }));
+        ASSERT_EQ(p.pull(b), 512u);
+        EXPECT_EQ(a, b);
+        p.seek(0);
+        ASSERT_EQ(p.pull(b), 512u);
+        EXPECT_EQ(a, b);
+    }
+}
+
 Bytes peakScore(unsigned seconds) {
     Bytes commands{0xa0, 7, 63, 0xa0, 8, 15, 0x31, 1,
                    0x54, 0x20, 0x47, 0x54, 0x28, 0x4a, 0x54, 0x58, 1, 0x54, 0x98, 31, 0x54, 8, 0x40,
@@ -496,7 +554,7 @@ Bytes peakScore(unsigned seconds) {
 TEST(PlayerApi, PreviousMinorsRenderSamePcmWithoutPeakTable) {
     const auto score = peakScore(1);
     std::vector<float> reference;
-    for (unsigned minor : {3u, 2u, 1u, 0u}) {
+    for (unsigned minor : {4u, 3u, 2u, 1u, 0u}) {
         SCOPED_TRACE(minor);
         const auto* api = vgm_get_player_api(1, minor);
         ASSERT_NE(api, nullptr);
@@ -515,7 +573,7 @@ TEST(PlayerApi, PreviousMinorsRenderSamePcmWithoutPeakTable) {
         uint64_t frames{};
         ASSERT_EQ(api->pull(p, pcm.data(), 512, &frames, nullptr, 0), VGM_OK);
         ASSERT_EQ(frames, 512u);
-        if (minor == 3) {
+        if (minor == 4) {
             ASSERT_TRUE(std::ranges::any_of(pcm, [](float v) { return v != 0; }));
             reference = pcm;
         } else {
@@ -590,9 +648,64 @@ TEST(PlayerApi, Opn2Fm6AndDacShareOneSlot) {
 }
 
 TEST(PlayerApi, NativePeakWindows) {
+    const auto* api = vgm_get_player_api(1, 3);
+    ASSERT_NE(api, nullptr);
+    const auto* peaks = api->peaks(1, 0);
+    ASSERT_NE(peaks, nullptr);
     constexpr vgm_player_key ay{VGM_CHIP_AY8910, 0}, scc{VGM_CHIP_SCC, 0},
         c140{VGM_CHIP_C140, 0}, opm{VGM_CHIP_YM2151, 0};
     auto bytes = peakScore(1);
+    {
+        vgm_player* p{};
+        ASSERT_EQ(api->create(&p), VGM_OK);
+        std::unique_ptr<vgm_player, decltype(api->destroy)> owner(p, api->destroy);
+        uint32_t n{};
+        EXPECT_EQ(peaks->count(nullptr, ay, &n), VGM_INVALID_ARGUMENT);
+        EXPECT_EQ(peaks->count(p, ay, &n), VGM_INVALID_ARGUMENT);
+        ASSERT_EQ(api->add_standard(p), VGM_OK);
+        ASSERT_EQ(api->probe(p, {bytes.data(), bytes.size()}, VGM_PLAYER_COMPAT, nullptr), VGM_OK);
+        vgm_player_options opts{};
+        opts.struct_size = sizeof(opts);
+        ASSERT_EQ(api->defaults(nullptr, &opts), VGM_OK);
+        ASSERT_EQ(api->open(p, &opts), VGM_OK);
+        EXPECT_EQ(peaks->count(p, ay, nullptr), VGM_INVALID_ARGUMENT);
+        EXPECT_EQ(peaks->count(p, {VGM_CHIP_AY8910, 1}, &n), VGM_INVALID_ARGUMENT);
+        EXPECT_EQ(peaks->enable(p, ay, 2), VGM_INVALID_ARGUMENT);
+        vgm_peak_info_v1 info{};
+        vgm_voice_peak_v1 reading{};
+        EXPECT_EQ(peaks->info(p, ay, 0, &info), VGM_INVALID_ARGUMENT);
+        EXPECT_EQ(peaks->read(p, ay, 0, &reading), VGM_INVALID_ARGUMENT);
+        info.struct_size = sizeof(info);
+        reading.struct_size = sizeof(reading);
+        ASSERT_EQ(peaks->count(p, ay, &n), VGM_OK);
+        EXPECT_EQ(peaks->info(p, ay, n, &info), VGM_INVALID_ARGUMENT);
+        EXPECT_EQ(peaks->read(p, ay, UINT32_MAX, &reading), VGM_INVALID_ARGUMENT);
+        EXPECT_EQ(peaks->clear(p, ay), VGM_OK);
+    }
+    {
+        auto unsupported = file({0xb2, 0x14, 0, 0xb4, 0x11, 17, 0x62, 0x66}, 0x171, 256);
+        put(unsupported, 0x70, 23011361);
+        put(unsupported, 0x84, 1789773);
+        put(unsupported, 24, 735);
+        vgm_player* p{};
+        ASSERT_EQ(api->create(&p), VGM_OK);
+        std::unique_ptr<vgm_player, decltype(api->destroy)> owner(p, api->destroy);
+        ASSERT_EQ(api->add_standard(p), VGM_OK);
+        ASSERT_EQ(api->probe(p, {unsupported.data(), unsupported.size()}, VGM_PLAYER_COMPAT, nullptr), VGM_OK);
+        vgm_player_options opts{};
+        opts.struct_size = sizeof(opts);
+        ASSERT_EQ(api->defaults(nullptr, &opts), VGM_OK);
+        ASSERT_EQ(api->open(p, &opts), VGM_OK);
+        uint32_t n{};
+        for (auto id : {VGM_CHIP_PWM, VGM_CHIP_NES_APU}) {
+            EXPECT_EQ(peaks->count(p, {uint32_t(id), 0}, &n), VGM_UNSUPPORTED);
+            vgm_player_diagnostic d{};
+            d.struct_size = sizeof(d);
+            ASSERT_EQ(api->last_error(p, &d), VGM_OK);
+            EXPECT_EQ(d.status, VGM_UNSUPPORTED);
+            EXPECT_STREQ(d.message, "unsupported player operation");
+        }
+    }
     for (unsigned rate : {44100, 48000, 96000}) {
         for (unsigned block : {1, 127, 512}) {
             SCOPED_TRACE(rate);

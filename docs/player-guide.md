@@ -123,6 +123,8 @@ YM2413 と VRC7 は音色を指定せず再生できる。guide の `--instrumen
 
 バッファは open が戻るまで保持する。明示指定の既知旋律はサイズと固定 CRC を確認するため、別機種の素材は代用できない。OPNA は required_bank の対象外。リズムを使わない曲では不要。照合する場合は check_crc を1、opna_crc32 に期待する CRC32 を指定する。YM2608 のない曲に渡すと失敗する。
 
+[OPL4 波形 ROM](yamaha.md) もアプリ側で読み込む。Player 1.4 では C++ の `p.open(options, rom)` に 2 MiB のバイト列を渡す。C は `api->open_with_opl4_rom(p, &options, rom, NULL)` を使う。呼出し後は入力を解放でき、seek 時も再指定は不要。
+
 アプリの設定画面でリズム ROM のパスを指定できる場合、次のように曲の要求を確認する。probe 後、open 前に実行する。rhythm は設定したパス、read_file は同梱 main.cpp の読込み関数、options は player.options() で作成した設定。rom の寿命は open まで確保する。
 
 ```cpp
@@ -186,7 +188,7 @@ if (kind == VGM_PLAYER_YM2413 || kind == VGM_PLAYER_VRC7) {
 player.open(options);
 ```
 
-[Player 1.3 の条件](player-reference.md) を満たす場合だけ利用できる。標準経路の CRC エラーから自動で切り替えない。
+[Player 1.4 の条件](player-reference.md) を満たす場合だけ利用できる。標準経路の CRC エラーから自動で切り替えない。
 
 ## YM2413 / VRC7 音色ファイルの仕様
 

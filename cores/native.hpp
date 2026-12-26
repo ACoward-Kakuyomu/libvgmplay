@@ -322,6 +322,8 @@ template <class Chip> struct Native {
         *out = nullptr;
         if (!p)
             return VGM_INVALID_ARGUMENT;
+        if (get(p)->failed)
+            return VGM_FAILED_INSTANCE;
         if constexpr (Chip::support.chip_id == VGM_CHIP_YM2413) {
             if (id == VGM_EXT_OPLL_RHYTHM && major == 1 && !get(p)->chip.vrc7) {
                 static constexpr vgm_opll_rhythm_api_v1 rhythm{

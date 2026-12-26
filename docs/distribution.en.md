@@ -2,7 +2,7 @@
 
 [日本語](distribution.md)
 
-For applications using [Player 1.3](player-reference.en.md). The package includes original MIT presets and excludes external reference melodies. Version 1.1.0-rc.2 has no distribution signature or notarization.
+For applications using [Player 1.4](player-reference.en.md). The package includes original MIT presets and excludes external reference melodies. Version 1.1.0-rc.3 has no distribution signature or notarization.
 
 ## Runtime layout
 

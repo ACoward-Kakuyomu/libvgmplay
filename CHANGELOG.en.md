@@ -4,6 +4,15 @@
 
 Changes appear newest first. See the [README](README.en.md) for installation and upgrades.
 
+## 1.1.0-rc.3
+
+This third release candidate for 1.1.0 includes the following changes since RC.2.
+
+- For YMF278B songs without embedded wave ROM, supply your own 2 MiB image with `--opl4-rom` and optionally verify it with `--opl4-crc32`. Embedded and external ROMs cannot be combined. No ROM is bundled. See [usage requirements](docs/yamaha.en.md).
+- Player ABI 1.4 adds `open_with_opl4_rom` and a C++ `open` overload. The library still accepts requests for 1.0 through 1.3. The new C++ headers require 1.4, so update the library with them. Plugin ABI remains at 1.0. See the [Player reference](docs/player-reference.en.md).
+- Fixed noise during playback of some OKIM6258 DAC streams in compatibility mode. Strict mode retains its previous decoding timing.
+- Fixed observation state restoration after seeking and validation of Voice, PCM and Peak results. Improved diagnostics for invalid clocks and missing end commands, parallel builds of Windows examples and SDK documentation in both languages.
+
 ## 1.1.0-rc.2
 
 This second release candidate for 1.1.0 includes the following changes since RC.1.

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 #pragma once
 #include <vgm/player.h>
+#include <optional>
 #include <span>
 #include <stdexcept>
 #include <utility>
@@ -88,6 +89,11 @@ class Player {
     }
     void open() { check(api_->open(handle_, nullptr)); }
     void open(const vgm_player_options& o) { check(api_->open(handle_, &o)); }
+    void open(const vgm_player_options& o, std::span<const uint8_t> opl4_rom,
+              std::optional<uint32_t> expected_crc32 = std::nullopt) {
+        check(api_->open_with_opl4_rom(handle_, &o, {opl4_rom.data(), opl4_rom.size()},
+                                       expected_crc32 ? &*expected_crc32 : nullptr));
+    }
     auto position() const { return get<vgm_player_position>(api_->position); }
     size_t pull(std::span<float> samples, std::span<const vgm_player_tap> taps = {}) {
         if (samples.size() % 2 || taps.size() > UINT32_MAX)
@@ -145,10 +151,10 @@ class Player {
     }
     const vgm_player_pcm_api_v1* pcm_api() const {
         const auto* pcm = api_->pcm ? api_->pcm(1, 0) : nullptr;
-        if (!pcm || pcm->major != 1 || pcm->struct_size < sizeof(*pcm) ||
+        if (!pcm || pcm->struct_size < sizeof(*pcm) || pcm->major != 1 || pcm->minor || pcm->reserved ||
             !pcm->identify_copy || !pcm->state || !pcm->copy || !pcm->identify || !pcm->observe || !pcm->relative ||
             !pcm->define_reference || !pcm->define_cycles || !pcm->resolve || !pcm->analyze)
-            throw std::runtime_error("PCM API unavailable");
+            check_pcm(VGM_UNSUPPORTED, "PCM API unavailable");
         return pcm;
     }
 

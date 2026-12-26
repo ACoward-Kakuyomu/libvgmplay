@@ -140,12 +140,12 @@ OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 ~~~~
 
-### SSG amplitude table provenance
-
 The build modifies copies of ymfm_opn.h and ymfm_opn.cpp to retain individual
 FM and SSG contributions for voice peak measurement. Copies of ymfm_opl.h
 and the filtered OPL source also support individual FM peak measurement
 using an adapted output loop from ymfm_fm.ipp (Aaron Giles, BSD-3-Clause).
+
+### SSG amplitude table provenance
 
 The amplitude table in ymfm_ssg.cpp credits MAME and adjusts the values
 so that zero maps to zero. The corresponding YM2149 model in MAME's

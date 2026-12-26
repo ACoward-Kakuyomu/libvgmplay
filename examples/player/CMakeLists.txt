@@ -13,9 +13,12 @@ foreach(kind IN ITEMS shared static)
     target_link_libraries(cpp_${kind} PRIVATE libvgmplay::${kind})
 endforeach()
 if(WIN32)
+    add_custom_target(copy_player_dll
+        COMMAND "${CMAKE_COMMAND}" -E make_directory "$<TARGET_FILE_DIR:c_shared>"
+        COMMAND "${CMAKE_COMMAND}" -E copy_if_different
+        "$<TARGET_FILE:libvgmplay::shared>" "$<TARGET_FILE_DIR:c_shared>" VERBATIM)
     foreach(app IN ITEMS c_shared cpp_shared cache_shared)
-        add_custom_command(TARGET ${app} POST_BUILD COMMAND "${CMAKE_COMMAND}" -E copy_if_different
-            "$<TARGET_FILE:libvgmplay::shared>" "$<TARGET_FILE_DIR:${app}>" VERBATIM)
+        add_dependencies(${app} copy_player_dll)
     endforeach()
 endif()
 target_compile_definitions(cpp_shared PRIVATE CHECK_LIBRARY)

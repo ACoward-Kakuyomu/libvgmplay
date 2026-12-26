@@ -38,11 +38,16 @@ ROM 1 は外部リズム。YM2610 は 82 と 83 を ROM 0 と 1 に、Y8950 は 
 YM2608 のポート1の 08 と Y8950 の 0F では、事前転送なしでも ADPCM-B の外部録音モードで RAM に書き込める。
 OPL4 は 84 を ROM 0、87 を RAM 0 とし、連続アドレス空間の ROM サイズ以降を RAM に割り当てる。
 任意の実機バンク配線を再現するものではない。未書込部分はゼロ、部分更新は後勝ち。
-reset 後に外部リズムを再投入し、曲中のブロックを時刻順に再適用する。
+reset 後に外部リズムと外部 OPL4 ROM を再投入し、曲中のブロックを時刻順に再適用する。
 Player は外部サンプルの発音・波形ヘッダ要求時にデータがなければ strict で拒否する。
 compatibility は該当要求だけを抑制し、各 instance、領域につき最初の命令位置を記録する。
 
+YMF278B の波形 ROM を含まない曲には、利用者が用意した 2 MiB（2097152 バイト）の生データを指定できる。自動探索や同梱は行わない。
+`--opl4-crc32` は任意で、ファイル全体の CRC32 を16進8桁で照合する。両モードとも YMF278B がない曲、曲内に 0x84 がある場合、CRC 不一致はエラー。デュアルでは両方に同じ内容を渡す。0x87 の RAM は併用できる。
+
 ```sh
+vgmplay play song.vgz --opl4-rom /path/to/wave.rom
+vgmplay render song.vgz --opl4-rom /path/to/wave.rom --opl4-crc32 12345678 -o song.wav
 vgmplay play song.vgz --opna-rhythm /path/to/rhythm.bin
 vgmplay render song.vgm -o song.wav --opna-rhythm /path/to/rhythm.bin --opna-crc32 12345678
 ```

@@ -26,11 +26,16 @@ Starting with core version 1.1.0, ymfm.opn and ymfm.opna restore the 1.0.0 SSG a
 
 ## Memory and playback
 
-OPNA ROM 0 uses 81 (DELTA-T) and ROM 1 holds external rhythm data. YM2610 maps 82 and 83 to ROM 0 and 1. Y8950 maps 88 to ROM 0. In external record mode, YM2608 port 1 register 08 and Y8950 register 0F write ADPCM-B RAM even without a preceding data block. OPL4 maps 84 to ROM 0 and 87 to RAM 0, with RAM following ROM in a continuous address space. Arbitrary board banking is outside this model. Unwritten areas read as zero and later partial writes win. After reset, reload external rhythm data and replay song blocks in time order.
+OPNA ROM 0 uses 81 (DELTA-T) and ROM 1 holds external rhythm data. YM2610 maps 82 and 83 to ROM 0 and 1. Y8950 maps 88 to ROM 0. In external record mode, YM2608 port 1 register 08 and Y8950 register 0F write ADPCM-B RAM even without a preceding data block. OPL4 maps 84 to ROM 0 and 87 to RAM 0, with RAM following ROM in a continuous address space. Arbitrary board banking is outside this model. Unwritten areas read as zero and later partial writes win. After reset, reload external rhythm data and any external OPL4 ROM, then replay song blocks in time order.
 
 Strict mode rejects missing data when an external sample or waveform header is requested. Compatibility mode suppresses only the affected request and records the first command position per instance and region.
 
+For YMF278B songs without embedded wave ROM, supply your own raw 2 MiB (2097152 byte) image. No ROM is bundled or discovered automatically.
+Optional `--opl4-crc32` verifies the whole file against eight hexadecimal digits. Both modes reject a missing YMF278B chip, any embedded 0x84 block or a CRC mismatch. Dual instances receive identical ROM contents. RAM blocks (0x87) remain usable.
+
 ```sh
+vgmplay play song.vgz --opl4-rom /path/to/wave.rom
+vgmplay render song.vgz --opl4-rom /path/to/wave.rom --opl4-crc32 12345678 -o song.wav
 vgmplay play song.vgz --opna-rhythm /path/to/rhythm.bin
 vgmplay render song.vgm -o song.wav --opna-rhythm /path/to/rhythm.bin --opna-crc32 12345678
 ```

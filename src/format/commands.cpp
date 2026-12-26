@@ -302,6 +302,7 @@ void Decoder::commands() {
         }
         p = next;
     }
+    opcode.reset();
     fail(end, "missing end command");
 }
 } // namespace vgm

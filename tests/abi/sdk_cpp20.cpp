@@ -11,6 +11,7 @@ template <class... T> constexpr bool abi_types =
 static_assert(abi_types<vgm_player_api_v1, vgm_player_volume, vgm_player_pitch, vgm_player_sample_key,
                         vgm_player_pcm_state, vgm_player_pcm_definition, vgm_player_pcm_pitch,
                         vgm_player_pcm_api_v1>);
+static_assert(abi_types<vgm_peak_info_v1, vgm_voice_peak_v1, vgm_peak_api_v1, vgm_player_peak_api_v1>);
 static_assert(std::numeric_limits<float>::is_iec559 && sizeof(float) == 4);
 static_assert(std::is_standard_layout_v<vgm_plugin_api_v1> && std::is_trivially_copyable_v<vgm_plugin_api_v1>);
 static_assert(std::is_standard_layout_v<vgm_core_descriptor_v1>);

@@ -15,8 +15,8 @@
 extern "C" {
 #endif
 #define VGM_PLAYER_MAJOR UINT32_C(1)
-/* Player C ABI 1.3. Earlier minors return their original prefix and version. */
-#define VGM_PLAYER_MINOR UINT32_C(3)
+/* Player C ABI 1.4. Earlier minors return their original prefix and version. */
+#define VGM_PLAYER_MINOR UINT32_C(4)
 #define VGM_PLAYER_ALL_INSTANCES UINT32_MAX
 typedef struct vgm_player vgm_player;
 typedef struct vgm_player_key { uint32_t chip, instance; } vgm_player_key;
@@ -193,9 +193,6 @@ typedef struct vgm_player_pcm_api_v1 {
                                    uint64_t count, vgm_player_pcm_definition *out);
 } vgm_player_pcm_api_v1;
 
-/* One owner thread per handle. Initialize struct_size on every versioned input/output.
-   All strings are UTF-8 and borrowed. Only destroy releases a player.
-   Use one handle per playback. Probe copies input and open copies sound banks. */
 typedef struct vgm_player_peak_api_v1 {
     uint32_t struct_size, major, minor, reserved;
     vgm_status (VGM_CALL *count)(vgm_player *, vgm_player_key, uint32_t *count);
@@ -205,6 +202,9 @@ typedef struct vgm_player_peak_api_v1 {
     vgm_status (VGM_CALL *clear)(vgm_player *, vgm_player_key);
 } vgm_player_peak_api_v1;
 
+/* One owner thread per handle. Initialize struct_size on every versioned input/output.
+   All strings are UTF-8 and borrowed. Only destroy releases a player.
+   Use one handle per playback. Probe copies input and open copies sound banks. */
 typedef struct vgm_player_api_v1 {
     uint32_t struct_size, major, minor;
     vgm_status (VGM_CALL *create)(vgm_player **out);
@@ -246,6 +246,11 @@ typedef struct vgm_player_api_v1 {
     const vgm_player_pcm_api_v1 *(VGM_CALL *pcm)(uint32_t major, uint32_t minor);
     /* Since 1.3. Independent, borrowed Voice Peak API table. */
     const vgm_player_peak_api_v1 *(VGM_CALL *peaks)(uint32_t major, uint32_t minor);
+    /* Since 1.4. As open, with a 2 MiB ROM shared by all YMF278B instances.
+       Inputs borrowed during this call. NULL expected_crc32 disables verification.
+       Requires YMF278B and no embedded 0x84 block. */
+    vgm_status (VGM_CALL *open_with_opl4_rom)(vgm_player *, const vgm_player_options *,
+                                              vgm_player_bytes rom, const uint32_t *expected_crc32);
 } vgm_player_api_v1;
 
 typedef const vgm_player_api_v1 *(VGM_CALL *vgm_get_player_api_fn)(uint32_t major, uint32_t minor);

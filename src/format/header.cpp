@@ -260,8 +260,11 @@ void Decoder::header() {
                                    i == 37 || i == 39 || i == VGM_CHIP_MSM5205);
         bool second = dual && (raw & 0x40000000);
         auto hz = raw & ~((dual ? 0x40000000u : 0u) | (flag ? 0x80000000u : 0u));
-        if (!hz && mode == Mode::strict)
-            fail(offsets[i], "zero chip clock");
+        if (!hz) {
+            if (mode == Mode::strict)
+                fail(offsets[i], "zero chip clock");
+            warn(offsets[i], "zero chip clock");
+        }
         if (flag && (raw >> 31) && i != 9 && i != 24 && i != 39 && (i != 0 || second))
             variants[i] = i == VGM_CHIP_SN76489 ? Variant(VGM_VARIANT_T6W28) : Variant::alternate;
         if (i == 18)

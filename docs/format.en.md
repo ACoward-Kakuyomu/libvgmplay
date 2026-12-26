@@ -66,3 +66,20 @@ Player defaults to automatic looping. Repeats preserve source positions and orde
 | warnings | offset and message |
 
 Exit codes are 0 for successful parsing, 1 for arguments, 2 for malformed input or limits, 3 for unsupported features and 4 for I/O. Argument errors print usage to stderr. Other failures use stderr or, with JSON, stdout with error, offset and opcode when available. Numbers are decimal. I/O errors use offset 0.
+
+## Diagnostics and skipped data
+
+If a nonzero clock field contains only flags and resolves to 0 Hz, strict mode rejects it. Compatibility mode warns and preserves the chip request for core selection.
+
+Both modes apply the following rules.
+
+- Unknown data block and transfer types (0x67 and 0x68) are skipped with a warning after structural and length checks. The ambiguous bank 08 transfer described above is a separate case.
+- DAC stream ID 0xFF stops all streams with 0x94. Other stream commands with that ID are ignored after length checks.
+- Extra bytes after the declared GD3 region generate a warning. Padding inside that region follows the separate rule above.
+- For VGM 1.50, the PSSJ-3 flags 0x05 are recognized only when the four bytes at 0x28 are `22 00 10 05`.
+
+## OKIM6258 DAC streams
+
+In compatibility mode the built-in core can briefly defer low-nibble decoding if data has not arrived. This requires a single DAC stream feeding port 0 register 01 at an 8 MHz chip clock. At 0x92 and stream start the byte rate must be 7813, 5208 or 3906 Hz for dividers 512, 768 or 1024 respectively. Mixing direct data writes, writing the clock, writing the divider during playback or reassigning the stream ID to another destination disables the adjustment.
+
+At the internal rate of 176400 Hz the first wait after PLAY is capped at 69, 102 or 138 frames respectively. Subsequent limits are 0, 34 or 46 frames. A warning indicates that the adjustment is enabled. The core rereads the latch after the deadline. Use strict mode to preserve the original handling of intentional gaps and preloaded bytes.

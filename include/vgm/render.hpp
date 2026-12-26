@@ -53,6 +53,8 @@ struct RenderOptions {
     // Optional 8 KiB OPNA rhythm image, shared by both instances.
     std::vector<uint8_t> opna_rhythm;
     std::optional<uint32_t> opna_crc32;
+    std::vector<uint8_t> opl4_rom;
+    std::optional<uint32_t> opl4_crc32;
     Choices choices;
     std::map<ChipKey, double> gain;
     // Optional overrides. Empty fields select the original MIT presets.

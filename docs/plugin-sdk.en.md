@@ -168,6 +168,9 @@ Default alignment for Windows x64, Linux x64 and macOS ARM64. Sizes and offsets 
 | vgm_voice_api_v1 | 56 | 8 | 0, 4, 8, 12, 16, 24, 32, 40, 48 |
 | vgm_pcm_voice_state_v1 | 144 | 8 | 0, 4, 8, 12, 16, 80, 88, 96, 104, 112, 120, 128, 136 |
 | vgm_pcm_voice_api_v1 | 32 | 8 | 0, 4, 8, 12, 16, 24 |
+| vgm_peak_info_v1 | 88 | 8 | 0, 4, 8, 12, 16, 80 |
+| vgm_voice_peak_v1 | 96 | 8 | 0, 4, 8, 12, 16, 24, 32 |
+| vgm_peak_api_v1 | 56 | 8 | 0, 4, 8, 12, 16, 24, 32, 40, 48 |
 | vgm_opll_melody_api_v1 / vgm_opll_rhythm_api_v1 | 24 | 8 | 0, 4, 8, 12, 16 |
 
 ## T6W28

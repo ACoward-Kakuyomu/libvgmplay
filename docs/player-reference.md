@@ -1,4 +1,4 @@
-# Player 1.3 リファレンス
+# Player 1.4 リファレンス
 
 [English](player-reference.en.md)
 
@@ -10,7 +10,7 @@ C11 は [player.h](../include/vgm/player.h)、C++20 は [player.hpp](../include/
 
 製品 1.0.0 以降、同じ OS・CPU・呼出規約では、同一 major の Player C ABI の後方互換性を維持する。初版より前の開発版は同じ番号でも互換性を保証しない。移行時は正式版のヘッダーとライブラリをそろえて再ビルドする。
 
-`vgm_get_player_api(major, minor)` は現行表なら (1, 3) を指定する。動的ロードには vgm_get_player_api_fn を使う。(1, 0) には minor 0 で last_error までの旧表（対応64ビット環境で248バイト）を返す。(1, 1) は volume と pitch まで（264バイト）、(1, 2) は pcm まで（272バイト）、(1, 3) は peaks まで（280バイト）。他の版は NULL。使用前にポインタ、要求した major・minor と要求版の表サイズ以上の struct_size を確認する。公開関数とコールバックは VGM_CALL（Windows では __cdecl）。関数表は読み取り専用でアンロードまで有効。Player と Plugin の版交渉は独立。
+`vgm_get_player_api(major, minor)` は現行表なら (1, 4) を指定する。動的ロードには vgm_get_player_api_fn を使う。(1, 0) には minor 0 で last_error までの旧表（対応64ビット環境で248バイト）を返す。(1, 1) は volume と pitch まで（264バイト）、(1, 2) は pcm まで（272バイト）、(1, 3) は peaks まで（280バイト）、(1, 4) は open_with_opl4_rom まで（288バイト）。他の版は NULL。使用前にポインタ、要求した major・minor と要求版の表サイズ以上の struct_size を確認する。公開関数とコールバックは VGM_CALL（Windows では __cdecl）。関数表は読み取り専用でアンロードまで有効。Player と Plugin の版交渉は独立。
 
 vgm_player は不透明。1曲・1所有スレッドにつき1つ用意し、すべて破棄後にライブラリを解放する。入力文字列とバイト列は呼出し中保持。出力文字列は借用なので次の操作までにコピーする。構造体はヘッダーの標準配置でゼロ初期化し、struct_size を持つ入出力はその型の sizeof を設定する。指定した型より短い領域、必須ポインタの NULL、無効な状態・添字・列挙値は原則 VGM_INVALID_ARGUMENT。成功するまで出力を読まない。
 
@@ -54,12 +54,14 @@ C 欄では表を指す api-> を省略した。p はハンドル、& は呼出�
 | warning(p, index, &diag) | vgm_player_diagnostic | index は warning_count 未満。曲の警告が先 |
 | last_error(p, &diag) | PlayerError::diagnostic() | 戻り値は照会の成否。直前の操作結果は diag.status |
 
-次の呼び出しには probe・open が不要。PCM 表を使って再生中の声を操作する場合は open が必要。
+次の呼び出しには probe・open が不要。PCM 表で再生中の声を扱う場合と Voice Peak 表の各関数を呼ぶ場合は open が必要。
 
 | C の呼出し | C++ の結果・既定値 | 挙動、引数の条件 |
 |---|---|---|
-| pcm(1, 0) | `identify_copy`、`pcm_state`、`analyze_pcm` ほか下記参照 | 1.2 追加。PCM 用の借用表を返す。未対応版は NULL |
-| pitch(p, &state, a4_hz, &out) | pitch(state, a4_hz = 440.0) → vgm_player_pitch | 1.1 から。取得済みの状態を十二平均律に変換。probe・open 不要。再生位置は変化しない |
+| `pcm(1, 0)` | `identify_copy`、`pcm_state`、`analyze_pcm` ほか下記参照 | 1.2 追加。PCM 用の借用表を返す。未対応版は NULL |
+| `open_with_opl4_rom(p, options, rom, expected_crc32)` | `open(options, rom, expected_crc32)` | 1.4 追加。open と同じ条件で [YMF278B 用外部 ROM](yamaha.md) を指定。vgm_player_bytes（C++ は span<const uint8_t>）と期待 CRC32 のポインタは呼出し中だけ借用。照合省略は NULL（C++ は optional<uint32_t> を省略）。サイズ不正、NULL データ、対象なし、0x84 競合、CRC 不一致は VGM_INVALID_ARGUMENT |
+| `peaks(1, 0)` | `peak_count`、`peak_info`、`enable_peaks`、`voice_peak`、`clear_peaks` | 1.3 追加。Voice Peak 用の借用表を返す。未対応版は NULL |
+| `pitch(p, &state, a4_hz, &out)` | `pitch(state, a4_hz = 440.0)` → vgm_player_pitch | 1.1 から。取得済みの状態を十二平均律に変換。probe・open 不要。再生位置は変化しない |
 
 以下は open 成功後に使う。位置や長さはステレオの片側1サンプルずつを1フレームとする。
 
@@ -149,7 +151,7 @@ auto label = guide::chip_name(requested.key.chip, requested.variant);
 | 12 | AY8910 | 0x101 | AY8912 | AY8912 | 無 |
 | 12 | AY8910 | 0x102 | AY8913 | AY8913 | 無 |
 | 12 | AY8910 | 0x103 | AY8930 | AY8930 | 無 |
-| 12 | AY8910 | 0x104 | — | AY8914 | 有 |
+| 12 | AY8910 | 0x104 | AY8914 | AY8914 | 有 |
 | 12 | AY8910 | 0x111 | YM3439 | YM3439 | 無 |
 | 12 | AY8910 | 0x112 | YMZ284 | YMZ284 | 無 |
 | 12 | AY8910 | 0x113 | YMZ294 | YMZ294 | 無 |
@@ -158,7 +160,7 @@ auto label = guide::chip_name(requested.key.chip, requested.variant);
 | 14 | NES APU | 1 | NES_FDS | NES APU + FDS | 有 |
 | 15 | MultiPCM | 0 | STANDARD | MultiPCM | 有 |
 | 16 | uPD7759 | 0 | STANDARD | uPD7759 master | 有 |
-| 16 | uPD7759 | 1 | — | uPD7759 slave | 有 |
+| 16 | uPD7759 | 1 | UPD7759_SLAVE | uPD7759 slave | 有 |
 | 17 | OKIM6258 | 0 | STANDARD | OKIM6258 | 有 |
 | 18 | OKIM6295 | 0 | STANDARD | OKIM6295 | 有 |
 | 19 | SCC | 0 | STANDARD | SCC | 有 |
@@ -204,7 +206,7 @@ YM2413 の opll_rhythm は空（既定）または24バイト。BD、HH/SD、TOM
 
 ## コピー済み PCM 素材の識別
 
-Player 1.2 の `api->pcm(1, 0)` は独立した読み取り専用表を返す。ポインタ、major・minor、struct_size、identify_copy を確認する。関数は Player ハンドルを使用せず、last_error は更新しない。
+Player 1.2 以降の `api->pcm(1, 0)` は独立した読み取り専用表を返す。ポインタ、major・minor、struct_size、identify_copy を確認する。関数は Player ハンドルを使用せず、last_error は更新しない。
 
 `identify_copy(format, samples, count, &key)` には復号済みモノラル全体を int16_t 配列と標本数で渡し、key.struct_size を初期化する。C++20 は `player.identify_copy(format, samples)` に span を渡す。配列は呼出中だけ借用する。形式は VGM_PCM_SIGNED_8、VGM_PCM_C140_COMPRESSED、VGM_PCM_ASIC219_MULAW、VGM_PCM_MULTIPCM_12。入力の振幅や部分範囲を自動補正しない。
 
@@ -212,7 +214,7 @@ Player 1.2 の `api->pcm(1, 0)` は独立した読み取り専用表を返す。
 
 ## PCM 声の観測と相対音程
 
-Player ABI 1.2 の `vgm_player_api_v1` で `api->pcm(1, 0)` を呼び、`vgm_player_pcm_api_v1` の関数表を取得する。`observe` に登録する `vgm_player_pcm_observer` は user、状態、読出し関数 `vgm_player_pcm_read` を受け取る。通知中に `read(ticket, offset, count, out)` で指定範囲を呼出側の `int16_t` 配列にコピーできる。再生中の操作は open 後、同じ所有スレッドで行う。
+Player ABI 1.2 以降の `vgm_player_api_v1` で `api->pcm(1, 0)` を呼び、`vgm_player_pcm_api_v1` の関数表を取得する。`observe` に登録する `vgm_player_pcm_observer` は user、状態、読出し関数 `vgm_player_pcm_read` を受け取る。通知中に `read(ticket, offset, count, out)` で指定範囲を呼出側の `int16_t` 配列にコピーできる。再生中の操作は open 後、同じ所有スレッドで行う。
 
 | C | C++20 | 意味 |
 |---|---|---|
@@ -246,11 +248,13 @@ C では state と out の struct_size を初期化し、基準 A4 を Hz で渡
 
 ## Voice Peak 1.0
 
+`vgm_peak_info_v1.path` は測定経路を示す。`VGM_PEAK_DIRECT`（0）は声の出力、`VGM_PEAK_DRY_ONLY`（1）は共用エフェクトを除く直達音のみを測る。
+
 Player 1.3 の `api->peaks(1, 0)` が返す vgm_player_peak_api_v1 はライブラリ所有。未対応版は NULL。表の版・サイズ・各関数を確認する。以下は open 後に同一の所有スレッドで pull の外から呼ぶ。C は先頭にハンドルとトラックキーを渡し、出力構造体の struct_size を初期化する。
 
 | C の残りの引数 | C++20（先頭に key） | 動作 |
 |---|---|---|
-| count(&n) | peak_count | 対象数を取得。未対応なら VGM_UNSUPPORTED |
+| count(&n) | peak_count() | 対象数を取得。未対応なら VGM_UNSUPPORTED |
 | info(index, &info) | peak_info(index) | 0始まりの添字から vgm_peak_info_v1 を取得。voice_id、借用名 name、測定経路 path、対象 bus_mask、channel_roles を返す |
 | enable(0 または 1) | enable_peaks(bool) | 初期 OFF。ON で開始し、重複 ON は保持。OFF で破棄 |
 | read(voice_id, &peak) | voice_peak(id) | vgm_voice_peak_v1 のスナップショット。繰り返し取得可 |

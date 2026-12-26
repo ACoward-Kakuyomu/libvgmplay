@@ -1,4 +1,4 @@
-# Player 1.3 reference
+# Player 1.4 reference
 
 [日本語](player-reference.md)
 
@@ -10,7 +10,7 @@ Use [player.h](../include/vgm/player.h) for C11, [player.hpp](../include/vgm/pla
 
 Starting with product version 1.0.0, the Player C ABI preserves backward compatibility within each ABI major version on the same OS, CPU and calling convention. Earlier development builds may be incompatible even if the numbers match. When migrating, rebuild with headers and libraries from the stable release.
 
-Call `vgm_get_player_api(major, minor)` with (1, 3) for the current table. Dynamic loaders use vgm_get_player_api_fn. A (1, 0) request returns minor 0 with the original prefix ending at last_error (248 bytes on supported 64-bit targets). Request (1, 1) for the prefix through volume and pitch (264 bytes), (1, 2) through pcm (272 bytes), or (1, 3) through peaks (280 bytes). Other versions return NULL. Check the pointer, requested major and minor, and struct_size against the requested layout before use. Functions and callbacks use VGM_CALL (`__cdecl` on Windows). The read-only table lives until unload. Player and Plugin negotiate independently.
+Call `vgm_get_player_api(major, minor)` with (1, 4) for the current table. Dynamic loaders use vgm_get_player_api_fn. A (1, 0) request returns minor 0 with the original prefix ending at last_error (248 bytes on supported 64-bit targets). Request (1, 1) for the prefix through volume and pitch (264 bytes), (1, 2) through pcm (272 bytes), (1, 3) through peaks (280 bytes), or (1, 4) through open_with_opl4_rom (288 bytes). Other versions return NULL. Check the pointer, requested major and minor, and struct_size against the requested layout before use. Functions and callbacks use VGM_CALL (`__cdecl` on Windows). The read-only table lives until unload. Player and Plugin negotiate independently.
 
 Allocate one opaque vgm_player per song and owner thread. Destroy all handles before unloading. Keep input strings and bytes alive through the call. Copy borrowed output strings before the next operation. Zero-initialize structs with the headers' default layout and set each input or output struct_size to sizeof its type. Undersized buffers, NULL required pointers, invalid states, indices or enum values generally give VGM_INVALID_ARGUMENT. Read outputs only on success.
 
@@ -54,12 +54,14 @@ The C column omits `api->`. p denotes the handle and & caller-provided output. E
 | `warning(p, index, &diag)` | `vgm_player_diagnostic` | index < warning_count. Song warnings come first. |
 | `last_error(p, &diag)` | `PlayerError::diagnostic()` | Returns query status. diag.status holds the previous operation's result. |
 
-These calls do not require probe or open. Operations on live voices through the PCM table require open.
+These calls do not require probe or open. Live PCM operations and all calls through the Voice Peak table require open.
 
 | C call | C++ result or default | Behavior and requirements |
 |---|---|---|
-| pcm(1, 0) | `identify_copy`, `pcm_state`, `analyze_pcm` and others below | Since 1.2. Returns the borrowed PCM table or NULL for an unsupported version. |
-| pitch(p, &state, a4_hz, &out) | pitch(state, a4_hz = 440.0) → vgm_player_pitch | Since 1.1. Convert a captured state to equal temperament without advancing playback. No probe or open required. |
+| `pcm(1, 0)` | `identify_copy`, `pcm_state`, `analyze_pcm` and others below | Since 1.2. Returns the borrowed PCM table or NULL for an unsupported version. |
+| `open_with_opl4_rom(p, options, rom, expected_crc32)` | `open(options, rom, expected_crc32)` | Since 1.4. Same contract as open with an [external YMF278B ROM](yamaha.en.md). Borrows vgm_player_bytes (C++ span<const uint8_t>) and a CRC32 pointer during the call. Pass NULL to skip verification (omit optional<uint32_t> in C++). Wrong size, NULL data, no YMF278B, embedded 0x84 or CRC mismatch returns VGM_INVALID_ARGUMENT. |
+| `peaks(1, 0)` | `peak_count`, `peak_info`, `enable_peaks`, `voice_peak`, `clear_peaks` | Since 1.3. Borrowed Voice Peak table or NULL for an unsupported version. |
+| `pitch(p, &state, a4_hz, &out)` | `pitch(state, a4_hz = 440.0)` → vgm_player_pitch | Since 1.1. Convert a captured state to equal temperament without advancing playback. No probe or open required. |
 
 After open succeeds, count one left/right sample pair as one frame for positions and lengths.
 
@@ -149,7 +151,7 @@ After selection use chip and variant from track(i).core. Unknown combinations re
 | 12 | AY8910 | 0x101 | AY8912 | AY8912 | No |
 | 12 | AY8910 | 0x102 | AY8913 | AY8913 | No |
 | 12 | AY8910 | 0x103 | AY8930 | AY8930 | No |
-| 12 | AY8910 | 0x104 | — | AY8914 | Yes |
+| 12 | AY8910 | 0x104 | AY8914 | AY8914 | Yes |
 | 12 | AY8910 | 0x111 | YM3439 | YM3439 | No |
 | 12 | AY8910 | 0x112 | YMZ284 | YMZ284 | No |
 | 12 | AY8910 | 0x113 | YMZ294 | YMZ294 | No |
@@ -158,7 +160,7 @@ After selection use chip and variant from track(i).core. Unknown combinations re
 | 14 | NES APU | 1 | NES_FDS | NES APU + FDS | Yes |
 | 15 | MultiPCM | 0 | STANDARD | MultiPCM | Yes |
 | 16 | uPD7759 | 0 | STANDARD | uPD7759 master | Yes |
-| 16 | uPD7759 | 1 | — | uPD7759 slave | Yes |
+| 16 | uPD7759 | 1 | UPD7759_SLAVE | uPD7759 slave | Yes |
 | 17 | OKIM6258 | 0 | STANDARD | OKIM6258 | Yes |
 | 18 | OKIM6295 | 0 | STANDARD | OKIM6295 | Yes |
 | 19 | SCC | 0 | STANDARD | SCC | Yes |
@@ -204,7 +206,7 @@ YM2413 opll_rhythm is empty by default or 24 bytes in three groups of 8 for BD, 
 
 ## Identifying a copied PCM sample
 
-Player 1.2 returns a borrowed read-only table from `api->pcm(1, 0)`. Check the pointer, major, minor, struct_size and identify_copy. The function takes no Player handle and leaves last_error unchanged.
+Since Player 1.2, the library returns a borrowed read-only table from `api->pcm(1, 0)`. Check the pointer, major, minor, struct_size and identify_copy. The function takes no Player handle and leaves last_error unchanged.
 
 Call `identify_copy(format, samples, count, &key)` with the entire decoded mono int16_t array, its sample count and an initialized key.struct_size. In C++20 pass a span to `player.identify_copy(format, samples)`. The array is borrowed for the call. Formats are VGM_PCM_SIGNED_8, VGM_PCM_C140_COMPRESSED, VGM_PCM_ASIC219_MULAW and VGM_PCM_MULTIPCM_12. The function takes caller-provided samples as supplied, without adjusting levels or detecting partial ranges.
 
@@ -212,7 +214,7 @@ Compare all five fields of vgm_player_sample_key: schema and decoder_version (bo
 
 ## PCM voices and relative pitch
 
-Call `api->pcm(1, 0)` on the Player ABI 1.2 `vgm_player_api_v1` table to obtain the `vgm_player_pcm_api_v1` table. The `vgm_player_pcm_observer` registered with `observe` receives user data, a state ticket and a `vgm_player_pcm_read` function. During the callback, call `read(ticket, offset, count, out)` to copy the requested range to your `int16_t` array. Playback operations run after open on the owner thread.
+Call `api->pcm(1, 0)` on the `vgm_player_api_v1` table (Player ABI 1.2 or later) to obtain the `vgm_player_pcm_api_v1` table. The `vgm_player_pcm_observer` registered with `observe` receives user data, a state ticket and a `vgm_player_pcm_read` function. During the callback, call `read(ticket, offset, count, out)` to copy the requested range to your `int16_t` array. Playback operations run after open on the owner thread.
 
 | C | C++20 | Meaning |
 |---|---|---|
@@ -246,11 +248,13 @@ In C, initialize struct_size on state and out and pass the A4 reference in Hz. I
 
 ## Voice Peak 1.0
 
+`vgm_peak_info_v1.path` identifies the measurement point. `VGM_PEAK_DIRECT` (0) measures the voice output. `VGM_PEAK_DRY_ONLY` (1) measures only its direct signal, excluding shared effects.
+
 Player 1.3 returns a borrowed vgm_player_peak_api_v1 via `api->peaks(1, 0)`. Unsupported versions return NULL. Check version, size and callbacks. Call after open, outside pull on the owner thread. In C pass the handle and track key first and initialize struct_size on output structures.
 
 | Remaining C arguments | C++20 (key first) | Effect |
 |---|---|---|
-| count(&n) | peak_count | Number of entries. Missing extension returns VGM_UNSUPPORTED |
+| count(&n) | peak_count() | Number of entries. Missing extension returns VGM_UNSUPPORTED |
 | info(index, &info) | peak_info(index) | Zero-based index to vgm_peak_info_v1 with voice_id, borrowed name, path, bus_mask and channel_roles |
 | enable(0 or 1) | enable_peaks(bool) | Initially off. Enabling twice preserves data. Disabling discards it |
 | read(voice_id, &peak) | voice_peak(id) | Non-destructive vgm_voice_peak_v1 snapshot |

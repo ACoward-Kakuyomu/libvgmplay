@@ -1,4 +1,4 @@
-# Player API 1.3
+# Player API 1.4
 
 [日本語](player-api.md)
 
@@ -8,7 +8,7 @@ Starting with 1.0.0, the C ABI remains backward compatible within a major versio
 
 ## Using an installation
 
-For 1.1.0-rc.2 use `find_package(libvgmplay CONFIG REQUIRED)`. Versioned searches exclude RCs. For multiple installations point `libvgmplay_DIR` to the desired prefix's lib/cmake/libvgmplay and verify VERSION.txt.
+For 1.1.0-rc.3 use `find_package(libvgmplay CONFIG REQUIRED)`. Versioned searches exclude RCs. For multiple installations point `libvgmplay_DIR` to the desired prefix's lib/cmake/libvgmplay and verify VERSION.txt.
 
 Player and the [Plugin API 1.0](plugin-sdk.en.md) for implementing chips are independent. They share fixed-width types for chip IDs, statuses, writes and voices. Player opens no audio devices.
 
@@ -41,7 +41,7 @@ The C11 and C++20 examples under `share/libvgmplay/examples/player` compare the 
 
 ## C11 calling convention and ownership
 
-- Include `<vgm/player.h>`. The only exported symbol is `vgm_get_player_api`. VGM_CALL is __cdecl on Windows. Use default structure packing. Request 1.3 with `vgm_get_player_api(VGM_PLAYER_MAJOR, VGM_PLAYER_MINOR)` and reject NULL, wrong versions and short tables. The library owns the table until unload. Destroy all handles first.
+- Include `<vgm/player.h>`. The only exported symbol is `vgm_get_player_api`. VGM_CALL is __cdecl on Windows. Use default structure packing. Request 1.4 with `vgm_get_player_api(VGM_PLAYER_MAJOR, VGM_PLAYER_MINOR)` and reject NULL, wrong versions and short tables. The library owns the table until unload. Destroy all handles first.
 - Create a handle per song and destroy it through the same table even on failure. destroy(NULL) is safe. Use one owner thread with sequential calls. Never reenter or throw from callbacks. C++ Player uses RAII. The caller-side wrapper converts failures to PlayerError. Exceptions never cross the C ABI.
 - Zero-initialize sized inputs and outputs and set the first field struct_size to sizeof the type. Shorter buffers than 1.0 requires fail. defaults fills limits, options or both. Pass NULL for default probe limits or open options.
 - Keep input bytes and NUL-terminated UTF-8 strings alive during the call. probe and open copy required data. Copy borrowed output strings before the next handle operation. The caller owns PCM output. Events, memory and WAV chunks are valid only during synchronous notifications. Keep user alive until unregistration or destruction.
@@ -159,7 +159,7 @@ Set open options. Use melody_mode = 1 for custom melodies and opll_rhythm to rep
 
 49 of 51 built-in cores support peaks, subject to the path limits below. The nonlinear mix in tetorica.nes cannot be separated into individual outputs. The left and right DACs in tetorica.pwm do not represent independent voices. Neither core offers this extension.
 
-Player 1.3 supports optional peak observation on emu2149, emu76489, mame.t6w28, mame.saa1099, mame.scc, mame.huc6280, mame.pokey, emu2413, ymfm.opll, ymfm.opm, ymfm.opn2, ymfm.opn, ymfm.opna, ymfm.opnb, ymfm.opnb-b, ymfm.opl, ymfm.opl2, ymfm.y8950, ymfm.opl3, ymfm.opl4, mame.c140, mame.multipcm, mame.rf5c68 and mame.rf5c164. YM2203, YM2608 and YM2610/B report FM (including held samples) and SSG, excluding rhythm and ADPCM. SSG peaks precede host gain and include the 2/3 factor on chips that combine the three voices. OPL peaks cover FM, counting coupled operators once at the producing voice. OPL4 routes C/D to buses 0/1 and A/B to 4/5 after mix gain. Y8950 ADPCM and OPL4 PCM are excluded. YM2413 percussion signals are summed by physical voice ID (6–8). RF5C68 peaks precede shared quantization. YM2612 and YM3438 share ID 5 between FM6 and the DAC. Measurements exclude the YM2612 DAC discontinuity, including its idle offset. LEVEL retains its core-specific meaning. Use [Voice Peak](player-reference.en.md) to measure signal amplitude.
+Player 1.3 and later support optional peak observation on emu2149, emu76489, mame.t6w28, mame.saa1099, mame.scc, mame.huc6280, mame.pokey, emu2413, ymfm.opll, ymfm.opm, ymfm.opn2, ymfm.opn, ymfm.opna, ymfm.opnb, ymfm.opnb-b, ymfm.opl, ymfm.opl2, ymfm.y8950, ymfm.opl3, ymfm.opl4, mame.c140, mame.multipcm, mame.rf5c68 and mame.rf5c164. YM2203, YM2608 and YM2610/B report FM (including held samples) and SSG, excluding rhythm and ADPCM. SSG peaks precede host gain and include the 2/3 factor on chips that combine the three voices. OPL peaks cover FM, counting coupled operators once at the producing voice. OPL4 routes C/D to buses 0/1 and A/B to 4/5 after mix gain. Y8950 ADPCM and OPL4 PCM are excluded. YM2413 percussion signals are summed by physical voice ID (6–8). RF5C68 peaks precede shared quantization. YM2612 and YM3438 share ID 5 between FM6 and the DAC. Measurements exclude the YM2612 DAC discontinuity, including its idle offset. LEVEL retains its core-specific meaning. Use [Voice Peak](player-reference.en.md) to measure signal amplitude.
 
 These cores provide peaks independently of the Voice extension. IDs follow physical channel order from zero. Display names start at Channel 1. C352 reports four front and rear buses. VSU reports peaks before shared low-bit truncation. MSM5232 combines each voice's taps and applies group gain before measurement.
 

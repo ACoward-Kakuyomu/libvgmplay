@@ -1,4 +1,4 @@
-# Player API 1.3
+# Player API 1.4
 
 [English](player-api.en.md)
 
@@ -8,7 +8,7 @@
 
 ## インストール先からの利用
 
-1.1.0-rc.2 は `find_package(libvgmplay CONFIG REQUIRED)` で選ぶ。版指定検索では RC は選ばれない。複数の版があるときは `libvgmplay_DIR` を目的の prefix の lib/cmake/libvgmplay に設定し、VERSION.txt と照合する。
+1.1.0-rc.3 は `find_package(libvgmplay CONFIG REQUIRED)` で選ぶ。版指定検索では RC は選ばれない。複数の版があるときは `libvgmplay_DIR` を目的の prefix の lib/cmake/libvgmplay に設定し、VERSION.txt と照合する。
 
 再生用 API は、音源を実装する [Plugin API 1.0](plugin-sdk.md) と独立している。両者はチップ ID、status、書込み、Voice などの固定幅型を共有する。Player はデバイスを開かない。
 
@@ -29,7 +29,7 @@ void render(std::span<const uint8_t> file) {
     vgm::Player p;
     p.add_standard();
     p.probe(file);
-    p.open(); // 外部データ不要の曲
+    p.open(); // 外部データ不要の曲。外部 OPL4 ROM は p.open(p.options(), rom)
     float stereo[1024];
     while (auto frames = p.pull(stereo)) {
         // stereo の先頭 frames * 2 サンプルを出力する
@@ -41,7 +41,7 @@ void render(std::span<const uint8_t> file) {
 
 ## C11 の呼出規約と所有権
 
-- `<vgm/player.h>` を使用。公開シンボルは `vgm_get_player_api` だけ。VGM_CALL は Windows で __cdecl。標準の構造体配置で呼ぶ。`vgm_get_player_api(VGM_PLAYER_MAJOR, VGM_PLAYER_MINOR)` で 1.3 を要求し、異なる版や NULL、短い表を拒否する。テーブルはライブラリ所有でアンロードまで有効。すべてのハンドル破棄後にアンロードする。
+- `<vgm/player.h>` を使用。公開シンボルは `vgm_get_player_api` だけ。VGM_CALL は Windows で __cdecl。標準の構造体配置で呼ぶ。`vgm_get_player_api(VGM_PLAYER_MAJOR, VGM_PLAYER_MINOR)` で 1.4 を要求し、異なる版や NULL、短い表を拒否する。テーブルはライブラリ所有でアンロードまで有効。すべてのハンドル破棄後にアンロードする。
 - create で曲ごとに作り、途中失敗時も同じテーブルの destroy で解放する。destroy(NULL) は安全。ハンドルは単一スレッドで順に操作する。コールバックからの再入・例外送出は禁止。C++ の Player は RAII で破棄し、エラーは呼出側で PlayerError に変換する。C ABI には例外を通さない。
 - サイズ付き入出力はゼロ初期化し、先頭の struct_size にその型の sizeof を設定する。指定した型より短い領域は拒否する。defaults で limits と options の片方または両方に既定値を受け取る。未指定の probe の limits、open の options は NULL 可。
 - 入力バイト列・UTF-8 の NUL 終端文字列は呼出し中だけ保持する。probe と open は必要な入力をコピーする。出力文字列は借用で、次のハンドル操作までに必要分をコピーする。出力 PCM は呼出側所有。通知のイベント・メモリ・WAV バイト列は同期呼出し中だけ有効。user は登録解除または破棄まで呼出側で維持する。
@@ -159,7 +159,7 @@ YM2413 の ID 6 はバスドラム、7 はハイハットとスネア、8 はタ
 
 標準51コア中49コアで利用可能（一部は下記の経路に限定）。tetorica.nes は非線形混合後の信号を分離できず、tetorica.pwm は左右の DAC を独立した発音チャンネルとみなさないため対象外。
 
-Player 1.3 の任意機能。emu2149、emu76489、mame.t6w28、mame.saa1099、mame.scc、mame.huc6280、mame.pokey、emu2413、ymfm.opll、ymfm.opm、ymfm.opn2、ymfm.opn、ymfm.opna、ymfm.opnb、ymfm.opnb-b、ymfm.opl、ymfm.opl2、ymfm.y8950、ymfm.opl3、ymfm.opl4、mame.c140、mame.multipcm、mame.rf5c68、mame.rf5c164 が対応する。YM2203・YM2608・YM2610/B は FM と SSG が対象。FM は保持中の出力も測定し、リズム・ADPCM は含めない。SSG はホストの音量補正前で、3声をまとめる機種は各声に 2/3 倍を適用する。OPL 系は FM 部が対象。4オペレーター結合は出力元に計上し、OPL4 の C/D はバス0・1、A/B は混合倍率反映後の4・5で測る。Y8950 の ADPCM と OPL4 の PCM は対象外。YM2413 の打楽器は物理声 ID 6〜8 ごとに合算する。RF5C68 は共通の量子化前に測る。YM2612・YM3438 の ID 5 は FM6 と DAC で共有し、YM2612 の無信号時の固定値を含む DAC 不連続補正は測定から除く。既存の LEVEL は音量設定等を表す。実際の信号の最大振幅には [Voice Peak](player-reference.md) を使う。
+Player 1.3 以降の任意機能。emu2149、emu76489、mame.t6w28、mame.saa1099、mame.scc、mame.huc6280、mame.pokey、emu2413、ymfm.opll、ymfm.opm、ymfm.opn2、ymfm.opn、ymfm.opna、ymfm.opnb、ymfm.opnb-b、ymfm.opl、ymfm.opl2、ymfm.y8950、ymfm.opl3、ymfm.opl4、mame.c140、mame.multipcm、mame.rf5c68、mame.rf5c164 が対応する。YM2203・YM2608・YM2610/B は FM と SSG が対象。FM は保持中の出力も測定し、リズム・ADPCM は含めない。SSG はホストの音量補正前で、3声をまとめる機種は各声に 2/3 倍を適用する。OPL 系は FM 部が対象。4オペレーター結合は出力元に計上し、OPL4 の C/D はバス0・1、A/B は混合倍率反映後の4・5で測る。Y8950 の ADPCM と OPL4 の PCM は対象外。YM2413 の打楽器は物理声 ID 6〜8 ごとに合算する。RF5C68 は共通の量子化前に測る。YM2612・YM3438 の ID 5 は FM6 と DAC で共有し、YM2612 の無信号時の固定値を含む DAC 不連続補正は測定から除く。既存の LEVEL は音量設定等を表す。実際の信号の最大振幅には [Voice Peak](player-reference.md) を使う。
 
 次のコアでは通常の Voice 情報がなくてもピークを取得できる。物理チャンネル順の ID は0から始まり、表示名は Channel 1 から始まる。C352 は前後左右の4バス、VSU は共通の下位ビット切捨て前、MSM5232 は声ごとのタップ合成とグループ音量を反映した標本を測る。
 

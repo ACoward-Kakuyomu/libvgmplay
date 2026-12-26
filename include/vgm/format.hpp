@@ -6,7 +6,7 @@
 
 namespace vgm {
 struct Limits {
-    size_t input = 256u << 20, decoded = 256u << 20, gd3 = 1u << 20, banks = 256u << 20, memory = 2u << 30;
+    size_t input = 256u << 20, decoded = 256u << 20, gd3 = 1u << 20, banks = 256u << 20, memory = size_t{2} << 30;
     size_t commands = 16000000, same_tick = 1000000;
     uint64_t stream_writes = 1ull << 30;
 };

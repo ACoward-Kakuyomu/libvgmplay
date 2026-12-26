@@ -87,6 +87,9 @@ vgm_status VGM_CALL last_error(const vgm_player* p, vgm_player_diagnostic* out) 
     else
         out->message = p->code == VGM_OK ? "" : p->code == VGM_OUT_OF_MEMORY ? "out of memory" :
                        p->code == VGM_SINK_ERROR ? "WAV write failed" :
+                       p->code == VGM_UNSUPPORTED ? "unsupported player operation" :
+                       p->code == VGM_OVERFLOW ? "player limit exceeded" :
+                       p->code == VGM_FAILED_INSTANCE ? "failed player instance" :
                        p->code == VGM_CORE_ERROR ? "player failure" : "invalid player argument or state";
     return VGM_OK;
 }
@@ -300,12 +303,20 @@ vgm_status VGM_CALL required_bank(vgm_player* p, uint32_t* bank) {
         return VGM_OK;
     });
 }
-vgm_status VGM_CALL start(vgm_player* p, const vgm_player_options* opts) {
+vgm_status open_impl(vgm_player* p, const vgm_player_options* opts, const vgm_player_bytes* rom,
+                     const uint32_t* crc) {
     return call(p, [&]() -> vgm_status {
         if (!p->song || p->renderer)
             return VGM_INVALID_ARGUMENT;
         p->skipped.clear();
         RenderOptions o;
+        if (rom) {
+            if (!rom->data || rom->size != 0x200000)
+                return VGM_INVALID_ARGUMENT;
+            o.opl4_rom.assign(rom->data, rom->data + rom->size);
+            if (crc)
+                o.opl4_crc32 = *crc;
+        }
         if (opts) {
             if (!fits(opts) || opts->loop_mode > VGM_PLAYER_UNBOUNDED || opts->quality > VGM_PLAYER_LINEAR ||
                 opts->check_crc > 1 || opts->melody_mode > 1)
@@ -374,6 +385,13 @@ vgm_status VGM_CALL start(vgm_player* p, const vgm_player_options* opts) {
         return VGM_OK;
     });
 }
+vgm_status VGM_CALL start(vgm_player* p, const vgm_player_options* opts) {
+    return open_impl(p, opts, nullptr, nullptr);
+}
+vgm_status VGM_CALL start_opl4(vgm_player* p, const vgm_player_options* opts, vgm_player_bytes rom,
+                               const uint32_t* crc) {
+    return open_impl(p, opts, &rom, crc);
+}
 vgm_status VGM_CALL position(vgm_player* p, vgm_player_position* out) {
     return call(p, [&] {
         if (!p->renderer || !fits(out))
@@ -409,12 +427,6 @@ vgm_status VGM_CALL pull(vgm_player* p, float* stereo, uint64_t n, uint64_t* fra
         *frames = std::get<size_t>(got);
         return VGM_OK;
     });
-}
-vgm_status VGM_CALL seek(vgm_player* p, uint64_t frame) {
-    return call(p, [&] { return p->renderer ? result(*p, p->renderer->seek(frame)) : VGM_INVALID_ARGUMENT; });
-}
-vgm_status VGM_CALL seconds(vgm_player* p, double time) {
-    return call(p, [&] { return p->renderer ? result(*p, p->renderer->seek_seconds(time)) : VGM_INVALID_ARGUMENT; });
 }
 vgm_status VGM_CALL track(vgm_player* p, uint64_t i, vgm_player_track* out) {
     return call(p, [&]() -> vgm_status {
@@ -453,6 +465,24 @@ vgm_status snapshot(vgm_player& p, vgm_player_key k, uint32_t id, vgm_player_pcm
         return VGM_INVALID_ARGUMENT;
     out = {sizeof(out), 0, k, &p, p.renderer->playback_generation(), {}};
     return p.renderer->pcm_state(key(k), id, out.state);
+}
+vgm_status finish_seek(vgm_player& p, Status error) {
+    if (error)
+        return result(p, std::move(error));
+    // Reset counters need not start at zero, even on tracks without replay writes.
+    for (auto& [chip, voices] : p.monitored)
+        for (auto& seen : voices) {
+            vgm_player_pcm_state now{};
+            if (snapshot(p, external(chip), seen.id, now) == VGM_OK)
+                seen = {seen.id, now.state.trigger, now.state.material};
+        }
+    return VGM_OK;
+}
+vgm_status VGM_CALL seek(vgm_player* p, uint64_t frame) {
+    return call(p, [&] { return p->renderer ? finish_seek(*p, p->renderer->seek(frame)) : VGM_INVALID_ARGUMENT; });
+}
+vgm_status VGM_CALL seconds(vgm_player* p, double time) {
+    return call(p, [&] { return p->renderer ? finish_seek(*p, p->renderer->seek_seconds(time)) : VGM_INVALID_ARGUMENT; });
 }
 vgm_status VGM_CALL pcm_state(vgm_player* p, vgm_player_key k, uint32_t id, vgm_player_pcm_state* out) {
     return call(p, [&]() -> vgm_status {
@@ -528,12 +558,7 @@ vgm_status VGM_CALL identify(vgm_player* p, const vgm_player_pcm_state* t, vgm_p
 }
 void notify(void* data, const PlaybackEvent& e) noexcept {
     auto& p = *static_cast<vgm_player*>(data);
-    // Reset starts a new generation. Replay events then seed the counters without notifying.
-    if (p.pcm_observer && !e.operation)
-        for (auto& entry : p.monitored)
-            for (auto& seen : entry.second)
-                seen.trigger = seen.material = 0;
-    if (p.pcm_observer && e.operation) {
+    if (p.pcm_observer && e.operation && !e.replay) {
         auto k = e.operation->chip;
         auto it = p.monitored.find(k);
         if (it != p.monitored.end())
@@ -545,7 +570,7 @@ void notify(void* data, const PlaybackEvent& e) noexcept {
                 if (s.trigger == seen.trigger && s.material == seen.material)
                     continue;
                 seen = {seen.id, s.trigger, s.material};
-                if (!e.replay && (s.valid_fields & VGM_PCM_RANGE))
+                if (s.valid_fields & VGM_PCM_RANGE)
                     p.pcm_observer(p.pcm_user, &t, read_event);
             }
     }
@@ -883,9 +908,16 @@ constexpr vgm_player_api_v1 api{
     sizeof(vgm_player_api_v1), VGM_PLAYER_MAJOR, VGM_PLAYER_MINOR, create, destroy, defaults,
     add_standard, load, core_count, core, parse, info, chip, choose, initial_gain, required_bank, start,
     position, pull, seek, seconds, track, control, observe, voice_count, voice, voice_state, voice_control,
-    wav, warning_count, warning, last_error, volume, pitch, player_pcm_api, peak_api};
-constexpr auto api_1_2 = [] {
+    wav, warning_count, warning, last_error, volume, pitch, player_pcm_api, peak_api, start_opl4};
+constexpr auto api_1_3 = [] {
     auto prefix = api;
+    prefix.struct_size = offsetof(vgm_player_api_v1, open_with_opl4_rom);
+    prefix.minor = 3;
+    prefix.open_with_opl4_rom = nullptr;
+    return prefix;
+}();
+constexpr auto api_1_2 = [] {
+    auto prefix = api_1_3;
     prefix.struct_size = offsetof(vgm_player_api_v1, peaks);
     prefix.minor = 2;
     prefix.peaks = nullptr;
@@ -916,5 +948,7 @@ extern "C" VGM_PLAYER_API const vgm_player_api_v1* VGM_CALL vgm_get_player_api(u
         return &api_1_1;
     if (minor == 2)
         return &api_1_2;
+    if (minor == 3)
+        return &api_1_3;
     return minor == VGM_PLAYER_MINOR ? &api : nullptr;
 }

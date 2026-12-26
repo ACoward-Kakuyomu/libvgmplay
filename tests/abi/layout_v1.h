@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: MIT */
-/* Plugin 1.0 and Player 1.3, default packing on supported 64-bit targets. */
+/* Plugin 1.0 and Player 1.4, default packing on supported 64-bit targets. */
 #include <vgm/player.h>
 #if UINTPTR_MAX == UINT64_MAX
 #ifdef __cplusplus
@@ -93,7 +93,7 @@ CHECK(offsetof(vgm_plugin_api_v1, advance_to) == 64);
 CHECK(offsetof(vgm_plugin_api_v1, write) == 72);
 CHECK(offsetof(vgm_plugin_api_v1, write_memory) == 80);
 CHECK(offsetof(vgm_plugin_api_v1, query_extension) == 88);
-CHECK(VGM_ABI_MAJOR == 1 && VGM_PLAYER_MAJOR == 1 && VGM_PLAYER_MINOR == 3);
+CHECK(VGM_ABI_MAJOR == 1 && VGM_PLAYER_MAJOR == 1 && VGM_PLAYER_MINOR == 4);
 CHECK(VGM_EXT_VOICE == 1 && VGM_EXT_OPLL_MELODY == 2 && VGM_EXT_OPLL_RHYTHM == 3);
 CHECK(sizeof(vgm_get_player_api_fn) == 8);
 CHECK(sizeof(vgm_opll_rhythm_api_v1) == 24);
@@ -352,12 +352,44 @@ CHECK(offsetof(vgm_player_pcm_api_v1, define_cycles) == 72);
 CHECK(offsetof(vgm_player_pcm_api_v1, resolve) == 80);
 CHECK(offsetof(vgm_player_api_v1, pcm) == 264);
 CHECK(VGM_EXT_VOICE_PEAK == 5);
-CHECK(sizeof(vgm_peak_info_v1) == 88 && offsetof(vgm_peak_info_v1, name) == 80);
-CHECK(sizeof(vgm_voice_peak_v1) == 96 && offsetof(vgm_voice_peak_v1, peak) == 32);
-CHECK(sizeof(vgm_peak_api_v1) == 56 && offsetof(vgm_peak_api_v1, read) == 40);
-CHECK(sizeof(vgm_player_peak_api_v1) == 56 && offsetof(vgm_player_peak_api_v1, clear) == 48);
+CHECK(sizeof(vgm_peak_info_v1) == 88 && ALIGN(vgm_peak_info_v1) == 8);
+CHECK(offsetof(vgm_peak_info_v1, struct_size) == 0);
+CHECK(offsetof(vgm_peak_info_v1, voice_id) == 4);
+CHECK(offsetof(vgm_peak_info_v1, path) == 8);
+CHECK(offsetof(vgm_peak_info_v1, bus_mask) == 12);
+CHECK(offsetof(vgm_peak_info_v1, channel_roles) == 16);
+CHECK(offsetof(vgm_peak_info_v1, name) == 80);
+CHECK(sizeof(vgm_voice_peak_v1) == 96 && ALIGN(vgm_voice_peak_v1) == 8);
+CHECK(offsetof(vgm_voice_peak_v1, struct_size) == 0);
+CHECK(offsetof(vgm_voice_peak_v1, state) == 4);
+CHECK(offsetof(vgm_voice_peak_v1, flags) == 8);
+CHECK(offsetof(vgm_voice_peak_v1, valid_mask) == 12);
+CHECK(offsetof(vgm_voice_peak_v1, begin) == 16);
+CHECK(offsetof(vgm_voice_peak_v1, end) == 24);
+CHECK(offsetof(vgm_voice_peak_v1, peak) == 32);
+CHECK(sizeof(vgm_peak_api_v1) == 56 && ALIGN(vgm_peak_api_v1) == 8);
+CHECK(offsetof(vgm_peak_api_v1, struct_size) == 0);
+CHECK(offsetof(vgm_peak_api_v1, major) == 4);
+CHECK(offsetof(vgm_peak_api_v1, minor) == 8);
+CHECK(offsetof(vgm_peak_api_v1, reserved) == 12);
+CHECK(offsetof(vgm_peak_api_v1, count) == 16);
+CHECK(offsetof(vgm_peak_api_v1, info) == 24);
+CHECK(offsetof(vgm_peak_api_v1, enable) == 32);
+CHECK(offsetof(vgm_peak_api_v1, read) == 40);
+CHECK(offsetof(vgm_peak_api_v1, clear) == 48);
+CHECK(sizeof(vgm_player_peak_api_v1) == 56 && ALIGN(vgm_player_peak_api_v1) == 8);
+CHECK(offsetof(vgm_player_peak_api_v1, struct_size) == 0);
+CHECK(offsetof(vgm_player_peak_api_v1, major) == 4);
+CHECK(offsetof(vgm_player_peak_api_v1, minor) == 8);
+CHECK(offsetof(vgm_player_peak_api_v1, reserved) == 12);
+CHECK(offsetof(vgm_player_peak_api_v1, count) == 16);
+CHECK(offsetof(vgm_player_peak_api_v1, info) == 24);
+CHECK(offsetof(vgm_player_peak_api_v1, enable) == 32);
+CHECK(offsetof(vgm_player_peak_api_v1, read) == 40);
+CHECK(offsetof(vgm_player_peak_api_v1, clear) == 48);
 CHECK(offsetof(vgm_player_api_v1, peaks) == 272);
-CHECK(sizeof(vgm_player_api_v1) == 280 && ALIGN(vgm_player_api_v1) == 8);
+CHECK(offsetof(vgm_player_api_v1, open_with_opl4_rom) == 280);
+CHECK(sizeof(vgm_player_api_v1) == 288 && ALIGN(vgm_player_api_v1) == 8);
 CHECK(offsetof(vgm_player_api_v1, struct_size) == 0);
 CHECK(offsetof(vgm_player_api_v1, major) == 4);
 CHECK(offsetof(vgm_player_api_v1, minor) == 8);

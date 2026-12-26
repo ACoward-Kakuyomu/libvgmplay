@@ -20,6 +20,67 @@
 
 namespace vgm {
 namespace {
+#ifdef VGM_CORE_OKIM6258
+// only one stable DAC stream may feed the data latch. Check the
+// loop entry again with the divider and stream settings inherited from the end.
+Oki6258Wait oki_wait_mode(const Song& song, const ChipRequirement& req) {
+    if (song.mode != Mode::compatibility || req.clock_hz != 8000000)
+        return Oki6258Wait::none;
+    unsigned divider = song.metadata.oki_flags & 3;
+    unsigned rate = 0;
+    std::optional<uint8_t> id;
+    bool direct = false, started = false, playing = false;
+    auto scan = [&](std::span<const Command> commands) {
+        for (const auto& cmd : commands) {
+            if (auto* w = std::get_if<Write>(&cmd.payload); w && w->chip == req.chip) {
+                auto a = w->reg.address;
+                if (a == 0)
+                    playing = (w->reg.value & 3) == 2;
+                if (a == 1)
+                    direct = true;
+                if (a >= 8 && a <= 11)
+                    return false;
+                if (a == 12) {
+                    if (playing || w->reg.value > 3)
+                        return false;
+                    divider = w->reg.value;
+                }
+            }
+            auto* s = std::get_if<Stream>(&cmd.payload);
+            if (!s)
+                continue;
+            if (cmd.opcode == 0x90 && s->chip == req.chip) {
+                if (s->port || s->reg != 1 || (id && *id != s->id))
+                    return false;
+                id = s->id;
+                rate = 0;
+            } else if (id && s->id == *id) {
+                if (cmd.opcode == 0x90)
+                    return false;
+                if (cmd.opcode == 0x92)
+                    rate = s->frequency;
+                bool start = cmd.opcode == 0x95 || (cmd.opcode == 0x93 && (s->mode & 15));
+                if (start || cmd.opcode == 0x92) {
+                    constexpr unsigned rates[]{3906, 5208, 7813, 7813};
+                    if (rate != rates[divider])
+                        return false;
+                    started |= start;
+                }
+            }
+        }
+        return true;
+    };
+    if (!scan(song.commands))
+        return Oki6258Wait::none;
+    if (!id)
+        return direct && divider >= 2 && !(req.required_caps & VGM_CAP_RUNTIME_CLOCK)
+                   ? Oki6258Wait::direct : Oki6258Wait::none;
+    if (direct || !started || (song.loop && !scan(std::span(song.commands).subspan(*song.loop))))
+        return Oki6258Wait::none;
+    return Oki6258Wait::stream;
+}
+#endif
+
 #ifdef VGM_CORE_MSM5205
 // identify a single 8 or 16 kHz DATA cadence across all bursts of this instance.
 bool pc_engine_data(const Song& song, ChipKey key) {
@@ -143,7 +204,7 @@ struct Track {
     }
     std::vector<uint8_t> melody, opll_rhythm;
     bool custom_melody{}, default_rhythm{};
-    Status restore(ChipKey key, const std::vector<uint8_t>& rhythm) {
+    Status restore(ChipKey key, const std::vector<uint8_t>& rhythm, const std::vector<uint8_t>& opl4_rom) {
         images = 0;
         recording = new2 = false;
         if (initialize_pokey) {
@@ -181,6 +242,14 @@ struct Track {
             vgm_memory_v1 m{sizeof(m), VGM_REGION_ROM, 0, 0, 120, 0, 120, melody.data()};
             if (core.factory.api->write_memory(core.instance.get(), &m) != VGM_OK)
                 return Diagnostic{ErrorCode::core_failure, "OPLL melody rejected (check CRC32)", {}, key};
+        }
+        if (key.id == ChipId::ymf278b && !opl4_rom.empty()) {
+            vgm_memory_v1 m{sizeof(m), VGM_REGION_ROM, 0, 0, 0x200000, 0, 0x200000, opl4_rom.data()};
+            if (!core.factory.api->write_memory ||
+                core.factory.api->write_memory(core.instance.get(), &m) != VGM_OK)
+                return Diagnostic{ErrorCode::unsupported, "OPL4 ROM rejected", {}, key};
+            images = 1;
+            return {};
         }
         if (key.id != ChipId::ym2608 || rhythm.empty())
             return {};
@@ -378,7 +447,7 @@ struct Track {
 } // namespace
 struct Renderer::State {
     const Song& source;
-    std::vector<uint8_t> rhythm;
+    std::vector<uint8_t> rhythm, opl4_rom;
     std::optional<uint64_t> repeats;
     std::optional<Scheduler> scheduler;
     std::map<ChipKey, Track> tracks;
@@ -390,7 +459,7 @@ struct Renderer::State {
     double master_gain, peak{};
     State(const Song& song, const RenderOptions& o, uint64_t duration, uint64_t length,
           std::optional<uint64_t> loops)
-        : source(song), rhythm(o.opna_rhythm), repeats(loops), scheduler(std::in_place, song, loops),
+        : source(song), rhythm(o.opna_rhythm), opl4_rom(o.opl4_rom), repeats(loops), scheduler(std::in_place, song, loops),
           rate(o.rate), ticks(duration), frames(length),
           fade(uint64_t(std::min(double(length), std::round(o.fade_seconds * rate)))),
           master_gain(o.master_gain) {}
@@ -597,8 +666,10 @@ Status Renderer::seek(uint64_t frame) {
         if (t.voice_api)
             if (auto err = t.apply_voices(key))
                 return err;
-        if (auto err = t.restore(key, s.rhythm))
+        if (auto err = t.restore(key, s.rhythm, s.opl4_rom))
             return err;
+        t.peak_status = VGM_OK;
+        t.peak_begin = 0;
         t.phase = t.index = t.base = t.received = t.expected = t.tick = t.remainder = t.cursor = 0;
         t.current = t.target;
         t.ramp = 0;
@@ -636,6 +707,16 @@ std::span<const Diagnostic> Renderer::warnings() const {
 Result<Renderer> Renderer::open(const Song& song, const Registry& registry, const RenderOptions& o) {
     if (!std::isfinite(o.master_gain) || o.master_gain < 0)
         return Diagnostic{ErrorCode::invalid_input, "invalid master gain", {}, {}};
+    if (!o.opl4_rom.empty() || o.opl4_crc32) {
+        if (o.opl4_rom.size() != 0x200000 ||
+            std::ranges::none_of(song.chips, [](const auto& req) { return req.chip.id == ChipId::ymf278b; }))
+            return Diagnostic{ErrorCode::invalid_input, "OPL4 ROM requires YMF278B and exactly 2097152 bytes", {}, {}};
+        for (const auto& cmd : song.commands)
+            if (auto* block = std::get_if<Block>(&cmd.payload); block && block->type == 0x84)
+                return Diagnostic{ErrorCode::invalid_input, "OPL4 ROM conflicts with embedded 0x84", cmd.source, {}};
+        if (o.opl4_crc32 && *o.opl4_crc32 != crc32(0, o.opl4_rom.data(), 0x200000))
+            return Diagnostic{ErrorCode::invalid_input, "OPL4 ROM CRC32 mismatch", {}, {}};
+    }
     if (!o.opna_rhythm.empty() || o.opna_crc32) {
         if (o.opna_rhythm.size() != 8192 ||
             std::ranges::none_of(song.chips, [](const auto& req) { return req.chip.id == ChipId::ym2608; }))
@@ -771,7 +852,8 @@ Result<Renderer> Renderer::open(const Song& song, const Registry& registry, cons
         auto request = req;
         if (key == tone)
             request.required_caps |= paired_caps;
-        if (key.id == ChipId::ym2608 && !o.opna_rhythm.empty())
+        const bool external_opl4 = key.id == ChipId::ymf278b && !o.opl4_rom.empty();
+        if (external_opl4 || (key.id == ChipId::ym2608 && !o.opna_rhythm.empty()))
             request.required_caps |= VGM_CAP_ROM;
         auto selection =
             registry.create(request, o.choices,
@@ -785,7 +867,7 @@ Result<Renderer> Renderer::open(const Song& song, const Registry& registry, cons
                                           : 1u});
         if (auto* d = std::get_if<Diagnostic>(&selection)) {
             if (song.mode == Mode::compatibility && d->code == ErrorCode::unsupported &&
-                !o.choices.requested(key)) {
+                !external_opl4 && !o.choices.requested(key)) {
                 r.state->warnings.push_back(*d);
                 continue;
             }
@@ -851,21 +933,13 @@ Result<Renderer> Renderer::open(const Song& song, const Registry& registry, cons
                                 {}, key});
         warnings.insert(warnings.end(), core.warnings.begin(), core.warnings.end());
 #ifdef VGM_CORE_OKIM6258
-        if (key.id == ChipId::okim6258 && song.mode == Mode::compatibility && req.clock_hz == 8000000 &&
-            (m.oki_flags & 3) >= 2 && !(req.required_caps & VGM_CAP_RUNTIME_CLOCK)) {
-            // A stream setup anywhere in the song excludes this instance, even after direct writes.
-            bool direct = false;
-            for (const auto& cmd : song.commands) {
-                if (auto* stream = std::get_if<Stream>(&cmd.payload); stream && stream->chip == key) {
-                    direct = false;
-                    break;
-                }
-                if (auto* w = std::get_if<Write>(&cmd.payload); w && w->chip == key && w->reg.address == 1)
-                    direct = true;
-            }
-            if (direct && enable_okim6258_wait(core))
+        if (key.id == ChipId::okim6258) {
+            auto mode = oki_wait_mode(song, req);
+            if (mode != Oki6258Wait::none && enable_okim6258_wait(core, mode))
                 warnings.push_back({ErrorCode::unsupported,
-                                    "OKIM6258 compatibility: waiting up to 23 native frames for direct data",
+                                    mode == Oki6258Wait::stream
+                                        ? "OKIM6258 compatibility: bounded wait for DAC stream data"
+                                        : "OKIM6258 compatibility: waiting up to 23 native frames for direct data",
                                     {}, key});
         }
 #endif
@@ -938,7 +1012,7 @@ Result<Renderer> Renderer::open(const Song& song, const Registry& registry, cons
             }
             track.custom_melody = bank.empty() || o.custom_melody;
         }
-        if (auto err = track.restore(key, r.state->rhythm))
+        if (auto err = track.restore(key, r.state->rhythm, r.state->opl4_rom))
             return *err;
         if (o.quality == Quality::band_limited && num != den * o.rate) {
             int error = 0;
@@ -974,7 +1048,7 @@ Result<std::span<const VoiceInfo>> Renderer::voices(ChipKey key) {
     for (uint32_t i = 0; i < count; ++i) {
         vgm_voice_info_v1 v{};
         v.struct_size = sizeof(v);
-        if (api->info(instance, i, &v) != VGM_OK || v.struct_size < sizeof(v) || !v.name || !*v.name ||
+        if (api->info(instance, i, &v) != VGM_OK || v.struct_size != sizeof(v) || !v.name || !*v.name ||
             std::ranges::find(list, v.voice_id, &VoiceInfo::id) != list.end() ||
             ((v.capabilities & VGM_VOICE_INFO_STATE) && !api->state))
             return bad;
@@ -1000,7 +1074,7 @@ Result<vgm_voice_state_v1> Renderer::voice_state(ChipKey key, uint32_t id) {
         return Diagnostic{ErrorCode::unsupported, "voice state unavailable", {}, key};
     vgm_voice_state_v1 s{};
     s.struct_size = sizeof(s);
-    if (t.voice_api->state(t.core.instance.get(), id, &s) != VGM_OK || s.struct_size < sizeof(s) ||
+    if (t.voice_api->state(t.core.instance.get(), id, &s) != VGM_OK || s.struct_size != sizeof(s) ||
         s.time.reserved || ((s.valid_fields & VGM_VOICE_FREQUENCY) &&
             (!std::isfinite(s.frequency_hz) || s.frequency_hz < 0)) ||
         ((s.valid_fields & VGM_VOICE_ACTIVE) && s.active > 1) ||
@@ -1037,11 +1111,13 @@ vgm_status Renderer::peak_info(ChipKey key, std::span<const vgm_peak_info_v1>& o
             rc = a->info(v, i, &info);
             if (rc != VGM_OK)
                 return rc;
-            if (info.struct_size < sizeof(info) || !info.name || !*info.name || info.path > VGM_PEAK_DRY_ONLY ||
+            if (info.struct_size != sizeof(info) || !info.name || !*info.name || info.path > VGM_PEAK_DRY_ONLY ||
                 !info.bus_mask || info.bus_mask >> format.channels ||
                 std::ranges::find(list, info.voice_id, &vgm_peak_info_v1::voice_id) != list.end())
                 return VGM_CORE_ERROR;
-            std::copy_n(format.channel_roles, format.channels, info.channel_roles);
+            if (!std::equal(format.channel_roles, format.channel_roles + format.channels, info.channel_roles))
+                return VGM_CORE_ERROR;
+            std::fill(info.channel_roles + format.channels, std::end(info.channel_roles), VGM_OUTPUT_UNUSED);
             list.push_back(info);
         }
         t.peak_list = std::move(list);
@@ -1051,6 +1127,8 @@ vgm_status Renderer::peak_info(ChipKey key, std::span<const vgm_peak_info_v1>& o
     return VGM_OK;
 }
 vgm_status Renderer::enable_peaks(ChipKey key, bool enabled) {
+    if (!state->peak_ready)
+        return VGM_FAILED_INSTANCE;
     std::span<const vgm_peak_info_v1> list;
     auto rc = peak_info(key, list);
     if (rc != VGM_OK)
@@ -1067,6 +1145,8 @@ vgm_status Renderer::enable_peaks(ChipKey key, bool enabled) {
     return rc;
 }
 vgm_status Renderer::clear_peaks(ChipKey key) {
+    if (!state->peak_ready)
+        return VGM_FAILED_INSTANCE;
     std::span<const vgm_peak_info_v1> list;
     auto rc = peak_info(key, list);
     if (rc != VGM_OK)
@@ -1095,7 +1175,7 @@ vgm_status Renderer::voice_peak(ChipKey key, uint32_t id, vgm_voice_peak_v1& out
     if (rc != VGM_OK)
         return rc;
     // expected excludes the synthetic silence inserted for a sub-frame song.
-    if (p.struct_size < sizeof(p) || p.end != t.expected || p.begin > p.end ||
+    if (p.struct_size != sizeof(p) || p.end != t.expected || p.begin > p.end ||
         p.flags > VGM_PEAK_SKIPPED_FIRST || p.state > VGM_PEAK_UNAVAILABLE ||
         (p.state == VGM_PEAK_DISABLED) == t.measuring ||
         (!t.measuring && (p.begin != p.end || p.flags)) ||
@@ -1139,7 +1219,7 @@ vgm_status Renderer::pcm_state(ChipKey key, uint32_t id, vgm_pcm_voice_state_v1&
     if (rc != VGM_OK)
         return rc;
     auto& v = out.voice;
-    if (out.struct_size < sizeof(out) || out.voice_id != id || v.struct_size < sizeof(v) || v.time.reserved ||
+    if (out.struct_size != sizeof(out) || out.voice_id != id || v.struct_size != sizeof(v) || v.time.reserved ||
         ((v.valid_fields & VGM_VOICE_ACTIVE) && v.active > 1) ||
         ((v.valid_fields & VGM_VOICE_KEY_ON) && v.key_on > 1) ||
         ((v.valid_fields & VGM_VOICE_PAN) && v.pan_mask > 3) ||

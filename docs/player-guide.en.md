@@ -123,6 +123,8 @@ YM2413 and VRC7 work without files. Use guide's `--instruments DIR` only for sep
 
 Keep buffers alive through open. Explicit reference melodies require matching size and fixed CRC. OPNA is outside required_bank. Songs without rhythm need no rhythm ROM. For verification set check_crc to 1 and opna_crc32 to the expected CRC32. Supplying it without YM2608 fails.
 
+Load the [OPL4 wave ROM](yamaha.en.md) in the application as well. With Player 1.4, pass the 2 MiB buffer to `p.open(options, rom)` in C++ or `api->open_with_opl4_rom(p, &options, rom, NULL)` in C. Release the input after the call. Seeking reuses the stored image.
+
 For a configurable rhythm ROM path, check the song after probe and before open. Here rhythm is the configured path, read_file comes from main.cpp and options comes from player.options(). Keep rom alive through open.
 
 ```cpp
@@ -186,7 +188,7 @@ if (kind == VGM_PLAYER_YM2413 || kind == VGM_PLAYER_VRC7) {
 player.open(options);
 ```
 
-Follow [Player 1.3 constraints](player-reference.en.md). Never silently switch to custom mode on a reference CRC failure.
+Follow [Player 1.4 constraints](player-reference.en.md). Never silently switch to custom mode on a reference CRC failure.
 
 ## YM2413 and VRC7 file format
 
