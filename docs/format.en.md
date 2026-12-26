@@ -46,6 +46,8 @@ Reserved lengths are 2 for 30–3F, 2 for 40–4E through 1.60 and 3 thereafter,
 
 DAC stream command 0x93 length mode 0 repositions only the remainder of the current pass. Direction, phase and the original loop range are preserved. An offset of 0xFFFFFFFF leaves the cursor unchanged. Command 0x90 does not support SegaPCM, SCSP, X1-010, C352, K005289 or BSMT2000 as destinations because they require different write encodings. Direct commands are unaffected.
 
+For VSU, K054539, C140, ES5503, ES5505/5506 and MSM5205, command 0x90 passes pp as the port and cc as the 8-bit address. The address does not include pp as a high byte. The built-in cores accept only port zero. A nonzero pp can pass probe but fails when the stream writes to the core.
+
 ## Timing
 
 Player defaults to automatic looping. Repeats preserve source positions and order in notifications. At cumulative tick T, frame count is `floor(T × rate / 44100)`. Render up to the boundary before writing. At equal times process ordinary commands in file order, then streams in ascending ID order.

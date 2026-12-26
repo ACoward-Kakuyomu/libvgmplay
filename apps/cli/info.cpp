@@ -467,7 +467,10 @@ int main(int argc, char** argv) try {
         std::ifstream file(drums, std::ios::binary | std::ios::ate);
         if (!file)
             return error(4, "cannot open OPLL rhythm file");
-        if (file.tellg() != 24)
+        const std::streamoff size = file.tellg();
+        if (size < 0)
+            return error(4, "cannot measure OPLL rhythm file");
+        if (size != 24)
             return error(2, "expected 24-byte OPLL rhythm file");
         if (!file.seekg(0).read(reinterpret_cast<char*>(drum_bytes), 24))
             return error(4, "cannot read OPLL rhythm file");
@@ -478,7 +481,10 @@ int main(int argc, char** argv) try {
         std::ifstream rom(opl4_path, std::ios::binary | std::ios::ate);
         if (!rom)
             return error(4, "cannot open OPL4 ROM");
-        if (rom.tellg() != 0x200000)
+        const std::streamoff size = rom.tellg();
+        if (size < 0)
+            return error(4, "cannot measure OPL4 ROM");
+        if (size != 0x200000)
             return error(2, "expected 2097152-byte OPL4 ROM");
         opl4_bytes.resize(0x200000);
         if (!rom.seekg(0).read(reinterpret_cast<char*>(opl4_bytes.data()), 0x200000))
@@ -489,7 +495,10 @@ int main(int argc, char** argv) try {
         std::ifstream rom(rhythm, std::ios::binary | std::ios::ate);
         if (!rom)
             return error(4, "cannot open OPNA rhythm ROM");
-        if (rom.tellg() != 8192)
+        const std::streamoff size = rom.tellg();
+        if (size < 0)
+            return error(4, "cannot measure OPNA rhythm ROM");
+        if (size != 8192)
             return error(2, "expected 8192-byte OPNA rhythm ROM");
         rom_bytes.resize(8192);
         options.opna_rhythm = {rom_bytes.data(), rom_bytes.size()};

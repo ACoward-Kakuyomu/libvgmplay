@@ -52,6 +52,8 @@ vgmplay play song.vgz --opna-rhythm /path/to/rhythm.bin
 vgmplay render song.vgm -o song.wav --opna-rhythm /path/to/rhythm.bin --opna-crc32 12345678
 ```
 
+Player 1.4 以降では OPL4 の波形 ROM を C++ の `open(options, rom, expected_crc32)` または C の `open_with_opl4_rom` に渡す。CRC 照合は任意。[Player リファレンス](player-reference.md)を参照。
+
 CRC は利用者自身のファイルの8桁16進値に置き換える。C++ では vgm_player_options の opna_rhythm と
 検査時に check_crc=1 と opna_crc32 を指定する。指定画像は 8192 バイトで dual の両方に使う。
 実機 ROM は同梱しない。自作の合成ベクトルによる試験で実機の音色一致は主張しない。

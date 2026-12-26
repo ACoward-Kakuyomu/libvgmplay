@@ -8,7 +8,7 @@ Starting with 1.0.0, the C ABI remains backward compatible within a major versio
 
 ## Using an installation
 
-For 1.1.0-rc.3 use `find_package(libvgmplay CONFIG REQUIRED)`. Versioned searches exclude RCs. For multiple installations point `libvgmplay_DIR` to the desired prefix's lib/cmake/libvgmplay and verify VERSION.txt.
+For Player 1.4, use `find_package(libvgmplay 1.1.0 CONFIG REQUIRED)` to select a stable 1.x release starting with 1.1.0. For multiple installations point `libvgmplay_DIR` to the desired prefix's lib/cmake/libvgmplay and verify VERSION.txt.
 
 Player and the [Plugin API 1.0](plugin-sdk.en.md) for implementing chips are independent. They share fixed-width types for chip IDs, statuses, writes and voices. Player opens no audio devices.
 
@@ -29,7 +29,7 @@ void render(std::span<const uint8_t> file) {
     vgm::Player p;
     p.add_standard();
     p.probe(file);
-    p.open(); // This song needs no external data.
+    p.open(); // This song needs no external data. For an external OPL4 ROM use p.open(p.options(), rom).
     float stereo[1024];
     while (auto frames = p.pull(stereo)) {
         // Output the first frames * 2 samples from stereo.
@@ -43,7 +43,7 @@ The C11 and C++20 examples under `share/libvgmplay/examples/player` compare the 
 
 - Include `<vgm/player.h>`. The only exported symbol is `vgm_get_player_api`. VGM_CALL is __cdecl on Windows. Use default structure packing. Request 1.4 with `vgm_get_player_api(VGM_PLAYER_MAJOR, VGM_PLAYER_MINOR)` and reject NULL, wrong versions and short tables. The library owns the table until unload. Destroy all handles first.
 - Create a handle per song and destroy it through the same table even on failure. destroy(NULL) is safe. Use one owner thread with sequential calls. Never reenter or throw from callbacks. C++ Player uses RAII. The caller-side wrapper converts failures to PlayerError. Exceptions never cross the C ABI.
-- Zero-initialize sized inputs and outputs and set the first field struct_size to sizeof the type. Shorter buffers than 1.0 requires fail. defaults fills limits, options or both. Pass NULL for default probe limits or open options.
+- Zero-initialize sized inputs and outputs and set the first field struct_size to sizeof the type. Buffers shorter than the specified type are rejected. defaults fills limits, options or both. Pass NULL for default probe limits or open options.
 - Keep input bytes and NUL-terminated UTF-8 strings alive during the call. probe and open copy required data. Copy borrowed output strings before the next handle operation. The caller owns PCM output. Events, memory and WAV chunks are valid only during synchronous notifications. Keep user alive until unregistration or destruction.
 - After a non-VGM_OK result, call last_error before another operation for status, message and locations or IDs indicated by has_source, has_chip and has_opcode. Read song and playback warnings through warning_count and warning. Use return values for invalid arguments to create, defaults and queries.
 

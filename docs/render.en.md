@@ -28,6 +28,12 @@ Standard YM2413 prefers `emu2413`. The dual-opll.vgm example uses `ymfm.opll` fo
 
 For either standard YM2413 core use `--opll-melody <file>` with `play` or `render`. Relative paths start in the working directory. The CLI reads the file only for standard YM2413. Read errors, lengths other than 120 bytes and CRC32 mismatches stop playback without reverting to built-in presets. Both `play` and `render` exit with code 2 for an incorrect bank size or an exceeded processing limit, and 4 if the file cannot be opened or the core rejects its CRC32. See [SDK and chip constraints](plugin-sdk.en.md).
 
+### External YMF278B wave ROM
+
+For a YMF278B song without an embedded 0x84 block, use `--opl4-rom <file>` with `play` or `render` to supply a 2 MiB ROM. Optionally add `--opl4-crc32 <hex>` to verify the whole file against eight hexadecimal digits. No ROM is bundled. See [Yamaha memory](yamaha.en.md).
+
+For OPL4, an incorrect size or CRC, no YMF278B, an embedded ROM conflict or a CRC without a ROM path gives exit code 2. No compatible core or a rejected ROM transfer gives 3. Failure to open, measure or read the file gives 4.
+
 ## Generating audio with Player
 
 [Open the song](player-guide.en.md) and pass an interleaved stereo float buffer to pull. Zero returned frames indicate the end. write_wav outputs from the current position to the end. CLI output overwrites existing files and can leave a partial file on failure.

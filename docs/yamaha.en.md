@@ -40,4 +40,6 @@ vgmplay play song.vgz --opna-rhythm /path/to/rhythm.bin
 vgmplay render song.vgm -o song.wav --opna-rhythm /path/to/rhythm.bin --opna-crc32 12345678
 ```
 
+Since Player 1.4, pass the OPL4 wave ROM to `open(options, rom, expected_crc32)` in C++ or `open_with_opl4_rom` in C. CRC verification is optional. See the [Player reference](player-reference.en.md).
+
 Replace the CRC with eight hexadecimal digits for your file. In C++ set `vgm_player_options::opna_rhythm` and, for validation, `check_crc=1` and `opna_crc32`. The 8192-byte image serves both instances. Hardware ROMs are excluded. Synthetic tests do not establish hardware timbre fidelity.

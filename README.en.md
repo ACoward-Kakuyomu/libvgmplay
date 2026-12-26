@@ -16,7 +16,7 @@ Compatibility mode is the default. Check warnings for corrections and skipped ch
 
 ## Build
 
-This is a release candidate. Use `find_package(libvgmplay CONFIG REQUIRED)` and point `libvgmplay_DIR` to `lib/cmake/libvgmplay` under the extracted prefix. Versioned searches exclude RCs.
+Use `find_package(libvgmplay 1.1.0 CONFIG REQUIRED)` and point `libvgmplay_DIR` to `lib/cmake/libvgmplay` under the extracted prefix. To require exactly 1.1.0, add `EXACT` after the version number.
 
 Use CMake 3.24 or later, Ninja and C11/C++20 compilers. On Windows use x64 Developer PowerShell. Run these commands offline from the source root.
 
@@ -59,9 +59,9 @@ To target the same minimum version when rebuilding on macOS, add `-DCMAKE_OSX_DE
 
 Pushes to main and manual CI runs retain the source ZIP, Windows ZIP, Linux and macOS tar.gz archives and SHA256SUMS for 14 days. Put all five files together. Check the archives with `sha256sum -c SHA256SUMS` on Linux, `shasum -a 256 -c SHA256SUMS` on macOS or `Get-FileHash -Algorithm SHA256` on Windows.
 
-Version 1.1.0-rc.3 has no distribution signature or notarization. Your OS may warn you or restrict execution. Checksums from the same source cannot establish the publisher’s identity.
+Version 1.1.0 has no distribution signature or notarization. Your OS may warn you or restrict execution. Checksums from the same source cannot establish the publisher’s identity.
 
-Pushing a tag matching the product version creates a GitHub Release using verified artifacts from that commit. The pre-release tag is `v1.1.0-rc.3`. Missing run history or expired artifacts trigger a rebuild. Missing or duplicate artifacts within the retention period and mixed run attempts block publication. Rerun all jobs on the same commit to obtain a complete set. Existing releases are never overwritten.
+Pushing a tag matching the product version creates a GitHub Release using verified artifacts from that commit. The release tag is `v1.1.0`. Missing run history or expired artifacts trigger a rebuild. Missing or duplicate artifacts within the retention period and mixed run attempts block publication. Rerun all jobs on the same commit to obtain a complete set. Existing releases are never overwritten.
 
 ## Support and contributions
 

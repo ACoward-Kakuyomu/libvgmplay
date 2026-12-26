@@ -8,7 +8,7 @@
 
 ## インストール先からの利用
 
-1.1.0-rc.3 は `find_package(libvgmplay CONFIG REQUIRED)` で選ぶ。版指定検索では RC は選ばれない。複数の版があるときは `libvgmplay_DIR` を目的の prefix の lib/cmake/libvgmplay に設定し、VERSION.txt と照合する。
+Player 1.4 を使う場合は `find_package(libvgmplay 1.1.0 CONFIG REQUIRED)` で製品版 1.1.0 以上の 1.x 正式版を選ぶ。複数の版があるときは `libvgmplay_DIR` を目的の prefix の lib/cmake/libvgmplay に設定し、VERSION.txt と照合する。
 
 再生用 API は、音源を実装する [Plugin API 1.0](plugin-sdk.md) と独立している。両者はチップ ID、status、書込み、Voice などの固定幅型を共有する。Player はデバイスを開かない。
 

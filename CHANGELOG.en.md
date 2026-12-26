@@ -4,6 +4,18 @@
 
 Changes appear newest first. See the [README](README.en.md) for installation and upgrades.
 
+## 1.1.0
+
+This release adds per-voice pitch and peak monitoring and support for external YMF278B wave ROMs. The following changes apply when upgrading from 1.0.1.
+
+- **Check your mix.** In default compatibility mode, the built-in YM2203 and YM2608 cores set SSG gain to 50% of main gain when both are nonzero. An explicit SSG mute is preserved. Zero main gain retains the previous attenuation. `--strict` applies the file multipliers without built-in attenuation. If your app also adjusts levels, check the [gain rules](docs/yamaha.en.md) and per-chip levels in `vgmplay info`.
+- **Updating applications.** Player ABI 1.4 also accepts requests for 1.0 through 1.3. The new C++ headers require 1.4, so update the library with them. CMake supports `find_package(libvgmplay 1.1.0 CONFIG REQUIRED)`. Plugin ABI remains at 1.0 with optional PCM Voice and Voice Peak extensions. See the [API reference](docs/player-reference.en.md).
+- [Voice](docs/player-api.en.md) state coverage grows from 4 to 25 built-in cores. Convert reference frequencies to note names, MIDI numbers and cents. Per-voice mute remains available on four cores. [Voice Peak](docs/player-api.en.md#voice-peak) reports peaks by voice and output bus on 49 of 51 cores. It is off by default and excludes NES, PWM and some mixed signal paths.
+- Identify samples and reuse saved pitch estimates across songs for single-pitch material on the C140 family and MultiPCM. RF5C68 and RF5C164 support position, speed and range copies. See the [examples](docs/player-guide.en.md).
+- For YMF278B songs without embedded wave ROM, supply your own 2 MiB image with `--opl4-rom` and optionally verify it with `--opl4-crc32`. No ROM is bundled. See the [CLI guide](docs/render.en.md).
+- Compatibility mode fixes noise in some OKIM6258 DAC streams and accepts certain overlapping second clock and volume tables with a warning. Fixes also cover X1-010, YMZ280B, ADPCM-B uploads on YM2608 and Y8950, and DAC stream loops after repositioning. See [format and limitations](docs/format.en.md).
+- Since RC.3, the CLI returns exit code 4 when it cannot measure an external instrument or ROM file. Documentation clarifies external ROM requirements and peak operations.
+
 ## 1.1.0-rc.3
 
 This third release candidate for 1.1.0 includes the following changes since RC.2.

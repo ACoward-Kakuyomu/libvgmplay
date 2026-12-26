@@ -23,7 +23,7 @@ vgm_player は不透明。1曲・1所有スレッドにつき1つ用意し、す
 | VGM_OUT_OF_MEMORY (4) | 確保失敗。ハンドルを破棄し入力や上限を見直す |
 | VGM_CORE_ERROR (5) | コア処理・音色・内部失敗。診断を保存し破棄する |
 | VGM_SINK_ERROR (6) | WAV 出力先の失敗。途中のファイルは未完成 |
-| VGM_FAILED_INSTANCE (7) | Plugin の失敗状態、または生成失敗後のピーク取得。復旧後に再取得する |
+| VGM_FAILED_INSTANCE (7) | Plugin の失敗状態、または生成・シーク失敗後のピーク操作（有効化・無効化、クリア、取得）。復旧後に再試行する |
 
 C には例外を返さない。ハンドル操作に失敗したら次の操作の前に last_error を読む。defaults、create、件数取得、warning、last_error 自身の成否は直接の戻り値で判断する。生成・再生途中の失敗で巻き戻しは保証しない。失敗時も destroy が必要。
 
@@ -50,6 +50,7 @@ C 欄では表を指す api-> を省略した。p はハンドル、& は呼出�
 | initial_gain(p, key, gain) | void | open 前にインスタンス別の有限・非負の線形係数を設定。再指定で更新 |
 | required_bank(p, &bank) | uint32_t | probe と登録・選択後に差し替え対象を照会。外部ファイルは不要。VGM_PLAYER_NO_BANK、VGM_PLAYER_YM2413、VGM_PLAYER_VRC7 のいずれか。OPNA は別途指定 |
 | open(p, options) | open() または open(const vgm_player_options&) | probe 後に1回成功可。NULL は既定。選択・音色・レート・ループ条件を検査し、必要な素材をコピー。全要求音源が除外されると VGM_UNSUPPORTED。次の open まで warning で各理由を確認できる。要求自体がない曲は対象外 |
+| `open_with_opl4_rom(p, options, rom, expected_crc32)` | `open(options, rom, expected_crc32 = std::nullopt)` | 1.4 追加。`open` と同じく `probe` 成功後に1回成功可。[YMF278B 用 ROM](yamaha.md)（`vgm_player_bytes`、C++ は `std::span<const uint8_t>`）と期待 CRC32 を呼出し中だけ借用。C では options が NULL なら既定値、expected_crc32 が NULL なら照合を省略。サイズ不正、ROM データが NULL、対象なし、曲内 0x84 との競合、CRC 不一致は `VGM_INVALID_ARGUMENT`。互換モードでも YMF278B を除外せず、`VGM_CAP_ROM` を持つ適合コアがない場合や ROM 転送を拒否された場合は `VGM_UNSUPPORTED` |
 | warning_count(p) | uint64_t | 曲の警告と再生警告の合計。NULL・解析前は0 |
 | warning(p, index, &diag) | vgm_player_diagnostic | index は warning_count 未満。曲の警告が先 |
 | last_error(p, &diag) | PlayerError::diagnostic() | 戻り値は照会の成否。直前の操作結果は diag.status |
@@ -59,7 +60,6 @@ C 欄では表を指す api-> を省略した。p はハンドル、& は呼出�
 | C の呼出し | C++ の結果・既定値 | 挙動、引数の条件 |
 |---|---|---|
 | `pcm(1, 0)` | `identify_copy`、`pcm_state`、`analyze_pcm` ほか下記参照 | 1.2 追加。PCM 用の借用表を返す。未対応版は NULL |
-| `open_with_opl4_rom(p, options, rom, expected_crc32)` | `open(options, rom, expected_crc32)` | 1.4 追加。open と同じ条件で [YMF278B 用外部 ROM](yamaha.md) を指定。vgm_player_bytes（C++ は span<const uint8_t>）と期待 CRC32 のポインタは呼出し中だけ借用。照合省略は NULL（C++ は optional<uint32_t> を省略）。サイズ不正、NULL データ、対象なし、0x84 競合、CRC 不一致は VGM_INVALID_ARGUMENT |
 | `peaks(1, 0)` | `peak_count`、`peak_info`、`enable_peaks`、`voice_peak`、`clear_peaks` | 1.3 追加。Voice Peak 用の借用表を返す。未対応版は NULL |
 | `pitch(p, &state, a4_hz, &out)` | `pitch(state, a4_hz = 440.0)` → vgm_player_pitch | 1.1 から。取得済みの状態を十二平均律に変換。probe・open 不要。再生位置は変化しない |
 
@@ -250,7 +250,7 @@ C では state と out の struct_size を初期化し、基準 A4 を Hz で渡
 
 `vgm_peak_info_v1.path` は測定経路を示す。`VGM_PEAK_DIRECT`（0）は声の出力、`VGM_PEAK_DRY_ONLY`（1）は共用エフェクトを除く直達音のみを測る。
 
-Player 1.3 の `api->peaks(1, 0)` が返す vgm_player_peak_api_v1 はライブラリ所有。未対応版は NULL。表の版・サイズ・各関数を確認する。以下は open 後に同一の所有スレッドで pull の外から呼ぶ。C は先頭にハンドルとトラックキーを渡し、出力構造体の struct_size を初期化する。
+Player 1.3 以降の `api->peaks(1, 0)` が返す vgm_player_peak_api_v1 はライブラリ所有。未対応版は NULL。表の版・サイズ・各関数を確認する。以下は open 後に同一の所有スレッドで pull の外から呼ぶ。C は先頭にハンドルとトラックキーを渡し、出力構造体の struct_size を初期化する。
 
 | C の残りの引数 | C++20（先頭に key） | 動作 |
 |---|---|---|

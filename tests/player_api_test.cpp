@@ -505,6 +505,24 @@ TEST(PlayerApi, ExternalOpl4Rom) {
         put(bytes, 0x60, 33868800u | (dual ? 0x40000000u : 0u));
         return bytes;
     };
+    // CRC32 of the synthetic ROM above, computed independently with Node.js zlib.
+    constexpr uint32_t crc = 0x4dde438e;
+    const auto* api = vgm_get_player_api(1, 4);
+    ASSERT_NE(api, nullptr);
+    ASSERT_NE(api->open_with_opl4_rom, nullptr);
+    const vgm_player_bytes image{rom.data(), rom.size()};
+    EXPECT_EQ(api->open_with_opl4_rom(nullptr, nullptr, image, &crc), VGM_INVALID_ARGUMENT);
+    vgm_player* handle{};
+    ASSERT_EQ(api->create(&handle), VGM_OK);
+    std::unique_ptr<vgm_player, decltype(api->destroy)> owner(handle, api->destroy);
+    ASSERT_EQ(api->add_standard(handle), VGM_OK);
+    EXPECT_EQ(api->open_with_opl4_rom(handle, nullptr, image, &crc), VGM_INVALID_ARGUMENT);
+    const auto input = score(false, false);
+    ASSERT_EQ(api->probe(handle, {input.data(), input.size()}, VGM_PLAYER_COMPAT, nullptr), VGM_OK);
+    EXPECT_EQ(api->open_with_opl4_rom(handle, nullptr, {nullptr, image.size}, &crc), VGM_INVALID_ARGUMENT);
+    ASSERT_EQ(api->open_with_opl4_rom(handle, nullptr, image, &crc), VGM_OK);
+    EXPECT_EQ(api->open_with_opl4_rom(handle, nullptr, image, &crc), VGM_INVALID_ARGUMENT);
+
     Player other;
     other.add_standard();
     other.probe(file({0x62,0x66}));
@@ -520,7 +538,10 @@ TEST(PlayerApi, ExternalOpl4Rom) {
         EXPECT_THROW(p.open(options, Bytes(1)), PlayerError);
         EXPECT_THROW(p.open(options, rom, 0u), PlayerError);
         reference.open(options);
-        p.open(options, Bytes(rom));
+        if (dual)
+            p.open(options, Bytes(rom), crc);
+        else
+            p.open(options, Bytes(rom));
         std::vector<float> a(1024), b(1024);
         ASSERT_EQ(reference.pull(a), 512u);
         ASSERT_TRUE(std::ranges::any_of(a, [](float x) { return x != 0; }));

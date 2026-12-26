@@ -23,7 +23,7 @@ Allocate one opaque vgm_player per song and owner thread. Destroy all handles be
 | VGM_OUT_OF_MEMORY (4) | Allocation failed. Destroy the handle and review input and limits. |
 | VGM_CORE_ERROR (5) | Core, instrument or internal failure. Save diagnostics and destroy the handle. |
 | VGM_SINK_ERROR (6) | WAV sink failure. Partial files are incomplete. |
-| VGM_FAILED_INSTANCE (7) | Failed plugin instance or peak read following a render failure. Recover before reading again. |
+| VGM_FAILED_INSTANCE (7) | Failed plugin instance or peak operations (enable, clear or read) after a render or seek failure. Recover before retrying. |
 
 Exceptions never enter C. After a handle operation fails, read last_error before the next operation. For defaults, create, counts, warning and last_error itself, check the direct result. Failure during generation or playback may leave partial state. Always call destroy.
 
@@ -50,6 +50,7 @@ The C column omits `api->`. p denotes the handle and & caller-provided output. E
 | `initial_gain(p, key, gain)` | `void` | Set or replace a finite nonnegative linear multiplier per instance before open. |
 | `required_bank(p, &bank)` | `uint32_t` | After probe, registration and selection, identify the optional bank to override. Returns VGM_PLAYER_NO_BANK, VGM_PLAYER_YM2413 or VGM_PLAYER_VRC7. OPNA is separate. |
 | `open(p, options)` | `open() or open(const vgm_player_options&)` | One success after probe. NULL uses defaults. Checks selection, instruments, rate and loop settings and copies required data. If all requested chips are skipped, returns VGM_UNSUPPORTED. Read warnings before retrying open. Songs with no requests are exempt. |
+| `open_with_opl4_rom(p, options, rom, expected_crc32)` | `open(options, rom, expected_crc32 = std::nullopt)` | Since 1.4. Same lifecycle as `open`. Requires a successful `probe`. Borrows the [YMF278B ROM](yamaha.en.md) (`vgm_player_bytes`, C++ `std::span<const uint8_t>`) and expected CRC32 during the call. Pass NULL for default C options or to omit the CRC check. Wrong size, NULL ROM data, no YMF278B, an embedded 0x84 block or CRC mismatch returns `VGM_INVALID_ARGUMENT`. Even in compatibility mode, YMF278B cannot be skipped. No suitable core with `VGM_CAP_ROM` or a rejected ROM transfer returns `VGM_UNSUPPORTED`. |
 | `warning_count(p)` | `uint64_t` | Song plus playback warnings. Zero for NULL or before parsing. |
 | `warning(p, index, &diag)` | `vgm_player_diagnostic` | index < warning_count. Song warnings come first. |
 | `last_error(p, &diag)` | `PlayerError::diagnostic()` | Returns query status. diag.status holds the previous operation's result. |
@@ -59,7 +60,6 @@ These calls do not require probe or open. Live PCM operations and all calls thro
 | C call | C++ result or default | Behavior and requirements |
 |---|---|---|
 | `pcm(1, 0)` | `identify_copy`, `pcm_state`, `analyze_pcm` and others below | Since 1.2. Returns the borrowed PCM table or NULL for an unsupported version. |
-| `open_with_opl4_rom(p, options, rom, expected_crc32)` | `open(options, rom, expected_crc32)` | Since 1.4. Same contract as open with an [external YMF278B ROM](yamaha.en.md). Borrows vgm_player_bytes (C++ span<const uint8_t>) and a CRC32 pointer during the call. Pass NULL to skip verification (omit optional<uint32_t> in C++). Wrong size, NULL data, no YMF278B, embedded 0x84 or CRC mismatch returns VGM_INVALID_ARGUMENT. |
 | `peaks(1, 0)` | `peak_count`, `peak_info`, `enable_peaks`, `voice_peak`, `clear_peaks` | Since 1.3. Borrowed Voice Peak table or NULL for an unsupported version. |
 | `pitch(p, &state, a4_hz, &out)` | `pitch(state, a4_hz = 440.0)` → vgm_player_pitch | Since 1.1. Convert a captured state to equal temperament without advancing playback. No probe or open required. |
 
@@ -250,7 +250,7 @@ In C, initialize struct_size on state and out and pass the A4 reference in Hz. I
 
 `vgm_peak_info_v1.path` identifies the measurement point. `VGM_PEAK_DIRECT` (0) measures the voice output. `VGM_PEAK_DRY_ONLY` (1) measures only its direct signal, excluding shared effects.
 
-Player 1.3 returns a borrowed vgm_player_peak_api_v1 via `api->peaks(1, 0)`. Unsupported versions return NULL. Check version, size and callbacks. Call after open, outside pull on the owner thread. In C pass the handle and track key first and initialize struct_size on output structures.
+Since Player 1.3, the library returns a borrowed vgm_player_peak_api_v1 via `api->peaks(1, 0)`. Unsupported versions return NULL. Check version, size and callbacks. Call after open, outside pull on the owner thread. In C pass the handle and track key first and initialize struct_size on output structures.
 
 | Remaining C arguments | C++20 (key first) | Effect |
 |---|---|---|
