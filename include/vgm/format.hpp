@@ -65,8 +65,18 @@ struct Stream {
 struct Command {
     FilePosition source;
     uint8_t opcode;
-    uint32_t wait{};
+    uint32_t wait{}; // VGM ticks or S98 SYNC units.
     std::variant<std::monostate, Write, Block, Transfer, Stream> payload{};
+};
+struct S98Info {
+    std::optional<uint64_t> advance(uint32_t count, uint32_t& phase) const;
+    uint32_t version{};
+    uint32_t numerator{}, denominator{};
+    uint64_t quotient{};
+    uint32_t remainder{}, end_fraction{}, loop_fraction{};
+    uint64_t loop_whole{};
+    size_t tag{};
+    std::array<uint8_t, 96> pan{}; // Chip ID * 2 + instance
 };
 struct Song {
     Mode mode{Mode::strict};
@@ -81,6 +91,8 @@ struct Song {
     uint64_t stream_write_limit{};
     size_t rom_scratch{};
     std::array<size_t, 9> bank_sizes{}, block_counts{};
+    std::optional<S98Info> s98;
 };
 Result<Song> probe(std::span<const uint8_t> input, Mode mode = Mode::strict, const Limits& limits = {});
+Result<Song> probe_input(std::span<const uint8_t> input, Mode mode = Mode::strict, const Limits& limits = {});
 } // namespace vgm

@@ -15,8 +15,22 @@
 extern "C" {
 #endif
 #define VGM_PLAYER_MAJOR UINT32_C(1)
-/* Player C ABI 1.4. Earlier minors return their original prefix and version. */
-#define VGM_PLAYER_MINOR UINT32_C(4)
+/* Player C ABI 1.6. 1.5 adds S98, 1.6 adds program negotiation. */
+#define VGM_PLAYER_MINOR UINT32_C(6)
+#define VGM_PLAYER_FORMAT_VGM UINT32_C(1)
+#define VGM_PLAYER_FORMAT_S98 UINT32_C(2)
+#define VGM_PLAYER_FORMAT_KSS UINT32_C(3)
+#define VGM_PLAYER_FORMAT_HES UINT32_C(4)
+#define VGM_PLAYER_FORMAT_NSF UINT32_C(5)
+#define VGM_PLAYER_FORMAT_SPC UINT32_C(6)
+#define VGM_PLAYER_FORMAT_PSF1 UINT32_C(7)
+/* Player 1.6 PSF1 track only, instance 0. Not a plugin chip ID. */
+#define VGM_PLAYER_SPU UINT32_C(0xf1)
+/* Player 1.6 SPC track only, instance 0. Not a plugin chip ID. */
+#define VGM_PLAYER_S_DSP UINT32_C(0xf0)
+typedef struct vgm_player_format_info {
+    uint32_t struct_size, format, format_version, reserved;
+} vgm_player_format_info;
 #define VGM_PLAYER_ALL_INSTANCES UINT32_MAX
 typedef struct vgm_player vgm_player;
 typedef struct vgm_player_key { uint32_t chip, instance; } vgm_player_key;
@@ -26,6 +40,8 @@ enum { VGM_PLAYER_STRICT, VGM_PLAYER_COMPAT };
 enum { VGM_PLAYER_AUTO, VGM_PLAYER_REPEAT, VGM_PLAYER_UNBOUNDED };
 enum { VGM_PLAYER_SINC, VGM_PLAYER_LINEAR };
 enum { VGM_PLAYER_S16, VGM_PLAYER_F32 };
+#define VGM_PLAYER_MELODY_REFERENCE 0u
+#define VGM_PLAYER_MELODY_CUSTOM 1u
 enum { VGM_PLAYER_NO_BANK, VGM_PLAYER_YM2413, VGM_PLAYER_VRC7 };
 enum { VGM_PLAYER_BEFORE, VGM_PLAYER_AFTER };
 enum { VGM_PLAYER_GAIN, VGM_PLAYER_MUTE, VGM_PLAYER_SOLO };
@@ -47,7 +63,32 @@ typedef struct vgm_player_options {
     uint32_t check_crc, opna_crc32;
 } vgm_player_options;
 
+/* Since 1.6. KSS, HES and NSF selectors are driver values. */
+enum { VGM_PROGRAM_SONG = 1, VGM_PROGRAM_DURATION = 2, VGM_PROGRAM_FADE = 4 };
+enum { VGM_TIME_ABSENT, VGM_TIME_DEFAULT, VGM_TIME_TAG, VGM_TIME_EXPLICIT, VGM_TIME_PLAYLIST };
+typedef struct vgm_player_program_options {
+    uint32_t struct_size, fields, song, reserved;
+    uint64_t duration_ms, fade_ms;
+} vgm_player_program_options;
+/* NSF v1 header bit order: VRC6, VRC7, FDS, MMC5, N163, Sunsoft 5B.
+   Synchronous expansions share NES APU:0. Gains are device-specific
+   calibration factors, zero for absent expansions, not signal levels. */
+typedef struct vgm_player_nsf_mix {
+    uint32_t struct_size, declared_mask, synchronous_mask, reserved;
+    double apu_gain, expansion_gain[6];
+} vgm_player_nsf_mix;
+typedef struct vgm_player_program_info {
+    uint32_t struct_size, first, last, initial, selected, has_count, count, resources, missing;
+    uint32_t duration_source, fade_source, unbounded;
+    uint64_t duration_ms, fade_ms;
+} vgm_player_program_info;
+typedef struct vgm_player_resource {
+    uint32_t struct_size, supplied;
+    const char *name; /* UTF-8, borrowed until player destruction */
+} vgm_player_resource;
+
 typedef struct vgm_player_info {
+    /* version and declared lengths are VGM-specific, zero for S98. */
     uint32_t struct_size, version, declared_ticks, declared_loop;
     uint64_t ticks, loop_ticks, chip_count;
     const char *gd3[11]; /* UTF-8, VGM field order */
@@ -202,6 +243,51 @@ typedef struct vgm_player_peak_api_v1 {
     vgm_status (VGM_CALL *clear)(vgm_player *, vgm_player_key);
 } vgm_player_peak_api_v1;
 
+/* Since Player 1.6. A selectable range need not have a known song count. */
+typedef struct vgm_player_catalog {
+    uint32_t struct_size, first, last, initial, has_count, count, list_count;
+} vgm_player_catalog;
+enum {
+    VGM_SONG_TITLE = 1, VGM_SONG_ARTIST = 2, VGM_SONG_DURATION = 4, VGM_SONG_FADE = 8,
+    VGM_SONG_INTRO = 16, VGM_SONG_LOOP = 32, VGM_SONG_REPEAT = 64, VGM_SONG_TYPE = 128
+};
+typedef struct vgm_player_song {
+    uint32_t struct_size, song_id;
+    uint64_t valid_fields;
+    vgm_player_bytes title, artist; /* Borrowed UTF-8, not necessarily terminated. */
+    uint64_t duration_ms, fade_ms, intro_ms, loop_ms;
+    uint32_t repeat_count, raw_type;
+    uint32_t title_source, artist_source, duration_source, fade_source;
+    uint32_t intro_source, loop_source, repeat_source, type_source;
+} vgm_player_song;
+typedef struct vgm_playlist vgm_playlist;
+enum { VGM_M3U = 1, VGM_M3U8 = 2 };
+typedef struct vgm_playlist_entry {
+    uint32_t struct_size, has_song;
+    vgm_player_bytes file, format, number;
+    vgm_player_song song;
+} vgm_playlist_entry;
+typedef struct vgm_playlist_diagnostic {
+    uint32_t struct_size, line; /* 1-based physical line, 0 for input-wide errors */
+    uint64_t offset; /* byte offset of line start */
+    const char *message; /* static, valid until unload */
+} vgm_playlist_diagnostic;
+typedef struct vgm_player_song_api_v1 {
+    uint32_t struct_size, major, minor;
+    vgm_status (VGM_CALL *catalog)(vgm_player *, vgm_player_catalog *);
+    vgm_status (VGM_CALL *song_at)(vgm_player *, uint32_t index, vgm_player_song *);
+    vgm_status (VGM_CALL *song_info)(vgm_player *, uint32_t song_id, vgm_player_song *);
+    vgm_status (VGM_CALL *parse_playlist)(vgm_player_bytes, uint32_t encoding, vgm_playlist **,
+                                         vgm_playlist_diagnostic *);
+    void (VGM_CALL *destroy_playlist)(vgm_playlist *);
+    vgm_status (VGM_CALL *playlist_count)(const vgm_playlist *, uint32_t *);
+    vgm_status (VGM_CALL *playlist_entry)(const vgm_playlist *, uint32_t, vgm_playlist_entry *);
+    vgm_status (VGM_CALL *resolve)(vgm_player *, const vgm_playlist *, uint32_t index,
+                                   const vgm_player_program_options *, vgm_player_song *);
+    vgm_status (VGM_CALL *open_entry)(vgm_player *, const vgm_player_options *,
+                                      const vgm_player_program_options *, const vgm_playlist *, uint32_t index);
+} vgm_player_song_api_v1;
+
 /* One owner thread per handle. Initialize struct_size on every versioned input/output.
    All strings are UTF-8 and borrowed. Only destroy releases a player.
    Use one handle per playback. Probe copies input and open copies sound banks. */
@@ -251,6 +337,17 @@ typedef struct vgm_player_api_v1 {
        Requires YMF278B and no embedded 0x84 block. */
     vgm_status (VGM_CALL *open_with_opl4_rom)(vgm_player *, const vgm_player_options *,
                                               vgm_player_bytes rom, const uint32_t *expected_crc32);
+    /* Since 1.5. After probe. VGM/VGZ: packed VGM version. S98: numeric revision. */
+    vgm_status (VGM_CALL *format_info)(vgm_player *, vgm_player_format_info *);
+    /* Since 1.6. Only after a program probe. Names are length-delimited UTF-8 on input. */
+    vgm_status (VGM_CALL *program_info)(vgm_player *, vgm_player_program_info *);
+    vgm_status (VGM_CALL *resource_name)(vgm_player *, uint32_t, vgm_player_resource *);
+    vgm_status (VGM_CALL *add_resource)(vgm_player *, vgm_player_bytes name, vgm_player_bytes data);
+    vgm_status (VGM_CALL *open_program)(vgm_player *, const vgm_player_options *,
+                                       const vgm_player_program_options *);
+    const vgm_player_song_api_v1 *(VGM_CALL *songs)(uint32_t major, uint32_t minor);
+    /* Since 1.6. Available after NSF probe, without executing the program. */
+    vgm_status (VGM_CALL *nsf_mix)(vgm_player *, vgm_player_nsf_mix *);
 } vgm_player_api_v1;
 
 typedef const vgm_player_api_v1 *(VGM_CALL *vgm_get_player_api_fn)(uint32_t major, uint32_t minor);

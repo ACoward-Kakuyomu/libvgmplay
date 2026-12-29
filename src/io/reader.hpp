@@ -37,5 +37,5 @@ inline void charge(size_t& remaining, size_t amount, size_t at) {
         fail(at, "resource limit exceeded", ErrorCode::overflow);
     remaining -= amount;
 }
-std::vector<uint8_t> unpack(std::span<const uint8_t>, const Limits&);
+std::vector<uint8_t> unpack(std::span<const uint8_t>, const Limits&, bool allow_s98 = false);
 } // namespace vgm

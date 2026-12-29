@@ -28,7 +28,14 @@ Result<Step> Scheduler::next(Time horizon) {
     const auto& cmd = song_.commands[index_];
     if (same_ >= song_.same_tick_limit)
         return Diagnostic{ErrorCode::overflow, "same-tick execution limit", cmd.source, {}};
-    auto after = add_time(due_, Time{cmd.wait});
+    uint64_t wait = cmd.wait;
+    if (song_.s98 && cmd.wait) {
+        auto delta = song_.s98->advance(cmd.wait, sync_phase_);
+        if (!delta)
+            return Diagnostic{ErrorCode::overflow, "S98 wait overflow", cmd.source, {}};
+        wait = *delta;
+    }
+    auto after = add_time(due_, Time{wait});
     if (!after)
         return Diagnostic{ErrorCode::overflow, "playback tick overflow", cmd.source, {}};
     const auto previous = now_;
@@ -72,12 +79,12 @@ Result<Step> Scheduler::next(Time horizon) {
                                         RegisterWrite{s->kind, 0, s->reg, data[dac_offset_++], 8}};
         }
     }
-    same_ = cmd.wait ? 0 : same_ + 1;
+    same_ = wait ? 0 : same_ + 1;
     due_ = *after;
     ++index_;
     if (done() && song_.loop && (!remaining_ || *remaining_)) {
         repeated_ = true;
-        loop_offset_ += song_.loop_ticks;
+        loop_offset_ = due_.tick - song_.commands[*song_.loop].source.tick;
         index_ = *song_.loop;
         if (remaining_)
             --*remaining_;

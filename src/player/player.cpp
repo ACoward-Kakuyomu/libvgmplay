@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: MIT
 #include <vgm/player.h>
 #include "pcm_period.hpp"
+#include "program.hpp"
+#include "../format/playlist.hpp"
 #include <vgm/render.hpp>
 #include "../audio/file_volume.hpp"
 #include <cstddef>
@@ -19,6 +21,8 @@ struct vgm_player {
     Choices choices;
     std::map<ChipKey, double> gain;
     std::optional<Song> song;
+    std::optional<Program> program;
+    vgm_player_program_info timing{};
     std::optional<Renderer> renderer; // destroyed before the borrowed song
     std::vector<Diagnostic> skipped;
     std::span<const Diagnostic> playback_warnings() const {
@@ -40,6 +44,12 @@ struct vgm_player {
 namespace {
 template<class T> bool fits(const T* out) { return out && out->struct_size >= sizeof(T); }
 bool valid(vgm_player_key k) { return k.chip <= VGM_CHIP_ICS2115 && k.instance < 2; }
+bool valid_track(const vgm_player& p, vgm_player_key k) {
+    return valid(k) || (k.chip==VGM_PLAYER_S_DSP && !k.instance && p.program &&
+                        std::holds_alternative<SpcImage>(p.program->source)) ||
+           (k.chip==VGM_PLAYER_SPU && !k.instance && p.program &&
+            std::holds_alternative<PsfImage>(p.program->source));
+}
 ChipKey key(vgm_player_key k) { return {ChipId(k.chip), uint8_t(k.instance)}; }
 vgm_player_key external(ChipKey k) { return {uint32_t(k.id), k.instance}; }
 vgm_status status(ErrorCode code) {
@@ -171,6 +181,38 @@ vgm_status VGM_CALL core(vgm_player* p, uint64_t i, vgm_player_core* out) {
         return VGM_INVALID_ARGUMENT;
     });
 }
+vgm_player_program_info timing(Program& program, const vgm_player_program_options& o, bool infinite,
+                               const vgm_player_song* external_song = nullptr) {
+    const auto& image = program.image();
+    vgm_player_program_info out{};
+    out.struct_size = sizeof(out);
+    out.first = image.first;
+    out.last = image.last;
+    out.initial = image.initial;
+    out.selected = o.fields & VGM_PROGRAM_SONG ? o.song : image.initial;
+    out.has_count = image.count.has_value();
+    out.count = image.count.value_or(0);
+    out.resources = image.resource_count();
+    out.missing = uint32_t(image.missing());
+    out.unbounded = infinite;
+    if (!infinite) {
+        auto tag = program.metadata(program, out.selected);
+        out.duration_source = o.fields & VGM_PROGRAM_DURATION ? VGM_TIME_EXPLICIT :
+                              external_song && external_song->duration_source ? VGM_TIME_PLAYLIST :
+                              tag.duration ? VGM_TIME_TAG : VGM_TIME_DEFAULT;
+        out.fade_source = o.fields & VGM_PROGRAM_FADE ? VGM_TIME_EXPLICIT :
+                          external_song && external_song->fade_source ? VGM_TIME_PLAYLIST :
+                          tag.fade ? VGM_TIME_TAG : VGM_TIME_DEFAULT;
+        out.duration_ms = o.fields & VGM_PROGRAM_DURATION ? o.duration_ms :
+                          out.duration_source == VGM_TIME_PLAYLIST ? external_song->duration_ms :
+                          tag.duration.value_or(180000);
+        out.fade_ms = o.fields & VGM_PROGRAM_FADE ? o.fade_ms :
+                      out.fade_source == VGM_TIME_PLAYLIST ? external_song->fade_ms : tag.fade.value_or(5000);
+    }
+    return out;
+}
+
+template <auto Probe, bool programs = false>
 vgm_status VGM_CALL parse(vgm_player* p, vgm_player_bytes data, uint32_t mode, const vgm_player_limits* l) {
     return call(p, [&]() -> vgm_status {
         if (p->song || !data.data || data.size > PTRDIFF_MAX || mode > VGM_PLAYER_COMPAT)
@@ -183,10 +225,36 @@ vgm_status VGM_CALL parse(vgm_player* p, vgm_player_bytes data, uint32_t mode, c
             limits = {size_t(l->input), size_t(l->decoded), size_t(l->gd3), size_t(l->banks),
                       size_t(l->memory), size_t(l->commands), size_t(l->same_tick), l->stream_writes};
         }
-        auto song = probe({data.data, size_t(data.size)}, Mode(mode), limits);
+        if constexpr (programs) {
+            Song layout{};
+            layout.mode = Mode(mode);
+            auto result = probe_program({data.data, size_t(data.size)}, layout.mode, limits, layout);
+            if (result) {
+                if (auto* d = std::get_if<Diagnostic>(&*result))
+                    return fail(*p, std::move(*d));
+                p->program.emplace(std::get<Program>(std::move(*result)));
+                p->song.emplace(std::move(layout));
+                return VGM_OK;
+            }
+        }
+        auto song = Probe({data.data, size_t(data.size)}, Mode(mode), limits);
         if (auto* d = std::get_if<Diagnostic>(&song))
             return fail(*p, std::move(*d));
         p->song.emplace(std::get<Song>(std::move(song)));
+        return VGM_OK;
+    });
+}
+vgm_status VGM_CALL format_info(vgm_player* p, vgm_player_format_info* out) {
+    return call(p, [&] {
+        if (!p->song || !fits(out))
+            return VGM_INVALID_ARGUMENT;
+        const auto& s = *p->song;
+        if (p->program) {
+            *out = {sizeof(*out), p->program->image().format, p->program->image().version, 0};
+            return VGM_OK;
+        }
+        *out = {sizeof(*out), s.s98 ? VGM_PLAYER_FORMAT_S98 : VGM_PLAYER_FORMAT_VGM,
+                s.s98 ? s.s98->version : s.metadata.version, 0};
         return VGM_OK;
     });
 }
@@ -202,6 +270,184 @@ vgm_status VGM_CALL info(vgm_player* p, vgm_player_info* out) {
             out->gd3[i] = m.gd3[i].c_str();
         return VGM_OK;
     });
+}
+vgm_player_catalog song_catalog(vgm_player& p) {
+    if (!p.program)
+        return {sizeof(vgm_player_catalog),0,0,0,1,1,1};
+    const auto& image = p.program->image();
+    auto count = image.count.value_or(0);
+    return {sizeof(vgm_player_catalog),image.first,image.last,image.initial,image.count.has_value(),count,count};
+}
+vgm_status VGM_CALL catalog(vgm_player* p, vgm_player_catalog* out) {
+    return call(p, [&] {
+        if (!p->song || !fits(out))
+            return VGM_INVALID_ARGUMENT;
+        *out = song_catalog(*p);
+        return VGM_OK;
+    });
+}
+vgm_player_bytes borrowed_text(std::string_view s) {
+    return {reinterpret_cast<const uint8_t*>(s.data()), s.size()};
+}
+vgm_player_song internal_song(vgm_player& p, uint32_t id) {
+    vgm_player_song s{};
+    s.struct_size = sizeof(s);
+    s.song_id = id;
+    if (p.program) {
+        auto tag = p.program->metadata(*p.program,id);
+        if (!tag.title.empty()) {
+            s.title = borrowed_text(tag.title);
+            s.valid_fields |= VGM_SONG_TITLE;
+            s.title_source = VGM_TIME_TAG;
+        }
+        if (const auto* psf = std::get_if<PsfImage>(&p.program->source); psf && !psf->artist.empty()) {
+            s.artist = borrowed_text(psf->artist);
+            s.artist_source = VGM_TIME_TAG;
+            s.valid_fields |= VGM_SONG_ARTIST;
+        }
+        if (const auto* spc = std::get_if<SpcImage>(&p.program->source)) {
+            const auto& t = spc->tags;
+            if (!t.artist.empty()) {
+                s.artist = borrowed_text(t.artist);
+                s.artist_source = VGM_TIME_TAG;
+                s.valid_fields |= VGM_SONG_ARTIST;
+            }
+            if (t.intro) {
+                s.intro_ms = *t.intro;
+                s.intro_source = VGM_TIME_TAG;
+                s.valid_fields |= VGM_SONG_INTRO;
+            }
+            if (t.loop) {
+                s.loop_ms = *t.loop;
+                s.loop_source = VGM_TIME_TAG;
+                s.valid_fields |= VGM_SONG_LOOP;
+            }
+            if (t.repeat) {
+                s.repeat_count = *t.repeat;
+                s.repeat_source = VGM_TIME_TAG;
+                s.valid_fields |= VGM_SONG_REPEAT;
+            }
+        }
+        if (tag.type) {
+            s.raw_type = *tag.type;
+            s.valid_fields |= VGM_SONG_TYPE;
+            s.type_source = VGM_TIME_TAG;
+        }
+        if (tag.duration) {
+            s.duration_ms = *tag.duration;
+            s.valid_fields |= VGM_SONG_DURATION;
+            s.duration_source = VGM_TIME_TAG;
+        }
+        if (tag.fade) {
+            s.fade_ms = *tag.fade;
+            s.valid_fields |= VGM_SONG_FADE;
+            s.fade_source = VGM_TIME_TAG;
+        }
+    } else {
+        const auto& tags = p.song->metadata.gd3;
+        const auto& title = tags[0].empty() ? tags[1] : tags[0];
+        const auto& artist = tags[6].empty() ? tags[7] : tags[6];
+        if (!title.empty()) {
+            s.title = borrowed_text(title);
+            s.valid_fields |= VGM_SONG_TITLE;
+            s.title_source = VGM_TIME_TAG;
+        }
+        if (!artist.empty()) {
+            s.artist = borrowed_text(artist);
+            s.valid_fields |= VGM_SONG_ARTIST;
+            s.artist_source = VGM_TIME_TAG;
+        }
+    }
+    return s;
+}
+template<bool by_index>
+vgm_status VGM_CALL read_song(vgm_player* p, uint32_t n, vgm_player_song* out) {
+    return call(p, [&] {
+        if (!p->song || !fits(out))
+            return VGM_INVALID_ARGUMENT;
+        const auto c = song_catalog(*p);
+        if (by_index ? n >= c.list_count : (n < c.first || n > c.last))
+            return VGM_INVALID_ARGUMENT;
+        *out = internal_song(*p,by_index ? c.first+n : n);
+        return VGM_OK;
+    });
+}
+vgm_status select_program(Program& program, const vgm_player_program_options* options, bool infinite,
+                          const vgm_playlist* list, uint32_t index, vgm_player_program_info& t,
+                          vgm_player_song* resolved) {
+    if (options && (!fits(options) || options->reserved || (options->fields & ~7u)))
+        return VGM_INVALID_ARGUMENT;
+    auto o = options ? *options : vgm_player_program_options{};
+    auto& image = program.image();
+    if ((infinite && (o.fields & (VGM_PROGRAM_DURATION | VGM_PROGRAM_FADE))) ||
+        (list ? index >= list->entries.size() : index != 0))
+        return VGM_INVALID_ARGUMENT;
+    vgm_playlist_entry row{};
+    if (list) {
+        const auto& entry = list->entries[index];
+        if (!((entry.format == "KSS" && image.format == VGM_PLAYER_FORMAT_KSS) ||
+              (entry.format == "HES" && image.format == VGM_PLAYER_FORMAT_HES) ||
+              (entry.format == "NSF" && image.format == VGM_PLAYER_FORMAT_NSF) ||
+              (entry.format == "SPC" && image.format == VGM_PLAYER_FORMAT_SPC) ||
+              (entry.format == "PSF" && image.format == VGM_PLAYER_FORMAT_PSF1)))
+            return VGM_UNSUPPORTED;
+        row = entry.view();
+        if (row.has_song) {
+            if ((o.fields & VGM_PROGRAM_SONG) && o.song != row.song.song_id)
+                return VGM_INVALID_ARGUMENT;
+            o.fields |= VGM_PROGRAM_SONG;
+            o.song = row.song.song_id;
+        }
+    }
+    if ((o.fields & VGM_PROGRAM_SONG) && (o.song < image.first || o.song > image.last))
+        return VGM_INVALID_ARGUMENT;
+    t = timing(program,o,infinite,&row.song);
+    if (resolved)
+        *resolved = row.song;
+    return VGM_OK;
+}
+vgm_status VGM_CALL resolve(vgm_player* p, const vgm_playlist* list, uint32_t index,
+                            const vgm_player_program_options* options, vgm_player_song* out) {
+    return call(p, [&]() -> vgm_status {
+        if (!p->program || !fits(out))
+            return VGM_INVALID_ARGUMENT;
+        vgm_player_program_info t{};
+        vgm_player_song row{};
+        if (auto rc = select_program(*p->program,options,false,list,index,t,&row); rc != VGM_OK)
+            return rc;
+        auto s = internal_song(*p,t.selected);
+        if (row.title_source) {
+            s.title = row.title;
+            s.title_source = row.title_source;
+        }
+        s.valid_fields |= row.valid_fields | VGM_SONG_DURATION | VGM_SONG_FADE;
+        s.duration_ms = t.duration_ms;
+        s.duration_source = t.duration_source;
+        s.fade_ms = t.fade_ms;
+        s.fade_source = t.fade_source;
+        if (row.intro_source) {
+            s.intro_ms = row.intro_ms;
+            s.intro_source = row.intro_source;
+        }
+        if (row.loop_source) {
+            s.loop_ms = row.loop_ms;
+            s.loop_source = row.loop_source;
+        }
+        if (row.repeat_source) {
+            s.repeat_count = row.repeat_count;
+            s.repeat_source = row.repeat_source;
+        }
+        *out = s;
+        return VGM_OK;
+    });
+}
+vgm_status VGM_CALL open_entry(vgm_player*, const vgm_player_options*, const vgm_player_program_options*,
+                               const vgm_playlist*, uint32_t);
+const vgm_player_song_api_v1* VGM_CALL song_api(uint32_t major, uint32_t minor) {
+    static constexpr vgm_player_song_api_v1 table{
+        sizeof(table),1,0,catalog,read_song<true>,read_song<false>,
+        parse_playlist,destroy_playlist,playlist_count,playlist_entry,resolve,open_entry};
+    return major == 1 && minor == 0 ? &table : nullptr;
 }
 vgm_status VGM_CALL chip(vgm_player* p, uint64_t i, vgm_player_chip* out) {
     return call(p, [&] {
@@ -241,6 +487,20 @@ vgm_status VGM_CALL volume(vgm_player* p, uint64_t i, vgm_player_volume* out) {
         const auto key = p->song->chips[size_t(i)].chip;
         const auto& m = p->song->metadata;
         FileLevel main, ssg;
+        if (p->program) {
+            if (auto* k = std::get_if<KssImage>(&p->program->source)) {
+                if (auto it = k->gains.find(key); it != k->gains.end())
+                    main = {it->second, true, false};
+            } else if (auto* psf = std::get_if<PsfImage>(&p->program->source)) {
+                main.gain = psf->volume;
+            } else if (std::holds_alternative<NsfImage>(p->program->source)) {
+                // Synchronous expansions are calibrated before the shared APU mix.
+                if (key.id == ChipId::ym2413)
+                    main.gain = nsf::vrc7_gain;
+                else if (key.id == ChipId::ay8910)
+                    main.gain = nsf::sunsoft_gain;
+            }
+        }
         for (const auto& v : m.volumes)
             if (v.chip == key)
                 (v.paired ? ssg : main).apply(v);
@@ -273,7 +533,7 @@ vgm_status VGM_CALL choose(vgm_player* p, vgm_player_key k, const char* id, uint
 }
 vgm_status VGM_CALL initial_gain(vgm_player* p, vgm_player_key k, double value) {
     return call(p, [&] {
-        if (p->renderer || !valid(k) || !std::isfinite(value) || value < 0)
+        if (p->renderer || !valid_track(*p,k) || !std::isfinite(value) || value < 0)
             return VGM_INVALID_ARGUMENT;
         p->gain[key(k)] = value;
         return VGM_OK;
@@ -303,10 +563,55 @@ vgm_status VGM_CALL required_bank(vgm_player* p, uint32_t* bank) {
         return VGM_OK;
     });
 }
-vgm_status open_impl(vgm_player* p, const vgm_player_options* opts, const vgm_player_bytes* rom,
-                     const uint32_t* crc) {
+vgm_status VGM_CALL nsf_mix(vgm_player* p, vgm_player_nsf_mix* out) {
+    return call(p, [&] {
+        const auto* n = p->program ? std::get_if<NsfImage>(&p->program->source) : nullptr;
+        if (!n || !fits(out))
+            return VGM_INVALID_ARGUMENT;
+        *out = {sizeof(*out), n->devices, n->devices & 0x1du, 0, 1.,
+                {nsf::vrc6_gain, nsf::vrc7_gain, nsf::fds_gain,
+                 nsf::mmc5_gain, nsf::n163_gain, nsf::sunsoft_gain}};
+        for (unsigned i=0; i<6; ++i)
+            if (!(n->devices & (1u<<i)))
+                out->expansion_gain[i] = 0.;
+        return VGM_OK;
+    });
+}
+vgm_status VGM_CALL program_info(vgm_player* p, vgm_player_program_info* out) {
+    return call(p, [&] {
+        if (!p->program || !fits(out))
+            return VGM_INVALID_ARGUMENT;
+        *out = p->renderer ? p->timing : timing(*p->program, {}, false);
+        return VGM_OK;
+    });
+}
+vgm_status VGM_CALL resource_name(vgm_player* p, uint32_t i, vgm_player_resource* out) {
+    return call(p, [&] {
+        if (!p->program || !fits(out) || i >= p->program->image().resource_count())
+            return VGM_INVALID_ARGUMENT;
+        auto& image = p->program->image();
+        *out = {sizeof(*out), image.supplied(i), image.name(i).data()};
+        return VGM_OK;
+    });
+}
+vgm_status VGM_CALL add_resource(vgm_player* p, vgm_player_bytes name, vgm_player_bytes data) {
     return call(p, [&]() -> vgm_status {
-        if (!p->song || p->renderer)
+        if (!p->program || p->renderer || !name.data || !name.size || name.size > PTRDIFF_MAX ||
+            (data.size && !data.data) || data.size > PTRDIFF_MAX)
+            return VGM_INVALID_ARGUMENT;
+        if (auto* psf = std::get_if<PsfImage>(&p->program->source))
+            return result(*p, psf->supply({reinterpret_cast<const char*>(name.data), size_t(name.size)},
+                                           {data.data, size_t(data.size)}, p->song->warnings));
+        return result(*p, p->program->image().add({reinterpret_cast<const char*>(name.data), size_t(name.size)},
+                                               {data.data, size_t(data.size)}));
+    });
+}
+
+vgm_status open_impl(vgm_player* p, const vgm_player_options* opts, const vgm_player_bytes* rom,
+                     const uint32_t* crc, const vgm_player_program_options* program = nullptr,
+                     const vgm_playlist* list = nullptr, uint32_t index = 0) {
+    return call(p, [&]() -> vgm_status {
+        if (!p->song || p->renderer || p->program.has_value() != (program != nullptr))
             return VGM_INVALID_ARGUMENT;
         p->skipped.clear();
         RenderOptions o;
@@ -369,6 +674,33 @@ vgm_status open_impl(vgm_player* p, const vgm_player_options* opts, const vgm_pl
         }
         o.choices = p->choices;
         o.gain = p->gain;
+        if (program) {
+            auto& source = *p->program;
+            const bool infinite = std::holds_alternative<UnboundedLoops>(o.loops);
+            if (o.fade_seconds != 0)
+                return VGM_INVALID_ARGUMENT;
+            vgm_player_program_info t{};
+            if (auto rc = select_program(source,program,infinite,list,index,t,nullptr); rc != VGM_OK)
+                return rc;
+            auto prepared = source.prepare(source, t.selected, source.limits);
+            if (auto* d = std::get_if<Diagnostic>(&prepared))
+                return fail(*p, std::move(*d));
+            auto& input = std::get<ProgramRender>(prepared);
+            input.body_ms = t.duration_ms;
+            input.fade_ms = t.fade_ms;
+            auto opened = Renderer::open_program(*p->song, p->registry, o, std::move(input));
+            if (auto* d = std::get_if<Diagnostic>(&opened))
+                return fail(*p, std::move(*d));
+            auto warnings = p->song->warnings;
+            if (t.duration_source == VGM_TIME_DEFAULT)
+                warnings.push_back({ErrorCode::invalid_input, "using default duration of 180 seconds", {}, {}});
+            if (t.fade_source == VGM_TIME_DEFAULT)
+                warnings.push_back({ErrorCode::invalid_input, "using default fade of 5 seconds", {}, {}});
+            p->timing = t;
+            p->song->warnings = std::move(warnings);
+            p->renderer.emplace(std::get<Renderer>(std::move(opened)));
+            return VGM_OK;
+        }
         auto r = Renderer::open(*p->song, p->registry, o);
         if (auto* d = std::get_if<Diagnostic>(&r))
             return fail(*p, std::move(*d));
@@ -384,6 +716,18 @@ vgm_status open_impl(vgm_player* p, const vgm_player_options* opts, const vgm_pl
         p->renderer.emplace(std::get<Renderer>(std::move(r)));
         return VGM_OK;
     });
+}
+vgm_status VGM_CALL open_program(vgm_player* p, const vgm_player_options* opts,
+                                 const vgm_player_program_options* program) {
+    const vgm_player_program_options defaults{sizeof(defaults), 0, 0, 0, 0, 0};
+    return open_impl(p, opts, nullptr, nullptr, program ? program : &defaults);
+}
+vgm_status VGM_CALL open_entry(vgm_player* p, const vgm_player_options* opts,
+                               const vgm_player_program_options* program, const vgm_playlist* list, uint32_t index) {
+    if (!list)
+        return call(p, [] { return VGM_INVALID_ARGUMENT; });
+    const vgm_player_program_options defaults{sizeof(defaults),0,0,0,0,0};
+    return open_impl(p,opts,nullptr,nullptr,program ? program : &defaults,list,index);
 }
 vgm_status VGM_CALL start(vgm_player* p, const vgm_player_options* opts) {
     return open_impl(p, opts, nullptr, nullptr);
@@ -416,7 +760,7 @@ vgm_status VGM_CALL pull(vgm_player* p, float* stereo, uint64_t n, uint64_t* fra
         buffers.reserve(count);
         for (uint32_t i = 0; i < count; ++i) {
             const auto& t = taps[i];
-            if (!valid(t.key) || t.point > VGM_PLAYER_AFTER || !t.samples || t.capacity_frames < n ||
+            if (!valid_track(*p,t.key) || t.point > VGM_PLAYER_AFTER || !t.samples || t.capacity_frames < n ||
                 t.capacity_frames > max_frames)
                 return VGM_INVALID_ARGUMENT;
             buffers.push_back({key(t.key), TapPoint(t.point), {t.samples, size_t(t.capacity_frames * 2)}});
@@ -446,7 +790,7 @@ vgm_status VGM_CALL track(vgm_player* p, uint64_t i, vgm_player_track* out) {
 }
 vgm_status VGM_CALL control(vgm_player* p, vgm_player_key k, uint32_t field, double x) {
     return call(p, [&]() -> vgm_status {
-        if (!p->renderer || !valid(k))
+        if (!p->renderer || !valid_track(*p,k))
             return VGM_INVALID_ARGUMENT;
         auto& r = *p->renderer;
         if (field == VGM_PLAYER_GAIN)
@@ -606,6 +950,8 @@ vgm_status VGM_CALL observe(vgm_player* p, vgm_player_observer fn, void* user) {
     return call(p, [&] {
         if (!p->renderer)
             return VGM_INVALID_ARGUMENT;
+        if (fn && p->renderer->synchronous())
+            return VGM_UNSUPPORTED;
         p->observer = fn;
         p->user = user;
         p->renderer->observe((fn || p->pcm_observer) ? notify : nullptr, p);
@@ -616,6 +962,8 @@ vgm_status VGM_CALL observe_pcm(vgm_player* p, vgm_player_pcm_observer fn, void*
     return call(p, [&]() -> vgm_status {
         if (!p->renderer)
             return VGM_INVALID_ARGUMENT;
+        if (fn && p->renderer->synchronous())
+            return VGM_UNSUPPORTED;
         decltype(p->monitored) watched;
         if (fn) {
             for (auto& track : p->renderer->tracks()) {
@@ -906,11 +1254,33 @@ const vgm_player_peak_api_v1* VGM_CALL peak_api(uint32_t major, uint32_t minor) 
 }
 constexpr vgm_player_api_v1 api{
     sizeof(vgm_player_api_v1), VGM_PLAYER_MAJOR, VGM_PLAYER_MINOR, create, destroy, defaults,
-    add_standard, load, core_count, core, parse, info, chip, choose, initial_gain, required_bank, start,
+    add_standard, load, core_count, core, parse<probe_input, true>, info, chip, choose, initial_gain, required_bank, start,
     position, pull, seek, seconds, track, control, observe, voice_count, voice, voice_state, voice_control,
-    wav, warning_count, warning, last_error, volume, pitch, player_pcm_api, peak_api, start_opl4};
-constexpr auto api_1_3 = [] {
+    wav, warning_count, warning, last_error, volume, pitch, player_pcm_api, peak_api, start_opl4, format_info,
+    program_info, resource_name, add_resource, open_program, song_api, nsf_mix};
+constexpr auto api_1_5 = [] {
     auto prefix = api;
+    prefix.struct_size = offsetof(vgm_player_api_v1, program_info);
+    prefix.minor = 5;
+    prefix.probe = parse<probe_input>;
+    prefix.program_info = nullptr;
+    prefix.resource_name = nullptr;
+    prefix.add_resource = nullptr;
+    prefix.open_program = nullptr;
+    prefix.songs = nullptr;
+    prefix.nsf_mix = nullptr;
+    return prefix;
+}();
+constexpr auto api_1_4 = [] {
+    auto prefix = api_1_5;
+    prefix.struct_size = offsetof(vgm_player_api_v1, format_info);
+    prefix.minor = 4;
+    prefix.probe = parse<probe>;
+    prefix.format_info = nullptr;
+    return prefix;
+}();
+constexpr auto api_1_3 = [] {
+    auto prefix = api_1_4;
     prefix.struct_size = offsetof(vgm_player_api_v1, open_with_opl4_rom);
     prefix.minor = 3;
     prefix.open_with_opl4_rom = nullptr;
@@ -950,5 +1320,9 @@ extern "C" VGM_PLAYER_API const vgm_player_api_v1* VGM_CALL vgm_get_player_api(u
         return &api_1_2;
     if (minor == 3)
         return &api_1_3;
+    if (minor == 4)
+        return &api_1_4;
+    if (minor == 5)
+        return &api_1_5;
     return minor == VGM_PLAYER_MINOR ? &api : nullptr;
 }

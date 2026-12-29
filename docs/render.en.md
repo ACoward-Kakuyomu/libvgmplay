@@ -24,9 +24,9 @@ vgmplay render input.vgm -o bounded.wav --loops infinite --limit 60
 
 Standard YM2413 prefers `emu2413`. The dual-opll.vgm example uses `ymfm.opll` for instance 0 and `emu2413` for 1. Both use the same bank but levels and waveforms differ. VRC7 (YM2413 clock bit 31) uses six voices on `emu2413`. Both chips have original built-in presets. Neither searches the former file location.
 
-`--vrc7-melody <file>` accepts only reference VRC7 melodies. Irrelevant reference melodies are ignored. Custom banks, combined banks and rhythm patches for the wrong chip are rejected. Explicit inputs cannot serve as outputs.
+Use `--opll-melody` for YM2413 and `--vrc7-melody` for VRC7. For VGM/VGZ these options ignore files for absent chips. Explicit inputs cannot serve as outputs.
 
-For either standard YM2413 core use `--opll-melody <file>` with `play` or `render`. Relative paths start in the working directory. The CLI reads the file only for standard YM2413. Read errors, lengths other than 120 bytes and CRC32 mismatches stop playback without reverting to built-in presets. Both `play` and `render` exit with code 2 for an incorrect bank size or an exceeded processing limit, and 4 if the file cannot be opened or the core rejects its CRC32. See [SDK and chip constraints](plugin-sdk.en.md).
+Both `play` and `render` accept reference banks, bundled MIT presets and edited melodies. Relative paths start in the working directory. The CLI checks for 120 bytes and rejects the known reference bank for the opposite chip. It no longer requires a fixed CRC32 match and cannot detect arbitrary corruption. Errors stop playback. Incorrect size and exceeded processing limits give exit code 2. File I/O errors and wrong-chip rejection by the core give 4. See [SDK and chip constraints](plugin-sdk.en.md).
 
 ### External YMF278B wave ROM
 
@@ -72,8 +72,41 @@ Pass `--strict` to info, play or render for strict behavior. If every requested 
 
 ## Custom melodies
 
-Use `vgmplay play song.vgz --custom-opll-melody my-ym2413.bin` or `vgmplay render song.vgz -o song.wav --custom-vrc7-melody my-vrc7.bin`. Specify at most one custom melody option and do not combine it with reference melody options. Reference patches can also be supplied manually. Provide 120 bytes for the target chip.
+Use `vgmplay play song.vgz --opll-melody my-ym2413.bin` or `vgmplay render song.vgz -o song.wav --vrc7-melody my-vrc7.bin`. Specify each option at most once. The older aliases `--custom-opll-melody` and `--custom-vrc7-melody` still exclude other melody options and reject mismatched chips.
 
 ## YM2413 rhythm
 
-Optional `--opll-rhythm drums.bin` takes 24 bytes in BD, HH/SD, TOM/CYM order. Unspecified parts use built-in presets. `--opll-bank ym2413.bin` replaces both melody and rhythm and excludes individual options. See [Player examples](player-guide.en.md).
+Optional `--opll-rhythm drums.bin` takes 24 bytes in BD, HH/SD, TOM/CYM order. Unspecified parts use built-in presets. The 144-byte `--opll-bank ym2413.bin` replaces both melody and rhythm and excludes individual options. See [Player examples](player-guide.en.md).
+
+## Program input options
+
+Use `vgmplay info input.kss --json` to check the default song and file gains. Alongside psg_gain, info shows scc_candidate=true and scc_gain when SCC is possible, and fmpac_gain when declared. A candidate does not establish actual use. Run `vgmplay render input.kss --song 2 --duration 30 --fade 2 -o out.wav` for API selector 1. CLI numbers are API selectors plus one. Check default_song when the KSSX range starts above zero. Song selection, body duration and virtual resources are unavailable for VGM, VGZ and S98.
+
+- info reports the default song, song count (JSON null if unknown), timing sources and missing resources. Repeat `--resource name file` for each resource with info, play or render. Files are never located automatically.
+- For direct KSS playback and rendering, `--song 1` selects API song zero. For example, `--duration 1 --fade 0.5` requests one second of playback followed by a half-second fade. Use up to three decimal places. Omitted values use the selected row, then song tags, then defaults of 180 and 5 seconds respectively.
+- With `--loops infinite`, omit duration and fade. A positive `--limit` is mandatory for render. Only play may continue indefinitely. Seeking past 600 seconds from the start warns and leaves playback running.
+
+## Playlists
+
+Put `input.kss::KSS,2,Stage,1:30,10-,5,2` in set.m3u8. Selector 2 corresponds to --song 3 on the file itself. The render example assumes FMPAC and a custom 120-byte melody bank. Omit the bank option for built-in patches.
+
+```sh
+vgmplay info input.kss --songs --json
+vgmplay info set.m3u8 --json
+vgmplay render set.m3u8 --song 1 --opll-melody my120.bin -o out.wav
+vgmplay play set.m3u8 --song 1
+```
+
+- info never opens referenced files. Internal index and external playlist_index start at zero. A null count means unknown. number preserves the spelling and song_id is the selector. On a playlist --song selects one entry by one-based position, excluding blank lines and comments. Use relative files under the playlist directory. URLs and nested playlists are rejected.
+- Use `--vrc7-melody` for VRC7 in NSF and `--opll-melody` for FMPAC in KSS. KSS, HES and NSF reject melody options for the wrong chip, including through playlists.
+- `vgmplay info input.nsf` lists declared expansions, routing and base gains. With `--json`, nsf_mix.expansion_gain lists only declared devices by name. [Calibration](player-api.en.md) varies by device.
+- `vgmplay info input.nsf --songs --json` reports the count and zero-based initial ID. `vgmplay render input.nsf --song 1 --duration 30 --fade 2 -o out.wav` selects ID 0.
+- `vgmplay info input.hes --songs --json` reports the zero-based initial ID for HESM v0. Plain info displays a one-based default. `vgmplay render input.hes --song 1 --duration 30 --fade 2 -o out.wav` renders ID 0. `vgmplay play set.m3u --song 1` plays the first valid entry.
+- M3U8 uses UTF-8. M3U uses Shift_JIS variants unless a UTF-8 BOM is present. Use LF or CRLF. Lines beginning with # including EXTINF are ignored. Fields are file::format, number, title, duration, loop, fade and repeat count. The extension supplies a missing format. File names cannot contain commas. Quoting is unsupported. Titles allow `\,` and `\\`. Omit trailing fields or leave empty slots between commas. An absent number selects the initial song. Decimal KSS numbers are direct. HES, NSF and SPC subtract one. Hexadecimal selectors are direct. Use `$00` for the single SPC song.
+- Use seconds, minutes:seconds or hours:minutes:seconds with up to three fractional digits. Loop accepts a length, - for the entire duration or T- for the remainder after intro T. The latter two require duration. Loop and repeat are informational. Limits are 4 MiB input, 65536 lines, 64 KiB per line, 16 MiB decoded and 4096 UTF-8 bytes per string. One invalid row rejects the whole list.
+
+## Standalone SPC v0.30
+
+Use `vgmplay info song.spc --json` for device and timing, or add `--songs` for song metadata. Play with `vgmplay play song.spc`. To write 30 seconds plus a two-second fade, run `vgmplay render song.spc --duration 30 --fade 2 -o out.wav`. Only song 1 is available. Duration and fade each follow explicit options, playlist, xid6, ID666, then defaults (180 and 5 seconds).
+
+Each 32 SPC700 cycles produce a stereo frame. Missing timer phases and echo history are approximated. DSP operations within a sample are not cycle accurate. RSN archives and external transfers are unsupported. Reads requiring the IPL ROM fail.

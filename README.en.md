@@ -4,11 +4,11 @@
 
 [Changelog](CHANGELOG.en.md)
 
-libvgmplay converts VGM and VGZ files to stereo PCM. The C++20 engine exposes a Player C API and a C++20 wrapper for both shared and static linking. Your application handles audio devices. Use `vgmplay` and `vgmplay-static` to play and inspect files.
+libvgmplay converts VGM, VGZ, [PSF1 and MiniPSF (limited BIOS services)](docs/player-api.en.md), [standalone SPC v0.30](docs/player-api.en.md), [KSS (MSX PSG, SCC, SCC+, FMPAC)](docs/player-api.en.md), [NSF v1 (internal APU with any combination of VRC6, VRC7, FDS, MMC5, N163 and 5B)](docs/player-api.en.md), [HES (built-in PSG)](docs/player-api.en.md) and [uncompressed S98 files (V3 and a subset of V1)](docs/player-api.en.md) to stereo PCM. The C++20 engine exposes a Player C API and a C++20 wrapper for both shared and static linking. Your application handles audio devices. Use `vgmplay` and `vgmplay-static` to play and inspect files.
 
 Using a prebuilt package? Skip the source build instructions and start with the [quickstart](docs/quickstart.en.md) or [Player API](docs/player-api.en.md).
 
-Player supports ABI 1.4, 1.3, 1.2, 1.1 and 1.0. Plugin uses ABI 1.0. When upgrading from a development build, rebuild with matching headers and binaries. The library registers 41 chip IDs through VGM 1.71 and seven additions from the 1.72 family. See the [core matrix](docs/core-matrix.csv) and [limitations](docs/open-issues.en.md).
+Player supports ABI 1.6, 1.5, 1.4, 1.3, 1.2, 1.1 and 1.0. Plugin uses ABI 1.0. When upgrading from a development build, rebuild with matching headers and binaries. The library registers 41 chip IDs through VGM 1.71 and seven additions from the 1.72 family. See the [core matrix](docs/core-matrix.csv) and [limitations](docs/open-issues.en.md).
 
 For a YMF278B song without embedded wave ROM, supply your own 2 MiB image with `vgmplay play song.vgz --opl4-rom wave.rom`. See [Yamaha memory](docs/yamaha.en.md).
 
@@ -16,7 +16,7 @@ Compatibility mode is the default. Check warnings for corrections and skipped ch
 
 ## Build
 
-Use `find_package(libvgmplay 1.1.0 CONFIG REQUIRED)` and point `libvgmplay_DIR` to `lib/cmake/libvgmplay` under the extracted prefix. To require exactly 1.1.0, add `EXACT` after the version number.
+For this candidate, use `find_package(libvgmplay CONFIG REQUIRED)` and point `libvgmplay_DIR` to `lib/cmake/libvgmplay` under the extracted prefix. Versioned searches exclude release candidates. Check that `VERSION.txt` in the prefix reads `1.2.0-rc.1`.
 
 Use CMake 3.24 or later, Ninja and C11/C++20 compilers. On Windows use x64 Developer PowerShell. Run these commands offline from the source root.
 
@@ -59,9 +59,9 @@ To target the same minimum version when rebuilding on macOS, add `-DCMAKE_OSX_DE
 
 Pushes to main and manual CI runs retain the source ZIP, Windows ZIP, Linux and macOS tar.gz archives and SHA256SUMS for 14 days. Put all five files together. Check the archives with `sha256sum -c SHA256SUMS` on Linux, `shasum -a 256 -c SHA256SUMS` on macOS or `Get-FileHash -Algorithm SHA256` on Windows.
 
-Version 1.1.0 has no distribution signature or notarization. Your OS may warn you or restrict execution. Checksums from the same source cannot establish the publisher’s identity.
+Version 1.2.0-rc.1 has no distribution signature or notarization. Your OS may warn you or restrict execution. Checksums from the same source cannot establish the publisher’s identity.
 
-Pushing a tag matching the product version creates a GitHub Release using verified artifacts from that commit. The release tag is `v1.1.0`. Missing run history or expired artifacts trigger a rebuild. Missing or duplicate artifacts within the retention period and mixed run attempts block publication. Rerun all jobs on the same commit to obtain a complete set. Existing releases are never overwritten.
+Pushing a tag matching the product version creates a GitHub Release using verified artifacts from that commit. The candidate tag is `v1.2.0-rc.1`. Missing run history or expired artifacts trigger a rebuild. Missing or duplicate artifacts within the retention period and mixed run attempts block publication. Rerun all jobs on the same commit to obtain a complete set. Existing releases are never overwritten.
 
 ## Support and contributions
 

@@ -4,6 +4,7 @@
 #include <stdexcept>
 
 bool vgm_nes_missing(void*);
+void vgm_nes_peaks(void*, float (*)[1]);
 namespace vgm {
 namespace {
 struct Nes {
@@ -13,7 +14,7 @@ struct Nes {
     static constexpr vgm_chip_support_v1 variants[]{support, {VGM_CHIP_NES_APU, VGM_VARIANT_NES_FDS, caps}};
     static constexpr vgm_core_descriptor_v1 descriptor{
         sizeof(vgm_core_descriptor_v1), 2,       "tetorica.nes",
-        "Tetorica NES APU / FDS",       "1.0.1", "cd57151d84d443e9e507c9ac0c63e47c723baeeb",
+        "Tetorica NES APU / FDS",       "1.1.0", "cd57151d84d443e9e507c9ac0c63e47c723baeeb",
         "Apache-2.0 AND MIT",           variants};
     static bool flags(uint64_t v) { return !v; }
     static bool accepts_clock(uint32_t hz) { return hz >= 1600000 && hz <= 1900000; }
@@ -86,10 +87,13 @@ struct Nes {
             s.level = i == 5 ? data.fds_gain : i == 4 ? data.dmc_output : data.volumes[i];
         }
     }
-    void sample(float* out) {
+    static constexpr unsigned peak_voices = 6;
+    void sample(float* out, float (*peaks)[1] = nullptr) {
         float right;
         native_nes_sample(instance.get(), out, &right);
         check_dmc();
+        if (peaks)
+            vgm_nes_peaks(instance.get(), peaks);
     }
 };
 } // namespace

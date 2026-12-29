@@ -1,4 +1,4 @@
-# Player 1.4 リファレンス
+# Player 1.6 リファレンス
 
 [English](player-reference.en.md)
 
@@ -10,7 +10,7 @@ C11 は [player.h](../include/vgm/player.h)、C++20 は [player.hpp](../include/
 
 製品 1.0.0 以降、同じ OS・CPU・呼出規約では、同一 major の Player C ABI の後方互換性を維持する。初版より前の開発版は同じ番号でも互換性を保証しない。移行時は正式版のヘッダーとライブラリをそろえて再ビルドする。
 
-`vgm_get_player_api(major, minor)` は現行表なら (1, 4) を指定する。動的ロードには vgm_get_player_api_fn を使う。(1, 0) には minor 0 で last_error までの旧表（対応64ビット環境で248バイト）を返す。(1, 1) は volume と pitch まで（264バイト）、(1, 2) は pcm まで（272バイト）、(1, 3) は peaks まで（280バイト）、(1, 4) は open_with_opl4_rom まで（288バイト）。他の版は NULL。使用前にポインタ、要求した major・minor と要求版の表サイズ以上の struct_size を確認する。公開関数とコールバックは VGM_CALL（Windows では __cdecl）。関数表は読み取り専用でアンロードまで有効。Player と Plugin の版交渉は独立。
+`vgm_get_player_api(major, minor)` は現行表なら (1, 6) を指定する。動的ロードには vgm_get_player_api_fn を使う。(1, 0) には minor 0 で last_error までの旧表（対応64ビット環境で248バイト）を返す。(1, 1) は volume と pitch まで（264バイト）、(1, 2) は pcm まで（272バイト）、(1, 3) は peaks まで（280バイト）、(1, 4) は open_with_opl4_rom まで（288バイト）、(1, 5) は format_info まで（296バイト）、(1, 6) は nsf_mix まで（344バイト）。他の版は NULL。使用前にポインタ、要求した major・minor と要求版の表サイズ以上の struct_size を確認する。公開関数とコールバックは VGM_CALL（Windows では __cdecl）。関数表は読み取り専用でアンロードまで有効。Player と Plugin の版交渉は独立。
 
 vgm_player は不透明。1曲・1所有スレッドにつき1つ用意し、すべて破棄後にライブラリを解放する。入力文字列とバイト列は呼出し中保持。出力文字列は借用なので次の操作までにコピーする。構造体はヘッダーの標準配置でゼロ初期化し、struct_size を持つ入出力はその型の sizeof を設定する。指定した型より短い領域、必須ポインタの NULL、無効な状態・添字・列挙値は原則 VGM_INVALID_ARGUMENT。成功するまで出力を読まない。
 
@@ -42,7 +42,8 @@ C 欄では表を指す api-> を省略した。p はハンドル、& は呼出�
 | load(p, path) | void | open 前に信頼する絶対パスからネイティブモジュールを実行。無効な版・記述子・重複 ID、ロード無効構成で失敗し得る |
 | core_count(p) | uint64_t | 登録した対応組の総数。NULL は0 |
 | core(p, index, &core) | vgm_player_core | index は core_count 未満。1コアが複数行を持つ |
-| probe(p, bytes, mode, limits) | probe(span<const uint8_t>, mode = VGM_PLAYER_COMPAT, limits = nullptr) | VGM/VGZ をメモリから検証。成功は1回。C では VGM_PLAYER_STRICT または VGM_PLAYER_COMPAT を明示。limits が NULL なら既定。入力は復帰後解放可 |
+| probe(p, bytes, mode, limits) | probe(span<const uint8_t>, mode = VGM_PLAYER_COMPAT, limits = nullptr) | VGM/VGZ と 1.5 以降の非圧縮 S98 V3・限定 V1 をメモリから検証。成功は1回。C では VGM_PLAYER_STRICT または VGM_PLAYER_COMPAT を明示。limits が NULL なら既定。入力は復帰後解放可 |
+| format_info(p, &out) | format_info() | 1.5 追加。probe 成功後に vgm_player_format_info をコピー。struct_size を設定。未解析・NULL・短い出力は VGM_INVALID_ARGUMENT。format は VGM_PLAYER_FORMAT_VGM（1、VGZ 含む）または VGM_PLAYER_FORMAT_S98（2）。Player 1.6 から VGM_PLAYER_FORMAT_KSS（3）、VGM_PLAYER_FORMAT_HES（4）、VGM_PLAYER_FORMAT_NSF（5）、VGM_PLAYER_FORMAT_SPC（6）、VGM_PLAYER_FORMAT_PSF1（7、単体・MiniPSF、BIOS 代替は InitHeap・setjmp・HookEntryInt の一部、ChangeClearPAD(0)、ChangeClearPAD(1)、ChangeClearRCnt(2,0)、ChangeClearRCnt(3,0)、ChangeClearRCnt(3,1)、CD 未初期化時の A0/72、空の通常例外入口での SYS(01h/02h)、SPU 完了イベントの登録・有効化など。互換モードの限定的な起動補正は [Player API](player-api.md) 参照）にも対応。format_version は VGM の BCD 値、S98 の整数版、KSS・HES は0、NSF v1 と PSF1 は1、SPC v0.30 は30。NSF の内部番号は0始まり。NSF の拡張フラグは下位6ビットの全組合せに対応し、上位2ビットの指定は probe で拒否する。実行無効時も情報取得と一覧の照合は可能。reserved は0。借用データなし |
 | info(p, &info) | vgm_player_info | probe 成功後。再生可否は open で判定 |
 | chip(p, index, &chip) | vgm_player_chip | index は info.chip_count 未満。コア不要 |
 | volume(p, index, &volume) | volume(index) → vgm_player_volume | 1.1 追加。probe 成功後、chip と同じ添字。コア登録や open は不要。 |
@@ -96,7 +97,7 @@ C 欄では表を指す api-> を省略した。p はハンドル、& は呼出�
 - vgm_player_tap は key、point（VGM_PLAYER_BEFORE / VGM_PLAYER_AFTER はトラック制御前後）、samples、capacity_frames。容量は pull の要求以上。マスターと全 tap の領域を分ける。
 - vgm_player_voice は id、name、kind、group、capabilities、mute、solo。VGM_VOICE_INFO_MUTE と VGM_VOICE_INFO_STATE で能力を判別する。[対応範囲](player-api.md) はコアごとに異なる。
 - vgm_voice_state_v1 は time、kind と valid_fields。VGM_VOICE_ACTIVE / KEY_ON / FREQUENCY / PAN / INSTRUMENT / POSITION / LEVEL の各ビットに対して active、key_on、frequency_hz、pan_mask、instrument、sample_position、level が有効。無効な値を0として表示しない。
-- vgm_player_observer は void (user, event)。vgm_player_event は time、file_tick、offset、source_tick、order、key、variant、stream（DAC 由来）、replay（シーク再実行）。write と memory が共に NULL のリセット通知では以前の表示を破棄する。
+- vgm_player_observer は void (user, event)。vgm_player_event は time、file_tick、offset、source_tick、order、key、variant、stream（DAC 由来）、replay（シーク再実行）。write と memory が共に NULL のリセット通知では以前の表示を破棄する。CPU 由来の書込みで入力位置が不明なら offset は UINT64_MAX。source_tick は書込み時の整数仮想 tick、order は0始まりの書込み実行順。
 - vgm_time_v1 は tick と frac（2^-32 tick 単位）。vgm_write_v1 は kind、port、address、value、width_bits、flags。vgm_memory_v1 は region_kind、region_id、flags、image_size、address、byte_count、bytes。reserved は予約。時刻は秒換算時に44100で割る。
 - vgm_player_sink は vgm_status (user, bytes, size)。size はバイト数。全量受領時だけ VGM_OK、それ以外は失敗を返す。両コールバックとも同期・再入禁止。user は通知登録中または WAV 呼出し中保持し、借用データはコールバック中だけ読む。
 
@@ -198,7 +199,7 @@ AY 系は種別 0 が標準、0x10 が YM2149、その他は 0x100 + 種別。�
 
 旋律と打楽器の音色は `open` のオプションで指定する。
 
-標準コアは未指定部分に自作 MIT 音色を使う。差し替える場合は required_bank に従い YM2413 は opll_melody、VRC7 は vrc7_melody だけに番号1〜15の順で各8バイト、計120バイトを渡す。melody_mode は0（既定）で明示した旋律だけ既知 CRC、1で任意旋律。既知の反対機種の表は拒否する。内容の破損は任意表では検出できない。
+標準コアは未指定部分に自作 MIT 音色を使う。差し替える場合は required_bank に従い YM2413 は opll_melody、VRC7 は vrc7_melody だけに番号1〜15の順で各8バイト、計120バイトを渡す。`melody_mode` は `VGM_PLAYER_MELODY_REFERENCE`（0、既定）で明示した旋律の固定 CRC を検査し、`VGM_PLAYER_MELODY_CUSTOM`（1）で任意旋律を受け付ける。C++ の `vgm::set_opll_melody(options, bytes)` と `vgm::set_vrc7_melody(options, bytes)` は該当欄とモード1を設定する。`std::span<const uint8_t>` の参照先は open、open_program または open_entry が戻るまで保持する。検査はその呼出時に行う。既知の反対機種の表は拒否する。内容の破損は任意表では検出できない。
 
 YM2413 の opll_bank に144バイトを渡すと、先頭120を任意旋律、末尾24をリズムとして使用する。既定は空。指定時は melody_mode を0、opll_melody、vrc7_melody、opll_rhythm を空にする。opna_rhythm は併用可能。
 
@@ -263,3 +264,36 @@ Player 1.3 以降の `api->peaks(1, 0)` が返す vgm_player_peak_api_v1 はラ�
 begin 以上 end 未満が集計区間。各位置に track.rate_den / track.rate_num を掛けるとリセット起点の秒数になる。先読み分を含み、デバイス消費位置とは異なる。seek は再実行終了までの集計を捨て、ループは継続。flags の VGM_PEAK_SKIPPED_FIRST は復元できない途中標本を除外した印。
 
 state は VGM_PEAK_DISABLED（無効）、VGM_PEAK_EMPTY（新しい標本なし）、VGM_PEAK_UNAVAILABLE（分離不能）、VGM_PEAK_VALID（測定済み）。valid_mask のビットが立つ peak[i] のみ有効で、測定済みの0は無音。声のパン・音量反映後、共通飽和や DAC 丸め、SRC・トラック制御前の絶対値最大。1を超えても保持する。バス別ピークの和はマスターピークと一致するとは限らない。不正な声ID・引数は VGM_INVALID_ARGUMENT、不正な観測結果は VGM_CORE_ERROR。
+
+## 実行型入力（Player 1.6）
+
+SPC の chip(0) は VGM_PLAYER_S_DSP（0xF0）、インスタンス0、クロック 1024000 Hz を返します。track(0) は32 kHz ステレオで、交換可能なコアの ID は空です。[操作と制限](player-api.md)を参照してください。
+
+KSS の実行には Z80 と AY8910 コア、HES には HuC6280 CPU と PSG コアが必要。以下は対応する入力の probe が成功した場合だけ使える。従来の open は実行型を受け付けない。C の出力構造体は struct_size に sizeof を設定する。誤った形式、短い構造体、範囲外の番号、不正な呼出し順は VGM_INVALID_ARGUMENT。C++ では PlayerError で通知する。
+
+| C | Player のメソッド | 入出力と寿命 |
+|---|---|---|
+| nsf_mix(p, &out) | nsf_mix() | NSF の probe 後に vgm_player_nsf_mix をコピー。実行・コア登録不要。probe 前、他形式、出力が NULL またはサイズ不足なら VGM_INVALID_ARGUMENT。[宣言と基準倍率](player-api.md) を参照 |
+| program_info(p, &out) | program_info() | vgm_player_program_info をコピー。first〜last は0始まりの指定範囲。initial は既定曲、selected は open 前は既定曲、以後は選択曲。count は has_count のときだけ有効。resources は全資源数、missing は未供給数 |
+| resource_name(p, i, &out) | resource_name(i) | i は0以上 resources 未満。vgm_player_resource の name は破棄まで借用する UTF-8 名、supplied は供給済みフラグ |
+| add_resource(p, name, bytes) | add_resource(name, bytes) | open 前に宣言された名前で一度だけ登録。C は両方 vgm_player_bytes、名前の長さに終端を含めない。完全一致で照合し、内容をコピーする。MiniPSF は登録後に resources と missing を再取得。自動探索なし |
+| open_program(p, options, program) | open_program(options, program = {}) | options は既存の出力設定。C では NULL で既定。program は vgm_player_program_options へのポインタで NULL は全項目省略。準備失敗後は登録内容を保って再試行可能。ゲスト初期化は最初の pull または seek の再実行時。実行失敗時は Player を破棄する |
+
+program はゼロ初期化し、C では struct_size を設定する。reserved は0。fields に VGM_PROGRAM_SONG、VGM_PROGRAM_DURATION、VGM_PROGRAM_FADE を必要な分だけ OR し、対応する song、duration_ms、fade_ms を指定する。明示した0も有効。既存の fade_seconds は0にする。選曲変更には別の Player を使う。
+
+program_info の duration_ms と fade_ms は上限適用前の値。duration_source、fade_source は各々 VGM_TIME_EXPLICIT、VGM_TIME_PLAYLIST、VGM_TIME_TAG、VGM_TIME_DEFAULT（180秒、5秒。警告あり）の優先順。VGM_PLAYER_UNBOUNDED では unbounded が真、両方 VGM_TIME_ABSENT で時間指定不可。反復回数は非対応。limit_ticks は最後に適用し、フェードを前倒ししない。総長の有無は position の has_total で確認する。
+
+NSF の NES APU:0 には voice_count、voice、voice_state、voice_control と Voice Peak を使えます。voice の列挙添字と声 ID は一致しない場合があります。N163 は使用声数が変化しても8枠を維持します。状態の時刻は CPU 先読み位置、ピークの区間は引渡し済みの 96 kHz 標本に基づきます。[声別の対応表](player-api.md) を参照してください。
+
+NSF の volume(i) は NES APU:0 で main = effective_main = 1、独立した VRC7・5B では両方とも4です。いずれも main_mode は VGM_VOLUME_DEFAULT です。同期音源の倍率は合成時に適用済みです。nsf_mix() の倍率を出力に重ねて掛けないでください。
+
+KSS の volume(i) は chip(i) に対応し、 raw_modifier と modifier が0、master が1。追加長16の KSSX は PSG、SCC 候補、FMPAC それぞれに 0x1C、0x1D、0x1E の符号付き値 v を main = effective_main = 2^(v/16) として返し、main_mode は VGM_VOLUME_ABSOLUTE。その他は既定の等倍。初期ゲインやトラック操作とは独立する。
+
+## songs 関数表（Player 1.6）
+
+songs(1, 0) は読取専用の vgm_player_song_api_v1 へのポインタを返します。未対応版は NULL です。C では出力と任意の診断の struct_size を設定します。destroy_playlist 以外は vgm_status を返します。短い構造体、未 probe の曲照会、範囲外や矛盾する曲番号は VGM_INVALID_ARGUMENT。未対応形式は VGM_UNSUPPORTED。C++ は PlayerError を送出します。
+
+- catalog(p,out) は vgm_player_catalog、song_at(p,index,out) と song_info(p,id,out) は vgm_player_song を返します。valid_fields の VGM_SONG_* と各 *_source（VGM_TIME_ABSENT、DEFAULT、TAG、EXPLICIT、PLAYLIST）で未設定と明示0を区別します。題名・作者は UTF-8。raw_type は INFO の種別値です。INFO の本編・フェードはミリ秒、0xffffffff は未設定。曲名は Shift_JIS 系または UTF-8 BOM 付きです。
+- parse_playlist(bytes,encoding,out,diagnostic) は VGM_M3U または VGM_M3U8 を受け取り、成功時に独立した一覧を作ります。失敗時の診断は物理行番号（1始まり、全体は0）、行頭バイト位置、静的メッセージです。playlist_count(list,out) と playlist_entry(list,index,out) で件数と vgm_playlist_entry を取得し、has_song で番号の有無を確認します。destroy_playlist(list) で解放します。C++ は Playlist::parse、size、entry と自動解放を使います。
+- resolve(p,list,index,program,out) は有限再生の有効値を返します。外部指定なしなら NULL と0。open_entry(p,options,program,list,index) は KSS・HES・NSF・SPC の選択行を開きます。C++ は resolve(&list,index,program) と open_entry(options,list,index,program)。program の省略は既定設定。題名は外部優先。本編とフェードは個別に明示、外部、内部、既定（180000 / 5000 ms）の順です。無期限再生では時間を適用しません。
+- C の文字列は各所有元（Player または一覧）からの借用で、両者を使う照会ではどちらかを破棄する前にコピーします。open_entry 成功後は一覧を解放できます。C++ の SongInfo と PlaylistEntry は文字列を所有します。

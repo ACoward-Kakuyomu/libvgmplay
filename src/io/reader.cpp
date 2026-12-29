@@ -6,7 +6,7 @@
 #include <zlib.h>
 
 namespace vgm {
-std::vector<uint8_t> unpack(std::span<const uint8_t> input, const Limits& limits) {
+std::vector<uint8_t> unpack(std::span<const uint8_t> input, const Limits& limits, bool allow_s98) {
     size_t budget = limits.memory;
     charge(budget, input.size(), 0);
     if (input.size() > limits.input)
@@ -14,7 +14,7 @@ std::vector<uint8_t> unpack(std::span<const uint8_t> input, const Limits& limits
     constexpr auto magic = 0x206d6756u;
     ByteReader r{input};
     if (r.u16(0) != 0x8b1f) {
-        if (r.u32(0) != magic)
+        if (r.u32(0) != magic && !(allow_s98 && r.u24(0) == 0x383953))
             fail(0, "invalid VGM magic");
         if (input.size() > limits.decoded)
             fail(0, "decoded limit", ErrorCode::overflow);

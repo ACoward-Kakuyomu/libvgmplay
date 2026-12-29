@@ -43,18 +43,216 @@ void quoted_text(std::string_view value) {
     }
     cout << '"';
 }
+void show_warnings(const Player& player, bool json) {
+    for (uint64_t i = 0; i < player.warning_count(); ++i) {
+        auto w = player.warning(i);
+        if (json) {
+            if (i)
+                cout << ',';
+            cout << "{\"offset\":" << w.offset << ",\"message\":";
+            quoted_text(w.message);
+            cout << '}';
+        } else
+            cout << "Warning at " << w.offset << ": " << w.message << '\n';
+    }
+    if (json)
+        cout << "]}\n";
+}
+constexpr const char* sources[]{"absent", "default", "tag", "explicit", "playlist"};
+
+void print_song(const SongInfo& song, bool has_song, bool json) {
+    cout << (json ? ",\"song_id\":" : " song_id=")
+         << (has_song ? std::to_string(song.song_id) : "null");
+    auto field = [&](const char* name, const auto& value, uint32_t source) {
+        if (!json && !source)
+            return;
+        if (json)
+            cout << ",\"" << name << "\":";
+        else
+            cout << ' ' << name << '=';
+        if (!source)
+            cout << "null";
+        else if constexpr (std::integral<std::remove_cvref_t<decltype(value)>>)
+            cout << value;
+        else
+            quoted_text(value);
+        if (json)
+            cout << ",\"" << name << "_source\":\"" << sources[source] << '"';
+        else
+            cout << '(' << sources[source] << ')';
+    };
+    field("title", song.title, song.title_source);
+    field("artist", song.artist, song.artist_source);
+    field("duration_ms", song.duration_ms, song.duration_source);
+    field("fade_ms", song.fade_ms, song.fade_source);
+    field("intro_ms", song.intro_ms, song.intro_source);
+    field("loop_ms", song.loop_ms, song.loop_source);
+    field("repeat_count", song.repeat_count, song.repeat_source);
+    field("raw_type", song.raw_type, song.type_source);
+    cout << (json ? "}" : "\n");
+}
+
+void show_catalog(const Player& player, bool json) {
+    auto c = player.catalog();
+    cout << (json ? "{\"first\":" : "first=") << c.first << (json ? ",\"last\":" : " last=") << c.last
+         << (json ? ",\"initial\":" : " initial=") << c.initial << (json ? ",\"count\":" : " count=")
+         << (c.has_count ? std::to_string(c.count) : "null")
+         << (json ? ",\"list_count\":" : " list_count=") << c.list_count << (json ? ",\"songs\":[" : "\n");
+    for (uint32_t i = 0; i < c.list_count; ++i) {
+        if (json && i)
+            cout << ',';
+        cout << (json ? "{\"index\":" : "index=") << i;
+        print_song(player.song_at(i), true, json);
+    }
+    if (json)
+        cout << "],\"warnings\":[";
+    show_warnings(player, json);
+}
+
+void show_playlist(const Playlist& rows, bool json) {
+    auto count = rows.size();
+    cout << (json ? "{\"list_count\":" : "list_count=") << count << (json ? ",\"entries\":[" : "\n");
+    for (uint32_t i = 0; i < count; ++i) {
+        auto row = rows.entry(i);
+        if (json && i)
+            cout << ',';
+        cout << (json ? "{\"playlist_index\":" : "playlist_index=") << i
+             << (json ? ",\"position\":" : " position=") << i+1 << (json ? ",\"file\":" : " file=");
+        quoted_text(row.file);
+        cout << (json ? ",\"format\":" : " format=");
+        quoted_text(row.format);
+        cout << (json ? ",\"number\":" : " number=");
+        quoted_text(row.number);
+        print_song(row.song, row.has_song, json);
+    }
+    if (json)
+        cout << "]}\n";
+}
+
+uint32_t playlist_encoding(const std::filesystem::path& path) {
+    auto ext = path.extension().u8string();
+    for (auto& ch : ext)
+        if (ch >= 'A' && ch <= 'Z')
+            ch += 'a' - 'A';
+    return ext == u8".m3u" ? VGM_M3U : ext == u8".m3u8" ? VGM_M3U8 : 0;
+}
+
+std::filesystem::path resolve_file(const std::filesystem::path& list, std::string file) {
+    namespace fs = std::filesystem;
+    std::replace(file.begin(), file.end(), '\\', '/');
+    if (file.empty() || file.front() == '/' || file.find(':') != std::string::npos)
+        return {};
+    fs::path relative(std::u8string(file.begin(), file.end()));
+    relative = relative.lexically_normal();
+    if (*relative.begin() == ".." || playlist_encoding(relative))
+        return {};
+    auto root = fs::canonical(fs::absolute(list).parent_path());
+    auto path = fs::weakly_canonical(root / relative);
+    auto local = path.lexically_relative(root);
+    if (local.empty() || local == "." || *local.begin() == ".." || playlist_encoding(path))
+        return {};
+    return path;
+}
+
 void show(const Player& player, bool json) {
     auto m = player.info();
+    auto format = player.format_info();
+    if (format.format != VGM_PLAYER_FORMAT_VGM && format.format != VGM_PLAYER_FORMAT_S98) {
+        const auto p = player.program_info();
+        auto count = p.has_count ? std::to_string(p.count) : (json ? "null" : "unknown");
+        const bool kss = format.format == VGM_PLAYER_FORMAT_KSS;
+        const auto gain = kss ? player.volume(0).effective_main : 1.;
+        if (json)
+            cout << "{\"format\":" << format.format << ",\"version\":" << format.format_version
+                 << ",\"song_count\":" << count << ",\"default_song\":" << uint64_t(p.initial) + 1
+                 << ",\"duration_ms\":" << p.duration_ms << ",\"duration_source\":\"" << sources[p.duration_source]
+                 << "\",\"fade_ms\":" << p.fade_ms << ",\"fade_source\":\"" << sources[p.fade_source]
+                 << "\",\"missing\":" << p.missing << ",\"resources\":[";
+        else
+            cout << (kss ? "KSS" : format.format == VGM_PLAYER_FORMAT_HES ? "HES v0" :
+                     format.format == VGM_PLAYER_FORMAT_NSF ? "NSF v1" :
+                     format.format == VGM_PLAYER_FORMAT_PSF1 ? "PSF1" :
+                     format.format == VGM_PLAYER_FORMAT_SPC ? "SPC v0.30" : "Program " + std::to_string(format.format) + " v" +
+                                      std::to_string(format.format_version)) << ", songs " << count
+                 << ", default " << uint64_t(p.initial) + 1 << "\nduration " << p.duration_ms << " ms ("
+                 << sources[p.duration_source] << "), fade " << p.fade_ms << " ms (" << sources[p.fade_source]
+                 << ")\nmissing " << p.missing << '\n';
+        for (uint32_t i = 0; i < p.resources; ++i) {
+            auto resource = player.resource_name(i);
+            if (json)
+                cout << (i ? ",{" : "{") << "\"name\":";
+            quoted_text(resource.name);
+            if (json)
+                cout << ",\"supplied\":" << (resource.supplied ? "true" : "false") << "}";
+            else
+                cout << (resource.supplied ? " supplied\n" : " missing\n");
+        }
+        if (json)
+            cout << "]";
+        if (format.format == VGM_PLAYER_FORMAT_PSF1)
+            cout << (json ? ",\"device\":\"SPU\",\"volume\":" : "SPU #0, volume ")
+                 << std::setprecision(17) << player.volume(0).effective_main << (json ? "" : "\n");
+        if (format.format == VGM_PLAYER_FORMAT_SPC)
+            cout << (json ? ",\"device\":\"S-DSP\"" : "S-DSP #0, 32000 Hz stereo\n");
+        if (kss) {
+            cout << (json ? ",\"psg_gain\":" : "PSG gain ") << std::setprecision(17) << gain;
+            for (uint64_t i = 1; i < m.chip_count; ++i) {
+                if (player.chip(i).key.chip == VGM_CHIP_SCC)
+                    cout << (json ? ",\"scc_candidate\":true,\"scc_gain\":" : ", SCC candidate gain ")
+                         << player.volume(i).effective_main;
+                else if (player.chip(i).key.chip == VGM_CHIP_YM2413)
+                    cout << (json ? ",\"fmpac_gain\":" : ", FMPAC gain ") << player.volume(i).effective_main;
+            }
+        }
+        if (format.format == VGM_PLAYER_FORMAT_NSF) {
+            const auto mix = player.nsf_mix();
+            constexpr const char* names[]{"VRC6","VRC7","FDS","MMC5","N163","5B"};
+            if (json)
+                cout << ",\"nsf_mix\":{\"declared_mask\":" << mix.declared_mask
+                     << ",\"synchronous_mask\":" << mix.synchronous_mask
+                     << ",\"apu_gain\":" << mix.apu_gain << ",\"expansion_gain\":{";
+            else
+                cout << "NSF expansions: " << mix.declared_mask << " (declared)\n"
+                     << "Base gains (not measured): APU x" << mix.apu_gain << '\n';
+            bool first = true;
+            for (unsigned i=0; i<6; ++i) {
+                if (!(mix.declared_mask & (1u<<i)))
+                    continue;
+                if (json)
+                    cout << (first ? "\"" : ",\"") << names[i] << "\":";
+                else
+                    cout << "  " << names[i] << ((mix.synchronous_mask & (1u<<i)) ?
+                            " (APU mix)" : " (separate track)") << " x";
+                cout << std::setprecision(17) << mix.expansion_gain[i];
+                if (!json)
+                    cout << '\n';
+                first = false;
+            }
+            if (json)
+                cout << "}}";
+        }
+        if (json)
+            cout << ",\"warnings\":[";
+        else if (kss)
+            cout << '\n';
+        show_warnings(player, json);
+        return;
+    }
     // Resolve all gains before writing JSON so a bad volume cannot truncate the report.
     std::vector<vgm_player_volume> volumes;
     for (uint64_t i = 0; i < m.chip_count; ++i)
         volumes.push_back(player.volume(i));
     constexpr const char* modes[]{"default", "absolute", "relative", "absolute+relative"};
-    if (json)
-        cout << "{\"playable\":false,\"version\":\"";
-    else
-        cout << "VGM ";
-    cout << std::hex << (m.version >> 8) << '.' << ((m.version >> 4) & 15) << (m.version & 15) << std::dec;
+    if (format.format == VGM_PLAYER_FORMAT_S98)
+        cout << (json ? "{\"playable\":false,\"format\":\"S98\",\"version\":\"" : "S98 v")
+             << format.format_version;
+    else {
+        if (json)
+            cout << "{\"playable\":false,\"version\":\"";
+        else
+            cout << "VGM ";
+        cout << std::hex << (m.version >> 8) << '.' << ((m.version >> 4) & 15) << (m.version & 15) << std::dec;
+    }
     if (json)
         cout << "\",\"ticks\":" << m.ticks << ",\"declared_ticks\":" << m.declared_ticks
              << ",\"loop_ticks\":" << m.loop_ticks << ",\"declared_loop_ticks\":" << m.declared_loop
@@ -134,19 +332,7 @@ void show(const Player& player, bool json) {
         cout << "],\"unsupported\":[";
     if (json)
         cout << "],\"warnings\":[";
-    for (uint64_t i = 0; i < player.warning_count(); ++i) {
-        auto w = player.warning(i);
-        if (json) {
-            if (i)
-                cout << ',';
-            cout << "{\"offset\":" << w.offset << ",\"message\":";
-            quoted_text(w.message);
-            cout << '}';
-        } else
-            cout << "Warning at " << w.offset << ": " << w.message << '\n';
-    }
-    if (json)
-        cout << "]}\n";
+    show_warnings(player, json);
 }
 std::optional<unsigned> chip_id(std::string_view text) {
     auto lower = [](char c) { return c >= 'A' && c <= 'Z' ? c + 32 : int(c); };
@@ -168,10 +354,28 @@ bool number(std::string_view arg, double& out) {
     input.imbue(std::locale::classic());
     return (input >> std::noskipws >> out) && input.eof() && std::isfinite(out);
 }
+bool milliseconds(std::string_view text, uint64_t& out) {
+    auto dot = text.find('.');
+    uint64_t seconds{};
+    if (!number(text.substr(0, dot), seconds))
+        return false;
+    uint32_t fraction{};
+    if (dot != text.npos) {
+        auto digits = text.substr(dot + 1);
+        if (digits.empty() || digits.size() > 3 || !number(digits, fraction))
+            return false;
+        if (digits.size() < 3)
+            fraction *= digits.size() == 1 ? 100 : 10;
+    }
+    if (seconds > (UINT64_MAX - fraction) / 1000)
+        return false;
+    out = seconds * 1000 + fraction;
+    return true;
+}
 int fail(vgm_player_diagnostic d) {
     std::cerr << d.message;
     if (d.has_chip)
-        std::cerr << " " << names[d.key.chip] << ":" << d.key.instance;
+        std::cerr << " " << (d.key.chip == VGM_PLAYER_S_DSP ? "S-DSP" : d.key.chip == VGM_PLAYER_SPU ? "SPU" : names[d.key.chip]) << ":" << d.key.instance;
     if (d.has_source)
         std::cerr << " at " << d.offset;
     std::cerr << '\n';
@@ -213,7 +417,7 @@ int main(int argc, char** argv) try {
     auto usage = [] {
         std::cerr
             << "usage: vgmplay --version\n"
-               "       vgmplay info <file> [--json] [--strict]\n"
+               "       vgmplay info <file> [--songs] [--json] [--strict]\n"
                "  Compatibility mode is the default. Use --strict for strict mode.\n"
                "  cores [--chip name] [--json] [--plugin absolute-path]\n"
                "  plugin inspect <trusted-absolute-path> [--json] (executes native code)\n"
@@ -223,10 +427,10 @@ int main(int argc, char** argv) try {
                "  render <file> -o <wav> [--rate hz] [--format s16|f32] [--loops count|infinite]\n"
                "    [--strict] [--limit seconds] [--fade seconds] [--core chip[:instance]=id] [--plugin "
                "absolute-path]\n"
-               "    [--custom-opll-melody file | --custom-vrc7-melody file]\n"
                "    [--opll-bank file]\n"
                "    [--opll-rhythm file] [--opll-melody file] [--vrc7-melody file] [--opna-rhythm file] [--opna-crc32 hex]\n"
                "    [--opl4-rom file] [--opl4-crc32 hex]\n"
+               "    [--song N] [--duration seconds] [--resource name file] (program inputs only)\n"
                "    [--volume factor] (linear gain, default 1, 0 mutes)\n";
         return 1;
     };
@@ -253,10 +457,14 @@ int main(int argc, char** argv) try {
     if ((!info && !render && !cores && !inspect) || ((info || render) && argc < 3) ||
         (inspect && (argc < 4 || std::string_view(argv[2]) != "inspect")))
         return usage();
-    bool json = false, volume_set = false;
+    bool songs = false, json = false, volume_set = false;
     Player player;
     uint32_t mode = VGM_PLAYER_COMPAT;
     auto options = player.options();
+    vgm_player_program_options selection{};
+    bool program = false;
+    std::optional<std::string_view> fade;
+    std::vector<std::pair<std::string_view, std::filesystem::path>> resources;
     uint32_t format = VGM_PLAYER_S16;
     std::optional<unsigned> filter;
     uint32_t custom = VGM_PLAYER_NO_BANK;
@@ -267,6 +475,10 @@ int main(int argc, char** argv) try {
         plugins.emplace_back(argv[3]);
     for (int i = cores ? 2 : inspect ? 4 : 3; i < argc; i++) {
         std::string_view arg = argv[i];
+        if (arg == "--songs" && info) {
+            songs = true;
+            continue;
+        }
         if (arg == "--json" && !render) {
             json = true;
             continue;
@@ -284,8 +496,20 @@ int main(int argc, char** argv) try {
             filter = chip_id(v);
             if (!filter)
                 return usage();
-        } else if (!render)
+        } else if ((info || render) && arg == "--resource" && !v.empty() && i + 1 < argc)
+            resources.emplace_back(v, argv[++i]);
+        else if (!render)
             return usage();
+        else if (arg == "--song" && !(selection.fields & VGM_PROGRAM_SONG)) {
+            if (!number(v, selection.song) || !selection.song)
+                return usage();
+            --selection.song;
+            selection.fields |= VGM_PROGRAM_SONG;
+        } else if (arg == "--duration" && !(selection.fields & VGM_PROGRAM_DURATION)) {
+            if (!milliseconds(v, selection.duration_ms))
+                return usage();
+            selection.fields |= VGM_PROGRAM_DURATION;
+        }
         else if ((arg == "--custom-opll-melody" || arg == "--custom-vrc7-melody") &&
                  !v.empty() && melody.empty() && vrc7_melody.empty()) {
             custom = arg == "--custom-opll-melody" ? VGM_PLAYER_YM2413 : VGM_PLAYER_VRC7;
@@ -328,6 +552,7 @@ int main(int argc, char** argv) try {
                 return usage();
             volume_set = true;
         } else if (arg == "--fade") {
+            fade = v;
             if (!number(v, options.fade_seconds))
                 return usage();
         } else if (arg == "--limit") {
@@ -402,21 +627,96 @@ int main(int argc, char** argv) try {
         return error(d.status == VGM_UNSUPPORTED ? 3 :
                      d.status == VGM_INVALID_ARGUMENT || d.status == VGM_OVERFLOW ? 2 : 4, d.message);
     }
-    std::ifstream in(argv[2], std::ios::binary | std::ios::ate);
-    if (!in)
-        return error(4, "cannot open input");
-    std::streamoff n = in.tellg();
-    if (n < 0)
-        return error(4, "cannot measure input");
-    if (uint64_t(n) > player.limits().input)
-        return error(2, "input limit");
-    std::vector<uint8_t> data(static_cast<size_t>(n));
-    if (!in.seekg(0).read(reinterpret_cast<char*>(data.data()), n))
-        return error(4, "cannot read input");
+    std::filesystem::path input(argv[2]);
+    std::optional<Playlist> rows;
+    uint32_t expected_format{};
+    uint32_t index = 0;
     try {
+        std::vector<uint8_t> data;
+        auto read_input = [&](uint64_t limit) {
+            std::ifstream in(input, std::ios::binary | std::ios::ate);
+            if (!in)
+                return error(4, "cannot open input");
+            std::streamoff n = in.tellg();
+            if (n < 0)
+                return error(4, "cannot measure input");
+            if (uint64_t(n) > limit)
+                return error(2, "input limit");
+            data.resize(size_t(n));
+            if (!in.seekg(0).read(reinterpret_cast<char*>(data.data()), n))
+                return error(4, "cannot read input");
+            return 0;
+        };
+        if (auto encoding = playlist_encoding(input)) {
+            if (auto rc = read_input(4 * 1024 * 1024))
+                return rc;
+            rows.emplace(Playlist::parse(data, encoding));
+            if (info) {
+                if (!resources.empty())
+                    return usage();
+                show_playlist(*rows, json);
+                return 0;
+            }
+            if (!(selection.fields & VGM_PROGRAM_SONG))
+                return error(2, "playlist requires --song");
+            index = selection.song;
+            if (index >= rows->size())
+                return error(2, "playlist position out of range");
+            selection.fields &= ~uint32_t(VGM_PROGRAM_SONG);
+            selection.song = 0;
+            auto row = rows->entry(index);
+            if (row.format == "KSS")
+                expected_format = VGM_PLAYER_FORMAT_KSS;
+            else if (row.format == "HES")
+                expected_format = VGM_PLAYER_FORMAT_HES;
+            else if (row.format == "NSF")
+                expected_format = VGM_PLAYER_FORMAT_NSF;
+            else if (row.format == "SPC")
+                expected_format = VGM_PLAYER_FORMAT_SPC;
+            else if (row.format == "PSF")
+                expected_format = VGM_PLAYER_FORMAT_PSF1;
+            else
+                return error(3, "playlist selection supports KSS, HES, NSF, SPC and PSF only");
+            input = resolve_file(input, row.file);
+            if (input.empty())
+                return error(2, "expected relative file under playlist directory");
+            std::cerr << "playlist position " << index+1 << ", number "
+                      << (row.has_song ? row.number : "initial") << '\n';
+        }
+        if (auto rc = read_input(player.limits().input))
+            return rc;
         player.probe(data, mode);
+        const auto kind = player.format_info().format;
+        if (rows && kind != expected_format)
+            return error(2, "playlist format does not match input");
+        program = kind != VGM_PLAYER_FORMAT_VGM && kind != VGM_PLAYER_FORMAT_S98;
+        if (!program && (selection.fields || !resources.empty()))
+            return error(2, "program options require program input");
+        if (program && fade) {
+            if (!milliseconds(*fade, selection.fade_ms))
+                return usage();
+            selection.fields |= VGM_PROGRAM_FADE;
+            options.fade_seconds = 0;
+        }
+        auto remaining = player.limits().input - data.size();
+        for (const auto& [name, path] : resources) {
+            std::ifstream file(path, std::ios::binary | std::ios::ate);
+            const std::streamoff size = file.tellg();
+            if (size < 0)
+                return error(4, "cannot measure resource");
+            if (uint64_t(size) > remaining)
+                return error(2, "resource input limit");
+            remaining -= uint64_t(size);
+            std::vector<uint8_t> bytes(static_cast<size_t>(size));
+            if (!file.seekg(0).read(reinterpret_cast<char*>(bytes.data()), size))
+                return error(4, "cannot read resource");
+            player.add_resource(name, bytes);
+        }
         if (info) {
-            show(player, json);
+            if (songs)
+                show_catalog(player, json);
+            else
+                show(player, json);
             return 0;
         }
     } catch (const PlayerError& e) {
@@ -430,9 +730,12 @@ int main(int argc, char** argv) try {
         std::cerr << w.message << " at " << w.offset << '\n';
     }
     const auto fm = player.required_bank();
+    const bool vrc7 = fm == VGM_PLAYER_VRC7;
+    if (program && ((!vrc7_melody.empty() && !vrc7) || (!melody.empty() && fm != VGM_PLAYER_YM2413)))
+        return error(2, vrc7 ? "program melody requires VRC7 and a VRC7 option"
+                             : "program melody requires YM2413 and an OPLL option");
     if (custom && custom != fm)
         return error(2, "custom melody does not match the requested chip");
-    const bool vrc7 = fm == VGM_PLAYER_VRC7;
     std::vector<uint8_t> bytes, rom_bytes;
     auto& bank_path = vrc7 ? vrc7_melody : melody;
     if (!combined.empty()) {
@@ -442,8 +745,11 @@ int main(int argc, char** argv) try {
         if (!bank)
             return error(4, "cannot open YM2413 bank");
         bytes.resize(144);
-        if (!bank.read(reinterpret_cast<char*>(bytes.data()), 144) ||
-            bank.peek() != std::char_traits<char>::eof() || bank.bad())
+        const bool exact_size = bank.read(reinterpret_cast<char*>(bytes.data()), 144) &&
+                                bank.peek() == std::char_traits<char>::eof();
+        if (bank.bad())
+            return error(4, "cannot read YM2413 bank");
+        if (!exact_size)
             return error(2, "expected 144-byte YM2413 bank");
         options.opll_bank = {bytes.data(), bytes.size()};
     } else if (fm != VGM_PLAYER_NO_BANK && !bank_path.empty()) {
@@ -453,12 +759,14 @@ int main(int argc, char** argv) try {
         if (size != 120 || !bank.seekg(0).read(reinterpret_cast<char*>(bytes.data()), 120)) {
             std::cerr << "missing or invalid " << (vrc7 ? "VRC7" : "YM2413") << " melody file " << bank_path
                       << " (expected 120 bytes; specify "
-                      << (vrc7 ? "--vrc7-melody or --custom-vrc7-melody" : "--opll-melody or --custom-opll-melody")
+                      << (vrc7 ? "--vrc7-melody" : "--opll-melody")
                       << ")\n";
             return size >= 0 && size != 120 ? 2 : 4;
         }
-        auto& melody_data = vrc7 ? options.vrc7_melody : options.opll_melody;
-        melody_data = vgm_player_bytes{bytes.data(), bytes.size()};
+        if (vrc7)
+            set_vrc7_melody(options, bytes);
+        else
+            set_opll_melody(options, bytes);
     }
     uint8_t drum_bytes[24]{};
     if (!drums.empty()) {
@@ -505,7 +813,7 @@ int main(int argc, char** argv) try {
         if (!rom.seekg(0).read(reinterpret_cast<char*>(rom_bytes.data()), 8192))
             return error(4, "cannot read OPNA rhythm ROM");
     }
-    if (options.loop_mode == VGM_PLAYER_UNBOUNDED && !options.limit_ticks) {
+    if (options.loop_mode == VGM_PLAYER_UNBOUNDED && !options.limit_ticks && !(program && play)) {
         std::cerr << "invalid output rate, fade or unbounded loop\n";
         return 2;
     }
@@ -514,8 +822,14 @@ int main(int argc, char** argv) try {
             fail(player.warning(reported++));
     };
     try {
-        options.melody_mode = custom ? 1 : 0;
-        if (opl4_bytes.empty())
+        if (program) {
+            if (!opl4_bytes.empty())
+                return usage();
+            if (rows)
+                player.open_entry(options, *rows, index, selection);
+            else
+                player.open_program(options, selection);
+        } else if (opl4_bytes.empty())
             player.open(options);
         else
             player.open(options, opl4_bytes, opl4_crc);
@@ -547,11 +861,14 @@ int main(int argc, char** argv) try {
         return error(4, "output would overwrite OPL4 ROM");
     if (!rhythm.empty() && std::filesystem::equivalent(rhythm, output, ec))
         return error(4, "output would overwrite OPNA rhythm ROM");
-    if (std::filesystem::equivalent(argv[2], output, ec))
+    if (std::filesystem::equivalent(argv[2], output, ec) || (rows && std::filesystem::equivalent(input, output, ec)))
         return error(4, "output would overwrite input");
     for (auto& path : plugins)
         if (std::filesystem::equivalent(path, output, ec))
             return error(4, "output would overwrite plugin");
+    for (const auto& resource : resources)
+        if (std::filesystem::equivalent(resource.second, output, ec))
+            return error(4, "output would overwrite resource");
     std::ofstream wav(output, std::ios::binary);
     if (!wav)
         return error(4, "cannot open WAV");

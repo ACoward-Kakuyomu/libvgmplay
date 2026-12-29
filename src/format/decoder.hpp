@@ -2,7 +2,11 @@
 #pragma once
 #include "io/reader.hpp"
 #include <vgm/plugin_api.h>
+#include <string_view>
 namespace vgm {
+bool decode_text(std::string_view bytes, bool utf8, std::string& out);
+bool valid_utf8(std::string_view bytes);
+void append_utf8(std::string& field, uint32_t cp);
 inline uint64_t register_caps(ChipId chip, uint32_t address) {
     if ((chip == ChipId::okim6258 || chip == ChipId::okim6295) && address >= 8 && address <= 12)
         return VGM_CAP_RUNTIME_CLOCK;
@@ -50,6 +54,8 @@ struct Decoder {
     }
     ChipRequirement& require(ChipKey key, uint64_t caps, size_t at);
     void header();
+    void s98();
+    void s98_tags();
     void extra(size_t p);
     void gd3(size_t p);
     void commands();

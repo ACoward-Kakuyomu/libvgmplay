@@ -84,8 +84,8 @@ clock/16（bit 3 ありは clock/2）の各境界で1回進め、左右の整数
 
 標準 YM2413 の第一コアは `emu2413`、第二は `ymfm.opll`。両者とも 共有音色を使用する。REG port 0、clock/72 で旋律とリズムを
 加算し32768で除した mono。左右はホストで同じ値にする。
-両標準コアは VGM_CAP_ROM を宣言する。既知旋律を明示した場合は create と各 reset の後、レジスタ書込みや時刻進行の前に write_memory で `ym2413-melody.bin` を1回転送する。region_kind は VGM_REGION_ROM、region_id・flags・address は0、image_size と byte_count は120、CRC32 は 0x24F644DD。部分転送や二重転送は不可。コアがコピーし、明示供給されたリズム24バイトと組み合わせる。ホストは同じ ID と能力の動的版にも転送する。他の ID にこの契約は適用しない。既知旋律は CC BY-SA。Player の内蔵音色は MIT で、下記の任意拡張で転送する。
-VRC7（VGM_VARIANT_VRC7、1）は emu2413 のみ。既知旋律の場合は同じ転送契約で `vrc7-melody.bin`（CRC32 0x939C2E88）を用い、FM 6声だけを出力する。リズムと第7〜9声の書込みは無効。既知旋律は同梱しない。外部素材の利用条件は [配布条件](distribution.md) を参照。
+両標準コアは VGM_CAP_ROM を宣言する。Player のモード0で既知旋律を明示した場合は create と各 reset の後、レジスタ書込みや時刻進行の前に write_memory で `ym2413-melody.bin` を1回転送する。region_kind は VGM_REGION_ROM、region_id・flags・address は0、image_size と byte_count は120、CRC32 は 0x24F644DD。部分転送や二重転送は不可。コアがコピーし、明示供給されたリズム24バイトと組み合わせる。ホストは同じ ID と能力の動的版にも転送する。他の ID にこの契約は適用しない。既知旋律は CC BY-SA。Player の内蔵音色は MIT で、下記の任意拡張で転送する。
+VRC7（VGM_VARIANT_VRC7、1）は emu2413 のみ。Player のモード0で既知旋律を指定した場合は同じ転送契約で `vrc7-melody.bin`（CRC32 0x939C2E88）を用い、FM 6声だけを出力する。リズムと第7〜9声の書込みは無効。既知旋律は同梱しない。外部素材の利用条件は [配布条件](distribution.md) を参照。
 
 `ymfm.opn2` は標準 YM2612、PORT 0/1、clock/144、stereo。直接 DAC と
 サンプル境界のタイマを扱う。reset は DAC ラッチも含めて再構築する。
@@ -146,6 +146,10 @@ query_extension(instance, VGM_EXT_VOICE, 1, 0, &table) が VGM_OK の場合に�
 - VGM_VOICE_INFO_STATE には state が必要。出力構造体は呼出前に struct_size を設定する。time と kind は常時有効。valid_fields の ACTIVE と KEY_ON はそれぞれゲート状態とキー指示を0か1で示す。FREQUENCY は非負有限の基準 Hz、PAN は bit 0 が左、bit 1 が右。INSTRUMENT は音色番号、POSITION と LEVEL の単位は[対応表](player-api.md) に従う。未提供の値を推定しない。呼出しはインスタンスを進めず、副作用を伴うレジスタ読取りを行わない。
 - この拡張の欠落や不適合だけで通常再生の候補から除外しない。能力がなければ VGM_UNSUPPORTED。範囲外の index・voice_id、NULL、容量不足は VGM_INVALID_ARGUMENT。所有権、非再入、例外禁止は再生 API と共通。
 
+emu2149、mame.scc、mame.huc6280 は実装版 1.3.0 から各声の消音に対応する。状態とピークの ID は共通。消音は発振後、声別ピーク測定と加算の前に行う。共有する包絡線・ノイズ・波形・変調は維持する。外部実装では各声の能力を個別に確認する。
+
+NSF の同期 NES APU:0 は Player が同じ操作を提供する内部トラックであり、プラグインとして列挙されない。同期拡張の宣言により声 ID に欠番が生じる。VRC7 と 5B は通常の別トラック。[Player の対応表](player-api.md) に測定位置と ID を示す。
+
 ## VGM_EXT_PCM_VOICE 1.0
 
 周期性・信頼度・補正の保存はこの拡張の責務に含めない。完全な素材を取得できるとき、[Player](player-reference.md) が明示要求で推定する。コアは速度や推定値を Voice の基準周波数として報告しない。
@@ -158,7 +162,7 @@ query_extension(instance, VGM_EXT_VOICE, 1, 0, &table) が VGM_OK の場合に�
 
 ## ABI 1.0 のレイアウト
 
-Windows x64、Linux x64、macOS ARM64 の既定アラインメント。値はバイト単位。各フィールドはヘッダの宣言順。vgm_status は符号付き32ビット、関数ポインタと不透明な vgm_instance へのポインタは8バイト。Plugin ABI と任意の Voice・OPLL・PCM Voice（1.1.0-rc.1 で追加）・Voice Peak（1.1.0-rc.2 で追加）拡張は、それぞれ同一 major 内で既存の配置と意味を維持する。対応機種、観測精度、消音位置は保証対象外。
+Windows x64、Linux x64、macOS ARM64 の既定アラインメント。値はバイト単位。各フィールドはヘッダの宣言順。vgm_status は符号付き32ビット、関数ポインタと不透明な vgm_instance へのポインタは8バイト。Plugin ABI と任意の Voice・OPLL・PCM Voice・Voice Peak 拡張は、それぞれ同一 major 内で既存の配置と意味を維持する。PCM Voice と Voice Peak は製品版 1.1.0 で追加した。対応機種、観測精度、消音位置は保証対象外。
 
 | 型 | サイズ | 整列 | オフセット |
 |---|---:|---:|---|
@@ -220,7 +224,7 @@ standard、FC クロック、REG8 | ROM | STEREO | TIMING_SAMPLE。44 aa dd の 
 
 ## 任意の旋律拡張 1.0
 
-Plugin ABI 1.0 のテーブル長は変わらない。上記の write_memory は標準表用。内蔵旋律または任意旋律の転送には query_extension(instance, VGM_EXT_OPLL_MELODY, 1, 0, &table) を使用する。非対応なら VGM_UNSUPPORTED。成功時の vgm_opll_melody_api_v1 はプラグイン所有、インスタンスの生存中有効。major 1、reserved 0、1.0 の全長以上と load 非 NULL を要求する。create・reset の直後、通常の転送と排他的に load(instance, bytes, 120) を1回呼ぶ。データは呼出中のみ借用しコアがコピーする。音色番号1〜15の順に各8バイト。既知の他機種用表を拒否する。コアの license_spdx に外部音色は含めない。
+Plugin ABI 1.0 のテーブル長は変わらない。上記の write_memory は標準表用。CLI の明示旋律は既知表も含めて任意旋律として扱う。内蔵旋律または任意旋律の転送には query_extension(instance, VGM_EXT_OPLL_MELODY, 1, 0, &table) を使用する。非対応なら VGM_UNSUPPORTED。成功時の vgm_opll_melody_api_v1 はプラグイン所有、インスタンスの生存中有効。major 1、reserved 0、1.0 の全長以上と load 非 NULL を要求する。create・reset の直後、通常の転送と排他的に load(instance, bytes, 120) を1回呼ぶ。データは呼出中のみ借用しコアがコピーする。音色番号1〜15の順に各8バイト。既知の他機種用表を拒否する。コアの license_spdx に外部音色は含めない。
 
 YM2413 のリズムには query_extension(instance, VGM_EXT_OPLL_RHYTHM, 1, 0, &table)（ID 3）を使う。vgm_opll_rhythm_api_v1 の版・寿命・検証は旋律と同じ。create / reset 後、旋律の転送前に load(instance, bytes, 24) を一度だけ呼ぶ。BD、HH/SD、TOM/CYM の順に各8バイト。部分転送・再設定は不可。reset で消去し、seek で再供給する。未供給で 0x0E bit 5 を立てると両組込みコアは VGM_UNSUPPORTED を返す。VRC7 にリズムは送らない。Player は有効なリズム拡張にだけ内蔵リズムを送る。拡張なしでも既知旋律の ROM 転送は可能。明示指定時に拡張がなければ失敗する。
 

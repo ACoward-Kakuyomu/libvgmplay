@@ -5,8 +5,21 @@
 #include <span>
 #include <stdexcept>
 #include <utility>
+#include <string_view>
+#include <string>
 
 namespace vgm {
+// Borrow one 120-byte bank until open, open_program or open_entry returns.
+inline void set_opll_melody(vgm_player_options& options, std::span<const uint8_t> bytes) {
+    options.opll_melody = {bytes.data(), bytes.size()};
+    options.melody_mode = VGM_PLAYER_MELODY_CUSTOM;
+}
+inline void set_vrc7_melody(vgm_player_options& options, std::span<const uint8_t> bytes) {
+    options.vrc7_melody = {bytes.data(), bytes.size()};
+    options.melody_mode = VGM_PLAYER_MELODY_CUSTOM;
+}
+
+
 class PlayerError : public std::runtime_error {
     vgm_player_diagnostic detail_;
   public:
@@ -18,6 +31,90 @@ class PlayerError : public std::runtime_error {
         auto d = detail_;
         d.message = what();
         return d;
+    }
+};
+
+struct SongInfo {
+    uint32_t song_id;
+    uint64_t valid_fields;
+    std::string title, artist;
+    uint64_t duration_ms, fade_ms, intro_ms, loop_ms;
+    uint32_t repeat_count, raw_type;
+    uint32_t title_source, artist_source, duration_source, fade_source;
+    uint32_t intro_source, loop_source, repeat_source, type_source;
+
+    explicit SongInfo(const vgm_player_song& s)
+        : song_id(s.song_id), valid_fields(s.valid_fields), title(text(s.title)), artist(text(s.artist)),
+          duration_ms(s.duration_ms), fade_ms(s.fade_ms), intro_ms(s.intro_ms), loop_ms(s.loop_ms),
+          repeat_count(s.repeat_count), raw_type(s.raw_type), title_source(s.title_source),
+          artist_source(s.artist_source), duration_source(s.duration_source), fade_source(s.fade_source),
+          intro_source(s.intro_source), loop_source(s.loop_source), repeat_source(s.repeat_source),
+          type_source(s.type_source) {}
+  private:
+    friend class Playlist;
+    static std::string text(vgm_player_bytes b) {
+        return b.size ? std::string(reinterpret_cast<const char*>(b.data), size_t(b.size)) : std::string{};
+    }
+};
+
+struct PlaylistEntry {
+    std::string file, format, number;
+    bool has_song;
+    SongInfo song;
+};
+
+class Playlist {
+    friend class Player;
+    const vgm_player_song_api_v1* api_;
+    vgm_playlist* handle_{};
+    explicit Playlist(const vgm_player_song_api_v1* api) : api_(api) {}
+    static const vgm_player_song_api_v1* table(const vgm_player_api_v1* player) {
+        auto* a = player && player->struct_size >= sizeof(*player) && player->songs ? player->songs(1,0) : nullptr;
+        if (!a || a->major != 1 || a->struct_size < sizeof(*a))
+            throw std::runtime_error("incompatible song API");
+        return a;
+    }
+  public:
+    Playlist(const Playlist&) = delete;
+    Playlist& operator=(const Playlist&) = delete;
+    Playlist(Playlist&& other) noexcept : api_(other.api_), handle_(std::exchange(other.handle_,nullptr)) {}
+    ~Playlist() { api_->destroy_playlist(handle_); }
+
+    static Playlist parse(std::span<const uint8_t> bytes, uint32_t encoding) {
+        Playlist list(table(vgm_get_player_api(VGM_PLAYER_MAJOR,VGM_PLAYER_MINOR)));
+        vgm_playlist_diagnostic d{};
+        d.struct_size=sizeof(d);
+        auto rc=list.api_->parse_playlist({bytes.data(),bytes.size()},encoding,&list.handle_,&d);
+        if (rc != VGM_OK) {
+            vgm_player_diagnostic error{};
+            error.struct_size=sizeof(error);
+            error.status=rc;
+            error.has_source=1;
+            error.offset=d.offset;
+            auto message="playlist line " + std::to_string(d.line) + ": " + (d.message ? d.message : "parse error");
+            error.message=message.c_str();
+            throw PlayerError(error);
+        }
+        return list;
+    }
+    uint32_t size() const {
+        uint32_t n{};
+        if (api_->playlist_count(handle_,&n)!=VGM_OK)
+            throw std::logic_error("invalid playlist");
+        return n;
+    }
+    PlaylistEntry entry(uint32_t index) const {
+        vgm_playlist_entry e{};
+        e.struct_size=sizeof(e);
+        if (auto rc=api_->playlist_entry(handle_,index,&e); rc!=VGM_OK) {
+            vgm_player_diagnostic d{};
+            d.struct_size=sizeof(d);
+            d.status=rc;
+            d.message="playlist index out of range";
+            throw PlayerError(d);
+        }
+        return {SongInfo::text(e.file),SongInfo::text(e.format),SongInfo::text(e.number),
+                e.has_song!=0,SongInfo(e.song)};
     }
 };
 
@@ -76,6 +173,7 @@ class Player {
         check(api_->probe(handle_, {bytes.data(), bytes.size()}, mode, limits));
     }
     auto info() const { return get<vgm_player_info>(api_->info); }
+    auto format_info() const { return get<vgm_player_format_info>(api_->format_info); }
     auto chip(uint64_t i) const { return get<vgm_player_chip>(api_->chip, i); }
     auto volume(uint64_t i) const { return get<vgm_player_volume>(api_->volume, i); }
     void choose(vgm_player_key key, const char* id, bool config = false) {
@@ -86,6 +184,30 @@ class Player {
         uint32_t bank{};
         check(api_->required_bank(handle_, &bank));
         return bank;
+    }
+    auto catalog() const { return get<vgm_player_catalog>(song_api()->catalog); }
+    SongInfo song_info(uint32_t id) const { return SongInfo(get<vgm_player_song>(song_api()->song_info,id)); }
+    SongInfo song_at(uint32_t index) const { return SongInfo(get<vgm_player_song>(song_api()->song_at,index)); }
+    SongInfo resolve(const Playlist* list = nullptr, uint32_t index = 0,
+                     vgm_player_program_options program = {}) const {
+        program.struct_size = sizeof(program);
+        return SongInfo(get<vgm_player_song>(song_api()->resolve, list ? list->handle_ : nullptr, index, &program));
+    }
+    void open_entry(const vgm_player_options& options, const Playlist& list, uint32_t index,
+                    vgm_player_program_options program = {}) {
+        program.struct_size = sizeof(program);
+        check(song_api()->open_entry(handle_, &options, &program, list.handle_, index));
+    }
+    auto nsf_mix() const { return get<vgm_player_nsf_mix>(api_->nsf_mix); }
+    auto program_info() const { return get<vgm_player_program_info>(api_->program_info); }
+    auto resource_name(uint32_t index) const { return get<vgm_player_resource>(api_->resource_name, index); }
+    void add_resource(std::string_view name, std::span<const uint8_t> bytes) {
+        check(api_->add_resource(handle_, {reinterpret_cast<const uint8_t*>(name.data()), name.size()},
+                                 {bytes.data(), bytes.size()}));
+    }
+    void open_program(const vgm_player_options& options, vgm_player_program_options program = {}) {
+        program.struct_size = sizeof(program);
+        check(api_->open_program(handle_, &options, &program));
     }
     void open() { check(api_->open(handle_, nullptr)); }
     void open(const vgm_player_options& o) { check(api_->open(handle_, &o)); }
@@ -133,6 +255,9 @@ class Player {
         return get<vgm_player_voice>(api_->voice, key, index);
     }
   private:
+    const vgm_player_song_api_v1* song_api() const {
+        return Playlist::table(api_);
+    }
     const vgm_player_peak_api_v1* peak_api() const {
         auto* a = api_->peaks ? api_->peaks(1, 0) : nullptr;
         if (!a || a->struct_size < sizeof(*a) || a->major != 1 || a->minor || a->reserved ||

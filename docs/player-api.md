@@ -1,4 +1,4 @@
-# Player API 1.4
+# Player API 1.6
 
 [English](player-api.en.md)
 
@@ -6,9 +6,36 @@
 
 製品 1.0.0 から同じ major の C ABI を後方互換に保つ。対象は同じ OS・CPU・呼出規約での `vgm_get_player_api` と共有型を含む公開契約。C++20 ラッパーはソース互換を基本とする。開発版から移行する場合は正式版のヘッダーとライブラリを揃えて再ビルドする。
 
+## S98 の利用
+
+Player 1.6 のヘッダーとライブラリを揃え、probe 後に format_info() で形式と版を取得する。発行済みの 1.1.0 は Player 1.4 まで。1.5 を使う場合は製品版指定に加え関数表の取得成功を確認する。CLI は info、play、render に非圧縮 S98 V3・限定 V1 を直接指定できる。gzip は VGM 専用。
+
+```sh
+vgmplay info song.s98 --json
+vgmplay render song.s98 -o song.wav --rate 48000 --loops 0
+vgmplay play song.s98 --strict
+```
+
+```cpp
+vgm::Player p;
+p.probe(bytes);
+const auto format = p.format_info();
+if (format.format == VGM_PLAYER_FORMAT_S98 && format.format_version == 3) {
+    p.open();
+}
+```
+
+上例の `bytes` は入力全体。V3 だけを開く例で、V1 は版番号 1。C では `vgm_get_player_api(1, 5)` の取得後、probe 成功時に `struct_size` を設定した `vgm_player_format_info` を format_info に渡す。従来の info.version は S98 で 0。旧表 1.0〜1.4 は VGM/VGZ 専用。ビルド時に `-DVGM_ENABLE_S98=OFF` で S98 を外せる。文字変換表はプレイリストなどでも使うため残る。関数表は同じで S98 の probe は失敗する。
+
+- V1 は暗黙の YM2608（7,987,200 Hz）1台。分子はミリ秒（0 は10）、0x08 は0か1000。タイトルは任意で命令列より前の NUL 終端に限る。
+- V3 の機器番号は 1 YM2149、2 YM2203、3 YM2612、4 YM2608、5 YM2151、6 YM2413、7 YM3526、8 YM3812、9 YMF262、15 AY-3-8910、16 SN76489。機器表なしは V1 と同じ音源。YM2608 のリズムには [外部 ROM](yamaha.md) が必要。
+- 最大64枠、0 は空き。YM2149 と AY は同じ ID を共有し、各 ID の先頭2台を使う。未使用の超過枠は許容する。超過枠への書込み、未知機器、未対応 PAN ビットは strict で拒否し、互換モードで警告して該当部分を無視する。全除外時は開けない。PSG の PAN bit 5 は第3声右、YM3812 は下位2ビットを左右と解釈する。
+- V3 の `[S98]` 直後に BOM があれば UTF-8、それ以外と V1 は Windows-932 系。読めない値は警告して除外。既存のタグ欄を使い、genre と copyright はコメントに付加する。V0・V2、内部圧縮、未知長命令には非対応。
+- Windows x64 で非圧縮の各版2例を全長変換し、合成 AY ログで VGM と時刻・PCM を比較した。旧版全体の互換性や実機との一致は未確認。
+
 ## インストール先からの利用
 
-Player 1.4 を使う場合は `find_package(libvgmplay 1.1.0 CONFIG REQUIRED)` で製品版 1.1.0 以上の 1.x 正式版を選ぶ。複数の版があるときは `libvgmplay_DIR` を目的の prefix の lib/cmake/libvgmplay に設定し、VERSION.txt と照合する。
+この候補版では `find_package(libvgmplay CONFIG REQUIRED)` とし、`libvgmplay_DIR` で展開先の `lib/cmake/libvgmplay` を指定してください。版番号を指定する検索では候補版を選べません。展開先の `VERSION.txt` が `1.2.0-rc.1` であることを確認してください。 1.1.0 用の既存バイナリは Player 1.4 までの関数表を引き続き要求できます。新しい C++ ラッパーには Player 1.6 が必要です。
 
 再生用 API は、音源を実装する [Plugin API 1.0](plugin-sdk.md) と独立している。両者はチップ ID、status、書込み、Voice などの固定幅型を共有する。Player はデバイスを開かない。
 
@@ -41,7 +68,7 @@ void render(std::span<const uint8_t> file) {
 
 ## C11 の呼出規約と所有権
 
-- `<vgm/player.h>` を使用。公開シンボルは `vgm_get_player_api` だけ。VGM_CALL は Windows で __cdecl。標準の構造体配置で呼ぶ。`vgm_get_player_api(VGM_PLAYER_MAJOR, VGM_PLAYER_MINOR)` で 1.4 を要求し、異なる版や NULL、短い表を拒否する。テーブルはライブラリ所有でアンロードまで有効。すべてのハンドル破棄後にアンロードする。
+- `<vgm/player.h>` を使用。公開シンボルは `vgm_get_player_api` だけ。VGM_CALL は Windows で __cdecl。標準の構造体配置で呼ぶ。`vgm_get_player_api(VGM_PLAYER_MAJOR, VGM_PLAYER_MINOR)` で 1.6 を要求し、異なる版や NULL、短い表を拒否する。テーブルはライブラリ所有でアンロードまで有効。すべてのハンドル破棄後にアンロードする。
 - create で曲ごとに作り、途中失敗時も同じテーブルの destroy で解放する。destroy(NULL) は安全。ハンドルは単一スレッドで順に操作する。コールバックからの再入・例外送出は禁止。C++ の Player は RAII で破棄し、エラーは呼出側で PlayerError に変換する。C ABI には例外を通さない。
 - サイズ付き入出力はゼロ初期化し、先頭の struct_size にその型の sizeof を設定する。指定した型より短い領域は拒否する。defaults で limits と options の片方または両方に既定値を受け取る。未指定の probe の limits、open の options は NULL 可。
 - 入力バイト列・UTF-8 の NUL 終端文字列は呼出し中だけ保持する。probe と open は必要な入力をコピーする。出力文字列は借用で、次のハンドル操作までに必要分をコピーする。出力 PCM は呼出側所有。通知のイベント・メモリ・WAV バイト列は同期呼出し中だけ有効。user は登録解除または破棄まで呼出側で維持する。
@@ -65,7 +92,7 @@ probe 後に各チップの添字で Player::volume(i) を呼ぶと、コアを�
 
 ## Voice 対応表（任意拡張 1.0）
 
-現行の全48 ID はホストの音源別制御と PCM 取得の対象。次の25コアで声を列挙して状態を取得でき、うち4コアでは制御もできる。その他の標準コアは Voice 非対応。外部コアは VGM_EXT_VOICE の照会結果に従う。SDK の [拡張契約](plugin-sdk.md) も参照。
+現行の全48 ID はホストの音源別制御と PCM 取得の対象。次の25コアで声を列挙して状態を取得でき、うち7コアでは制御もできる。その他の標準コアは Voice 非対応。外部コアは VGM_EXT_VOICE の照会結果に従う。SDK の [拡張契約](plugin-sdk.md) も参照。
 
 上記の音源別 PCM 取得とは別に、C140 系・MultiPCM・RF5C68/164 では [PCM 声の位置・速度・素材](player-reference.md) を観測できる。速度は発音周波数ではない。
 
@@ -120,9 +147,9 @@ tone.txt と silent.txt に識別情報・発音条件・方式版・解析区�
 | mame.multipcm | 0〜27（スロット順） | LEVEL は現在の TL、PAN は有効経路。キーオフ後のリリース中も ACTIVE | 読み取り専用 |
 | mame.rf5c68 / mame.rf5c164 | 各0〜7 | LEVEL は音量設定、PAN は左右経路、KEY_ON は声別ゲート、ACTIVE は全体有効時の声別ゲート | 読み取り専用 |
 | mame.pokey | ID 0〜3 | LEVEL は AUDC 下位4ビット。ACTIVE は音量が非ゼロでカウンター動作中または Volume Only。直接クロックの純音で基準 Hz | 読み取り専用 |
-| mame.huc6280 | ID 0〜5 | LEVEL は声別音量下位5ビット。PAN は主音量と声別バランスを含む有効な左右経路。ACTIVE は出力有効かつ経路あり | 読み取り専用 |
-| mame.scc | SCC・SCC+ の波形 0〜4 | KEY_ON はキー指定、LEVEL は音量下位4ビット。周期値が9以上で周波数が有効、さらにキー有効かつ音量非ゼロで ACTIVE | 読み取り専用 |
-| emu2149 | AY8910・YM2149・AY8914 の A〜C は ID 0〜2 | ゲート・パン・基準 Hz、LEVEL は音量レジスタ下位5ビット（AY8914 は6ビット） | 読み取り専用 |
+| mame.huc6280 | ID 0〜5 | LEVEL は声別音量下位5ビット。PAN は主音量と声別バランスを含む有効な左右経路。ACTIVE は出力有効かつ経路あり | 左右加算前。変調元の消音中も LFO は継続 |
+| mame.scc | SCC・SCC+ の波形 0〜4 | KEY_ON はキー指定、LEVEL は音量下位4ビット。周期値が9以上で周波数が有効、さらにキー有効かつ音量非ゼロで ACTIVE | 声別加算前。共有波形と位相を維持 |
+| emu2149 | AY8910・YM2149・AY8914 の A〜C は ID 0〜2 | ゲート・パン・基準 Hz、LEVEL は音量レジスタ下位5ビット（AY8914 は6ビット） | 左右加算前。共有ノイズと包絡線は継続 |
 | mame.t6w28 | トーン 0〜2、ノイズ 3。SN76489 の instance 0 に集約 | ゲート・パン、トーンの基準 Hz | 読み取り専用 |
 | mame.saa1099 | ID 0〜5 | ゲート・パン・トーンの基準 Hz | 読み取り専用 |
 | ymfm.opl / ymfm.opl2 / ymfm.y8950 | YM3526・YM3812・Y8950 の FM 1〜9 は ID 0〜8 | キー・活動状態・旋律の基準 Hz | 読み取り専用 |
@@ -149,15 +176,17 @@ YM2413 の ID 6 はバスドラム、7 はハイハットとスネア、8 はタ
 
 - voice_count(key) と voice(key, index) で列挙する。各要素の mute / solo は指定値。voice_control(key, id, field, enabled) は同じ音源・instance 内で合成し、複数 solo と mute 優先を許す。solo は全声を消音制御できる場合のみ有効。
 - voice_state(key, id) の time はコアの時刻。次のコア生成分から変更するため、先読み済みの PCM とデバイスキューには以前の音が残る。NES では共有フィルターの履歴も残る。消音中も内部計算は続行する。seek では現設定で最初から演奏を再実行する。過去の操作履歴は再生しない。
-- 状態の valid_fields が示す値だけを使う。基準 Hz はクロックと周期レジスタ由来で、ビブラート等を含む実測音程とは異なる。`level` の意味は上のコア別対応表を参照。例えば NES ではパルス・ノイズの音量、DMC の DAC 値、FDS のゲインを表す。NES は声別ピークを提供しない。非線形混合があるため単独音の和との一致を保証しない。
+- 状態の valid_fields が示す値だけを使う。基準 Hz はクロックと周期レジスタ由来で、ビブラート等を含む実測音程とは異なる。`level` の意味は上のコア別対応表を参照。例えば NES ではパルス・ノイズの音量、DMC の DAC 値、FDS のゲインを表す。Triangle の音量表示には LEVEL ではなく Voice Peak を使う。非線形混合があるため単独音の和との一致を保証しない。
 
 ## 音色の指定
 
-音色は open のオプションで指定する。任意旋律には melody_mode = 1、YM2413 の打楽器の差し替えには opll_rhythm を設定する。[版と引数の検査](player-reference.md) と [実例](player-guide.md) を参照。コアの license はコードを示す。外部音色の許諾条件は別途管理する。
+音色は open のオプションで指定する。C++ では `vgm::set_opll_melody` または `vgm::set_vrc7_melody`、C では旋律欄と `melody_mode = VGM_PLAYER_MELODY_CUSTOM` を使う。YM2413 の打楽器の差し替えには opll_rhythm を設定する。[版と引数の検査](player-reference.md) と [実例](player-guide.md) を参照。コアの license はコードを示す。外部音色の許諾条件は別途管理する。
 
 ## Voice Peak
 
-標準51コア中49コアで利用可能（一部は下記の経路に限定）。tetorica.nes は非線形混合後の信号を分離できず、tetorica.pwm は左右の DAC を独立した発音チャンネルとみなさないため対象外。
+標準51コア中50コアで利用可能（一部は下記の経路に限定）。tetorica.pwm は左右の DAC を独立した発音チャンネルとみなさないため対象外。
+
+VGM・VGZ の tetorica.nes はコア版 1.1.0 からモノラルのバス0に対応。ID 0〜4 は mute 後、非線形合成前の各入力の絶対値最大を返す。矩形波・ノイズは15、DMC は127を1とする。三角波は補間後の最大値256を1とし、255は約0.996となる。FDS 付きの ID 5 は専用フィルターと mute の後、APU への加算前の絶対値最大。DAC の保持値やフィルターの履歴により、聞こえる音がなくても値は残り得る。声同士の音量比や合成後の振幅は表さない。旧版ではピーク取得が未対応なので能力を確認する。
 
 Player 1.3 以降の任意機能。emu2149、emu76489、mame.t6w28、mame.saa1099、mame.scc、mame.huc6280、mame.pokey、emu2413、ymfm.opll、ymfm.opm、ymfm.opn2、ymfm.opn、ymfm.opna、ymfm.opnb、ymfm.opnb-b、ymfm.opl、ymfm.opl2、ymfm.y8950、ymfm.opl3、ymfm.opl4、mame.c140、mame.multipcm、mame.rf5c68、mame.rf5c164 が対応する。YM2203・YM2608・YM2610/B は FM と SSG が対象。FM は保持中の出力も測定し、リズム・ADPCM は含めない。SSG はホストの音量補正前で、3声をまとめる機種は各声に 2/3 倍を適用する。OPL 系は FM 部が対象。4オペレーター結合は出力元に計上し、OPL4 の C/D はバス0・1、A/B は混合倍率反映後の4・5で測る。Y8950 の ADPCM と OPL4 の PCM は対象外。YM2413 の打楽器は物理声 ID 6〜8 ごとに合算する。RF5C68 は共通の量子化前に測る。YM2612・YM3438 の ID 5 は FM6 と DAC で共有し、YM2612 の無信号時の固定値を含む DAC 不連続補正は測定から除く。既存の LEVEL は音量設定等を表す。実際の信号の最大振幅には [Voice Peak](player-reference.md) を使う。
 
@@ -204,3 +233,106 @@ while (player.pull(audio)) {
 ```
 
 非対応の場合は C API の VGM_UNSUPPORTED または C++ の PlayerError を処理し、観測を省いて再生を続ける。実際の音声出力・描画・履歴はアプリが管理する。
+
+## 実行型入力の準備
+
+Player 1.6 には実行型入力を明示的に開く関数があります。標準ビルドでは MSX PSG・SCC・SCC+・FMPAC の KSS に対応します。次の例は、対応形式を probe した直後に呼び、曲を0始まりで選択します。必要な資源はアプリ側の既知の名前と照合してください。入力に書かれた名前をそのままファイルパスとして使わないでください。
+
+```cpp
+void start_program(vgm::Player& p, uint32_t song) {
+    vgm_player_program_options selection{};
+    selection.fields = VGM_PROGRAM_SONG;
+    selection.song = song;
+    p.open_program(p.options(), selection);
+}
+```
+
+事前に program_info() と resource_name(i) を使い、未供給の各資源に add_resource(name, bytes) を呼びます。曲数不明でも first〜last の範囲内で選べます。[時間指定と寿命](player-reference.md)も参照してください。
+
+### PSF1・MiniPSF の再生と情報取得
+
+Player 1.6 の `probe` と `vgmplay info song.psf --songs --json` で PSF1 の曲名・作者・時間を取得できます。曲 ID は0、一覧では `song.psf,1` または `song.psf,$00` です。演奏時間とフェードは個別に明示値、一覧、タグ、既定値（180秒と5秒）の順で解決します。`chip(0)` は VGM_PLAYER_SPU（0xF1、インスタンス0、33868800 Hz）、`volume(0).effective_main` は符号付きの volume（省略時1）です。ReplayGain は加算しません。
+
+対応範囲内の PSF1 プログラムでは、`open_program`、一覧経由の `open_entry`、`vgmplay play song.psf`、`vgmplay render song.psf --rate 44100 -o out.wav` を使用できます。SPU は24声を44.1 kHz ステレオの1トラックにまとめ、volume を一度だけ適用します。ゲイン、ミュート、ソロ、tap に対応します。声別情報、外部コア、レジスタ通知はありません。残響は共有 RAM と32語の設定を使う近似です。BIOS 代替は InitHeap の範囲登録（割当てなし）、setjmp の48バイト保存・直接復帰、HookEntryInt の保存領域登録・VBlank と DMA4 完了およびタイマー2の配送、ChangeClearPAD(0)、ChangeClearPAD(1)、ChangeClearRCnt(2,0)、ChangeClearRCnt(3,0)、ChangeClearRCnt(3,1)、CD 未初期化時の `_96_remove()`（A0/72）、EnterCriticalSection、ExitCriticalSection、`OpenEvent(0xF0000009, 0x0020, 0x2000, 0)`、`EnableEvent`、`DeliverEvent(0xF0000009, 0x0020)`、`WaitEvent` の即時復帰、`TestEvent`、`ReturnFromException` に限ります。タイマー2の `OpenEvent(0xF2000002, 2, 0x1000, callback)` も1件まで扱います。callback はゼロ以外の4バイト境界の RAM 番地です。SPU と合わせて CPU ごとに無効状態で16件まで登録でき、満杯時は `0xFFFFFFFF` を返します。`EnableEvent` は発行済みの対象枠だけを有効化し、未発行・不正な値でも1を返します。`DeliverEvent` はSPU の全有効枠を通知済みにします。再通知は蓄積せず、再有効化でも通知済み状態を維持します。`WaitEvent` は指定した枠の通知だけを消費し、有効のまま1を返します。発行済みの無効枠には0を返します。有効で未通知の枠では待機に対応していないため停止します。`TestEvent` は同じ通知を消費し、未通知・無効なら0を返します。どちらも未発行のハンドルは診断して停止します。ENDX0・ENDX1 への16ビット書込みはフラグを変更しません。DEV4（`0x1F801014`）は初期値 `0x200931E1` で整列32ビットの読書きに対応します。設定によらず DMA4 は1語4周期です。ChangeClearRCnt は旧設定を返します。タイマー2は0のみ、VBlank は0と1を受け付け、初期値はどちらも0です。設定操作では保留中の割込みを消去しません。通常例外入口が空で、設定1のまま VBlank の自動確認が必要になると、他の割込みとの同時保留時も診断して停止します。通常例外入口が空でタイマー2（IRQ6）の通知が有効なら、ゲストのコールバックを呼びます。未指定時は復帰後に IRQ6 のみ自動確認します。登録フックがあり DMA4 完了と同時保留なら、タイマーを先に処理し、復帰後に DMA4 を再判定します。明示の ChangeClearRCnt(2,0) では単独要求時に通知後、未確認で終了フックへ進みます。通知が無効なら単独要求時に直接フックへ進みます。`DisableEvent` は登録済みタイマー2だけを対象に通知を止めて1を返します。登録は残り、同じハンドルで再有効化できます。タイマーのポーリングは未対応です。通常例外入口の先頭8語がすべてゼロの場合のみ、分岐遅延スロット外の SYS(01h) で割込みを禁止し、SYS(02h) で許可します。自動確認が無効の場合、この空の入口では VBlank（IRQ0）と DMA4 完了（IRQ3）を扱い、両方が保留中でも登録した保存領域から12語を読み、13周期の近似で1回フックへ移ります。割込み確認はゲストが行います。他の SYSCALL や割込み要因、未登録・多重例外は診断して停止します。PAD・カード処理は未起動のため、ChangeClearPAD はどちらの指定でも保留中の割込みを消去しません。登録は CPU ごとにゲスト番地を保持し、リセットで解除します。`ReturnFromException` はフック処理中の分岐遅延スロット外でのみ、中断時の EPC から再開します。ゲストの書込みと通知状態は保持します。下記の互換処理を除き、その他の BIOS 呼出しや未対応の命令・機器操作は再生中でも診断して停止します。情報取得の成功だけでは再生可否は分かりません。VGM_ENABLE_PSF1 または VGM_ENABLE_BUILTIN_CORES が OFF の場合は情報取得だけが可能です。
+
+互換モードでは、左右の主音量値（0x007F）を両方とも出力先アドレスとして渡す特定のドライバー処理を識別します。通常例外入口が空の場合に限り、左右の不正な半語書込みを各1回だけ抑止し、警告を1件通知します。厳密モードではアドレス例外を維持します。その他の不整列書込みにはこの補正を適用しません。44.1 kHz 出力で指定時間がフレームの途中で終わる場合、ゲストの実行時間を延長せず、最後に完了した左右の標本を最終フレームにも使用します。
+
+PSF1 の互換モードでは、特定の初期化処理に限り警告付きで次の動作を行います。RAM からゼロを読み込んだ直後の分岐で、新しい値を比較に使う命令列が2種類あります。また、27語を書き換える特定の起動ループでは、ロード値を直後の XOR に反映し、分岐成立時は遅延スロットのジャンプより分岐先を優先します。このループで生成した呼出し列に限り SetMem からメモリを変更せず復帰します。一般の SetMem は未対応です。他のロードは通常の遅延を維持します。SPU の声別 ADSR 設定はリトルエンディアンの該当バイトを読み出せます。CD-ROM はコマンド未発行の初期操作だけを扱い、COMMON_DELAY の設定値 0x1325 は保持しても待ち時間を変えません。SPU レジスタの先頭から連続してゼロを書き込み、転送制御が0になった場合は、通常値4に戻るまで転送できません。BIOS の `strcat` は空文字列の追加だけを処理し、読出し専用の `sim:` への `open` は失敗値 −1 を返します。ホストのファイルは開きません。厳密モードではこれらの補正を行いません。
+
+圧縮データの CRC32、展開上限（ヘッダー込み2,033,664バイト）、PS-X EXE の配置と入口を検査します。タグは [TAG] を含め最大50,000バイト。ASCII または utf8=1 の UTF-8 を使用してください。互換モードのみ未指定の非 ASCII を Windows-31J として解釈し、SP が0なら 0x801FFF00、地域不明なら60 Hz を警告付きで補います。_refresh=50 または60は地域より優先します。PSF2 は未対応です。
+
+単体 PSF1 では本文の宣言長が正で、宣言範囲の後に非ゼロのデータがある場合、互換モードは警告して展開後の本文全体を使用し、厳密モードは拒否します。余りがすべてゼロなら宣言長を使用します。宣言長がゼロの場合や実際の本文より大きい場合は、どちらのモードでも拒否します。
+
+一覧で拡張子が .minipsf の場合は `song.minipsf::PSF,1` のように形式を明記します。MiniPSF は `vgmplay info song.minipsf` で不足名を確認し、例えば `vgmplay render song.minipsf --resource lib/base.psflib base.psflib -o out.wav` とします。ファイルは自動探索しません。API では `program_info().resources` 件の `resource_name(i)` を調べ、未登録の名前に `add_resource(name, bytes)` で PSF1 全体を渡します。登録後は子から見つかった名前も末尾に追加されるので再列挙してください。CLI でも親から順に指定します。失敗した登録は再試行できます。全件供給前は開けません。
+
+タグの逆斜線を / に直し、参照元の仮想ディレクトリから解決します。登録名は大文字・小文字を区別する相対 UTF-8 名で、絶対名、コロン、空要素、. と .. は使えません。上限は本体を含め深さ8、外部64名、重複適用込み256回です。循環は拒否します。先行の `_lib`、本体、`_lib2` 以降の番号順に、子の穴をゼロとして上書きします。PC・SP は先行をたどった最深の EXE、表示・音量・時間は本体から取得します。地域と更新周波数は本体を優先し、なければ入口側を使います。互換モードだけが欠番以後を警告して無視し、依存付きの各層で本文不足または宣言外の非ゼロ値があれば警告して実長を使います。
+
+### SPC の再生と情報取得
+
+Player 1.6 は単体 SPC v0.30 を形式6、版30、単曲 ID 0 として認識します。標準ビルドでは `probe` 後に `open_program` で保存時点から再開します。組込みコアまたは `VGM_ENABLE_SPC` が無効なら情報取得のみ可能です。CLI では `vgmplay info song.spc --songs --json` で曲名・作者と時間を確認できます。外部一覧では `song.spc,1` または `song.spc,$00` を指定します。
+
+S-DSP は32 kHz ステレオの同期トラック1本です。SPC のみ `VGM_PLAYER_S_DSP`（0xF0）、インスタンス0で初期ゲイン・音量・ミュート・ソロ・tap を指定できます。VGM の音源一覧をこの番号で参照しないでください。コア交換・声別操作・レジスタ通知には対応しません。シークは保存状態から共有 RAM とタイマーを含めて再実行します。
+
+時間は本編とフェードを個別に解決し、有効な xid6 を ID666 より優先します。両者の出典は VGM_TIME_TAG です。ID666 で形式不明の全 NUL は未設定、数字の0や判別済みバイナリの0は明示値です。破損した xid6 は既定で警告して全体を除外し、strict では拒否します。状態本体が 0x10200 バイト未満なら両モードで拒否します。
+
+### NSF の選曲と再生
+
+nsf_mix() の declared_mask は NSF ヘッダー 7Bh の宣言、synchronous_mask は NES APU:0 に合成する部分です。残りは独立トラックです。apu_gain は1、expansion_gain[0〜5] はビット順に VRC6、VRC7、FDS、MMC5、N163、Sunsoft 5B の基準倍率です。宣言時は順に 1、4、1.5、1.5、4、4、未宣言は0です。VRC6 と MMC5 は DAC 換算後、FDS はフィルター込み、N163 は最大振幅を APU 矩形波1声に合わせた値、VRC7 と 5B は各コア出力が基準です。倍率には利用者の音量設定を含みません。発音の有無、音源間の実際の音量比、コアの利用可否は示しません。
+
+Player 1.6 は NSF v1 の内蔵 APU（パルス2声、三角波、ノイズ、DMC）を再生します。probe 後に program_info で曲数と初期曲を確認し、open_program で初期曲または0始まりの ID を、open_entry で外部一覧の行を選びます。NTSC と PAL の周期に対応し、両対応の入力は地域フラグの bit 0（0 は NTSC、1 は PAL）に従います。拡張は VRC6、VRC7、FDS、MMC5、N163、Sunsoft 5B を任意に組み合わせられます。未対応の拡張や必要なコアの欠落がある場合、両モードとも部分再生は行いません。
+
+VGM_ENABLE_NSF、VGM_ENABLE_BUILTIN_CORES、VGM_CORE_NES がすべて有効な場合に実行できます。無効時も情報取得は可能です。5B は AY8910:0、VRC7 は YM2413:0 の通常トラックとして追加され、対応コアが必要です。VRC7 対応の emu2413 を登録・選択した場合は required_bank が VGM_PLAYER_VRC7 を返し、一覧から開く場合も同じ音色指定を使えます。CPU と同期する NES APU:0 は 96 kHz モノラルの1トラックです。VRC6 の矩形波2声と鋸歯状波、FDS の波形音源、MMC5 の矩形波2声と PCM、N163 の1〜8声はこのトラックに加算され、APU とまとめて音量・ミュートを制御します。コアの交換とレジスタ通知には非対応です。track の core.id・version・revision・license は空文字列、要求・提供能力は0です。
+
+NSF の NES APU:0 は内蔵5声の Voice とピークを提供します。ID 0・1は矩形波、2は三角波、3はノイズ、4はDMCです。矩形波と三角波は有効な周期から基準 Hz を取得できます。LEVEL は矩形波・ノイズの包絡適用音量（0〜15）、DMC の DAC 値（0〜127）です。三角波の LEVEL と DMC の KEY_ON・ACTIVE は未提供です。三角波のピークは VGM と同じく補間後の最大値256を1とします。
+
+拡張は宣言された群だけを列挙します。下記の固定 ID には欠番があるため、操作には voice が返す ID を使ってください。NES APU:0 での solo は同じトラックの内蔵声と同期拡張に適用されます。VRC7 と 5B はそれぞれ独立したトラックです。
+
+| ID | 声 | 基準 Hz（C は地域別 CPU クロック） | LEVEL |
+|---|---|---|---|
+| 5・6 | VRC6 矩形波 | C / (16 × (シフト後周期+1))。停止・定値出力では無効 | 0〜15 |
+| 7 | VRC6 鋸歯状波 | C / (14 × (シフト後周期+1))。停止時無効 | なし |
+| 8 | FDS 波形 | 現行コアの無変調時の C × freq / 4194304。停止・波形書込み中・freq=0 は無効 | 有効ゲイン 0〜32 |
+| 9・10 | MMC5 矩形波 | C / (16 × (周期+1))。短周期も有効 | 包絡適用後 0〜15 |
+| 11 | MMC5 PCM | なし。KEY_ON・ACTIVE も未提供 | DAC 0〜255 |
+| 12〜19 | N163 波形 | C × F / (15 × N × 65536 × L) | 0〜15 |
+
+N163 は8枠を固定で列挙します。ID 12から順に RAM 0x78、0x70、…、0x40 に対応します。N は現在の使用声数、F は18ビット位相増分、L は波形長（4〜256標本）です。ACTIVE は現在の巡回対象を示し、KEY_ON は未提供です。巡回対象外または F=0 の声は周波数無効です。声数を減らしても mute 設定は残ります。時分割 DAC は更新まで直前の声の出力を保持します。声ごとに保持値を符号付きで積算し、96 kHz の標本区間全体の CPU サイクル数で割ってから絶対値を測ります。
+
+拡張のピークには nsf_mix の倍率を反映し、VRC6・MMC5・N163 は共有 DC 除去前、FDS は専用フィルター後に測ります。消音しても位相、波形や音量の読戻し、PCM の読出しと割込みは維持します。
+
+内蔵5声のバス0のピークは声別 mute 後、非線形ミキサー直前の各入力を個別のフルスケールで割った絶対値最大です。DAC の保持値を含み、聴感上の無音時にも値が残り得ます。声間の音量比や合成後の振幅は表しません。完成標本はレンダラーへの引渡し時に集計します。状態は CPU の先読み位置を示します。消音しても DMA と IRQ は進み、フィルター履歴は残ります。
+
+### HES の選曲と再生
+
+Player 1.6 は HESM v0 の初期曲、MPR と DATA の配置を検査します。選択範囲は0〜255で、総曲数は不明です。内蔵一覧は空です。外部 HES 行を resolve すると曲名と時間を補えます。配置の重複と予約値の非ゼロは strict で拒否し、互換モードでは警告して後の DATA を優先します。
+
+probe 後に open_program で初期曲または指定した ID を、open_entry で外部一覧の選択行を開きます。本編とフェードは個別に明示指定、一覧、既定値（180秒と5秒）の順で決まります。HuC6280 の常駐ループと初期化後の割込み待ちを扱い、内蔵 PSG を鳴らします。実行には VGM_ENABLE_HES と HuC6280 音源コアが必要です。実行を無効にしたビルドでも曲情報を取得できます。
+
+### KSS の対象範囲
+
+非圧縮 KSCC と追加長0または16の KSSX が対象です。標準構成ではリトルエンディアンの Z80 実行と AY8910（1,789,773 Hz）を使用します。外部 BIOS や資源は不要です。VGM_ENABLE_KSS=OFF でも probe と info は利用でき、open_program は VGM_UNSUPPORTED になります。Player 1.5 以前は KSS を認識しません。
+
+- MSX PSG、RAM、8 / 16 KiB バンクに対応します。SEGA モードと MSX-AUDIO は未対応です。実行中の未対応操作で pull や seek が失敗することがあります。probe 成功は全曲の再生を保証しません。
+- KSCC で初期データ末尾（バンクなし）または最後のバンクの一部が欠けていると、strict は拒否し、互換モードは警告して未供給領域を読む時点で停止します。曲数不明では0〜255が選択範囲ですが無音の番号もあります。
+- 非 RAM モードまたは追加バンクがある場合は PSG の次に SCC:0（SCC_PLUS）を候補として表示します。実際の使用は曲によります。9800h〜988Fh（声4・5は波形共有）と B800h〜B8AFh（独立波形）の書込みを同じ5声に反映します。RAM モードでは追加 ROM が選択された窓だけが対象です。実機の有効化操作は不要です。自動選択で組込み候補がなければトラックを省き、初回の有効書込みで停止します。コア明示指定の失敗は開始時に通知します。
+- MSX の FMPAC 宣言（0Fh の bit 0）があれば YM2413:0 が必要です。7Ch の下位6ビットで選択し、7Dh に書き込みます。未宣言の使用や読戻しはできません。emu2413 と ymfm.opll で内蔵音色と任意の外部音色を使えます。SCC と YM2413 は各 3,579,545 Hz です。
+- INIT と各 PLAY の実行は仮想1秒までです。通常60 Hz、KSSX の PAL 指定は50 Hzです。前回の復帰前に過ぎた PLAY は飛ばし、初回に警告します。
+
+## 曲一覧とプレイリスト（Player 1.6）
+
+probe 後に catalog() を確認します。VGM・VGZ・S98・SPC は単曲です。KSSX の16バイト拡張では first〜last の両端を含む曲数を返します。追加長0では has_count=0、list_count=0 です。0〜255 は選択範囲です。song_at(index) は一覧位置、song_info(id) はドライバー番号から照会します。
+
+外部一覧は入力と独立しています。次の例では先頭行が KSS を参照すると仮定します。実際には row.file と row.format を確認し、アプリで対応するファイルを読み込みます。resolve は再生前に有効な時間と出典を返します。各呼出しの失敗は PlayerError で扱います。
+
+```cpp
+// list_bytes: UTF-8 M3U8. kss_bytes: the first row's file, read by the application.
+auto rows = vgm::Playlist::parse(list_bytes, VGM_M3U8);
+auto row = rows.entry(0);
+vgm::Player p;
+p.probe(kss_bytes);
+auto song = p.resolve(&rows, 0);
+p.add_standard();
+p.open_entry(p.options(), rows, 0);
+```
+
+[CLI と一覧の記法](render.md)・[関数と寿命](player-reference.md) を参照してください。

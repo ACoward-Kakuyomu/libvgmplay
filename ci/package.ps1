@@ -52,13 +52,23 @@ if ("$os-$arch" -ne $Platform) { throw 'Runner architecture mismatch' }
 $buildPath = (Resolve-Path $Build).Path
 $cache = Get-Content "$buildPath/CMakeCache.txt"
 foreach ($setting in 'CMAKE_BUILD_TYPE:STRING=Release','VGM_DISTRIBUTION:BOOL=ON','VGM_ENABLE_AUDIO:BOOL=ON',
-        'VGM_BUILD_CLI:BOOL=ON','VGM_ENABLE_BUILTIN_CORES:BOOL=ON','VGM_ENABLE_PLUGINS:BOOL=ON') {
+        'VGM_ENABLE_PSF1:BOOL=ON','VGM_ENABLE_SPC:BOOL=ON','VGM_ENABLE_NSF:BOOL=ON','VGM_ENABLE_HES:BOOL=ON','VGM_ENABLE_KSS:BOOL=ON','VGM_ENABLE_S98:BOOL=ON','VGM_BUILD_CLI:BOOL=ON','VGM_ENABLE_BUILTIN_CORES:BOOL=ON','VGM_ENABLE_PLUGINS:BOOL=ON') {
     if ($setting -notin $cache) { throw "Expected $setting" }
 }
 if ($cache -match '^VGM_CORE_.*:BOOL=OFF$') { throw 'Incomplete release core set' }
 $out = (New-Item -ItemType Directory "$buildPath/distribution").FullName
 $prefix = "$out/runtime"
 cmake --install $buildPath --prefix $prefix
+. "$PSScriptRoot/input-check.ps1"
+$expectedFiles = @{}
+foreach ($line in Get-Content cmake/Inputs.cmake) {
+    if ($line -cmatch '^check_input\((\S+) ([0-9a-f]{64})\)$') {
+        $expectedFiles.Add($Matches[1],$Matches[2])
+    }
+}
+if (!$expectedFiles.ContainsKey('third_party/manifest.toml')) { throw 'Missing input hashes' }
+Assert-DistributionInputs $PWD.Path $expectedFiles -Tracked:(Test-Path .git)
+Assert-DistributionInputs $prefix $expectedFiles -Runtime
 $version = (Get-Content "$prefix/VERSION.txt" -Raw).Trim()
 $base = "libvgmplay-$version-$Platform"
 if ($version -notmatch '^1\.0\.0-') {
@@ -107,7 +117,7 @@ foreach ($entry in (Get-Content "$prefix/third_party/manifest.toml" -Raw) -split
             (Get-FileHash $file).Hash -ne (Get-FileHash "$prefix/$file").Hash) { throw "Changed $file" }
     }
 }
-if ($components.Count -ne 29 -or $components.name -notcontains 'picosha2' -or $components.name -contains 'googletest' -or
+if ($components.Count -ne 37 -or $components.name -notcontains 'mame-psx' -or $components.name -notcontains 'tetorica-ps1-spu' -or $components.name -notcontains 'mame-spc700' -or $components.name -notcontains 'lakesnes-dsp' -or $components.name -notcontains 'qe6502' -or $components.name -notcontains 'cpu-huc6280' -or $components.name -notcontains 'chips-z80' -or $components.name -notcontains 'icu-s98' -or $components.name -notcontains 'picosha2' -or $components.name -contains 'googletest' -or
     $components.name -contains 'actions/upload-artifact') { throw 'Unexpected product inventory' }
 if ((Get-FileHash assets/original/LICENSE).Hash -ne
     (Get-FileHash "$prefix/share/libvgmplay/instruments/original/LICENSE").Hash) { throw 'Bank license mismatch' }

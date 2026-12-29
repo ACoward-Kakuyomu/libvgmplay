@@ -1,11 +1,13 @@
 // SPDX-License-Identifier: MIT
 #include <vgm/render.hpp>
 #include "file_volume.hpp"
+#include "../machine/machine.hpp"
 #include "../backend/opll_melody.hpp"
 #include "original_opll.hpp"
 #include "../backend/msm5205.hpp"
 #include "../backend/msm5232.hpp"
 #include "../backend/okim6258.hpp"
+#include "../backend/s98_opna.hpp"
 #include <samplerate.h>
 #include <zlib.h>
 #include <vgm/scheduler.hpp>
@@ -174,6 +176,7 @@ struct Track {
     std::vector<float> filtered;
     size_t cursor{};
     unsigned images{}, warned{}, ramp{};
+    SynchronousVoices* monitor{};
     const vgm_voice_api_v1* voice_api{};
     const vgm_pcm_voice_api_v1* pcm_api{};
     const vgm_peak_api_v1* peak_api{};
@@ -187,10 +190,21 @@ struct Track {
         for (auto& v : voices) {
             if (!(v.capabilities & VGM_VOICE_INFO_MUTE))
                 continue;
-            if (voice_api->set_mute(core.instance.get(), v.id, v.mute || (solo && !v.solo)) != VGM_OK)
+            const bool muted = v.mute || (solo && !v.solo);
+            if (monitor)
+                monitor->mute(v.id,muted);
+            else if (voice_api->set_mute(core.instance.get(), v.id, muted) != VGM_OK)
                 return Diagnostic{ErrorCode::core_failure, "voice mute failed", {}, key};
         }
         return {};
+    }
+    vgm_status reset_peaks() {
+        peak_begin = expected;
+        if (monitor) {
+            monitor->clear(measuring);
+            return peak_status = VGM_OK;
+        }
+        return peak_status = peak_api->clear(core.instance.get());
     }
     bool recording{}, new2{}, upd_slave{}, asic219{}, initialize_pokey{};
     const char* advance_error(const char* reason) const {
@@ -204,9 +218,26 @@ struct Track {
     }
     std::vector<uint8_t> melody, opll_rhythm;
     bool custom_melody{}, default_rhythm{};
+    bool s98_opna{};
+    uint8_t ay_pan{};
+    std::array<uint8_t, VGM_MAX_CHANNELS> mute{};
     Status restore(ChipKey key, const std::vector<uint8_t>& rhythm, const std::vector<uint8_t>& opl4_rom) {
         images = 0;
         recording = new2 = false;
+        if (ay_pan) {
+            vgm_write_v1 mask{sizeof(mask), VGM_WRITE_STEREO, 0, 0, 63u ^ ay_pan, 8, 0, 0};
+            if (core.factory.api->write(core.instance.get(), &mask) != VGM_OK)
+                return Diagnostic{ErrorCode::core_failure, "S98 PSG PAN initialization failed", {}, key};
+        }
+        if (s98_opna) {
+            // Preserve reset IRQ bits and enable FM4-6 before the first logged write.
+            vgm_write_v1 mode{sizeof(mode), VGM_WRITE_PORT, 0, 0x29, 0x9f, 8, 0, 0};
+            if (core.factory.api->write(core.instance.get(), &mode) != VGM_OK)
+                return Diagnostic{ErrorCode::core_failure, "S98 OPNA initialization failed", {}, key};
+#ifdef VGM_CORE_YAMAHA
+            enable_s98_opna_retrigger(core);
+#endif
+        }
         if (initialize_pokey) {
             vgm_write_v1 skctl{sizeof(skctl), VGM_WRITE_REG, 0, 15, 3, 8, 0, 0};
             if (core.factory.api->write(core.instance.get(), &skctl) != VGM_OK)
@@ -337,15 +368,33 @@ struct Track {
         }
         return 0;
     }
-    bool convert(uint32_t rate, bool last) {
+    bool convert(uint32_t rate, bool last, uint64_t program_frames) {
         if (!converter)
             return true;
         auto channels = core.format.channels;
         filtered.erase(filtered.begin(), filtered.begin() + cursor);
         cursor = 0;
-        // Zero extension for the fractional final native interval. Trim to the VGM duration.
-        if (last)
-            pcm.resize(pcm.size() + channels);
+        if (last) {
+            // Keep the existing log tail. A program can require more silence
+            // because its output length rounds up, even when downsampling.
+            uint64_t padding = 1;
+            if (program_frames) {
+                // ceil(frames * num / (den * rate)), without a wide product.
+                uint32_t rem = 0;
+                auto whole = advance_ratio(program_frames / den, uint32_t(num), rate, rem);
+                const auto tail = (program_frames % den) * num + rem * den;
+                const auto divisor = den * rate;
+                const auto extra = tail / divisor + (tail % divisor != 0);
+                if (!whole || *whole > UINT64_MAX - extra)
+                    return false;
+                const auto required = *whole + extra;
+                if (required > received)
+                    padding = required - received;
+            }
+            if (padding > (pcm.max_size() - pcm.size()) / channels)
+                return false;
+            pcm.resize(pcm.size() + size_t(padding) * channels);
+        }
         size_t input = pcm.size();
         constexpr long chunk = 2048;
         pcm.resize(input + channels * chunk);
@@ -389,7 +438,16 @@ struct Track {
         s.received += count;
         return VGM_OK;
     }
-    bool advance(Time t) {
+    Status setup_converter(Quality quality, uint32_t rate, ChipKey key) {
+        if (quality == Quality::band_limited && num != den * rate) {
+            int error = 0;
+            converter.reset(src_new(SRC_SINC_MEDIUM_QUALITY, core.format.channels, &error));
+            if (!converter)
+                return Diagnostic{ErrorCode::core_failure, src_strerror(error), {}, key};
+        }
+        return {};
+    }
+    bool advance(Time t, Machine* device = nullptr, unsigned tenths = 0) {
         // Each scheduler window spans <=256 ticks, with reduced 32-bit rate terms.
         uint64_t value = (t.tick - tick) * num + remainder;
         if (UINT64_MAX - expected < value / (44100 * den))
@@ -399,9 +457,21 @@ struct Track {
         tick = t.tick;
         // Fractional tick is absolute. Only the integer-tick remainder carries forward.
         auto extra = (remainder + ((uint64_t(t.frac) * num) >> 32)) / (44100 * den);
+        if (device && tenths)
+            extra = (10 * remainder + tenths * num) / (441000 * den);
         if (UINT64_MAX - expected < extra)
             return false;
         expected += extra;
+        if (device) {
+            const auto old = pcm.size();
+            pcm.resize(size_t(expected - base) * core.format.channels);
+            auto block = std::span(pcm).subspan(old);
+            if (device->drain(block) != block.size() ||
+                !std::ranges::all_of(block, [](float sample) { return std::isfinite(sample); }))
+                return false;
+            received = expected;
+            return true;
+        }
         pcm.reserve(size_t(expected - base) * core.format.channels);
         vgm_time_v1 time{t.tick, t.frac, 0};
         bool ok = core.factory.api->advance_to(core.instance.get(), &time, emit, this) == VGM_OK && !bad &&
@@ -430,9 +500,9 @@ struct Track {
                 value = std::lerp(a, b, fraction);
             }
             auto sample = value * (role == VGM_OUTPUT_SSG ? paired_gain : gain);
-            if (role != VGM_OUTPUT_RIGHT)
+            if (role != VGM_OUTPUT_RIGHT && !(mute[ch] & 1))
                 sum[0] += sample;
-            if (role != VGM_OUTPUT_LEFT)
+            if (role != VGM_OUTPUT_LEFT && !(mute[ch] & 2))
                 sum[1] += sample;
         }
         if (converter) {
@@ -445,11 +515,32 @@ struct Track {
     }
 };
 } // namespace
+// Project the exact loop boundary onto the playback clock only after repetition.
+static std::optional<uint64_t> end_after(const Song& song, uint64_t repeats) {
+    uint64_t end = song.ticks, whole = song.loop_ticks;
+    if (song.s98) {
+        const auto& s = *song.s98;
+        whole = s.loop_whole;
+        auto fraction = s.end_fraction;
+        auto extra = advance_ratio(repeats, s.loop_fraction, s.denominator, fraction);
+        if (!extra || *extra > UINT64_MAX - end)
+            return {};
+        end += *extra;
+    }
+    if (whole && repeats > (UINT64_MAX - end) / whole)
+        return {};
+    return end + repeats * whole;
+}
+
 struct Renderer::State {
     const Song& source;
     std::vector<uint8_t> rhythm, opl4_rom;
     std::optional<uint64_t> repeats;
     std::optional<Scheduler> scheduler;
+    std::unique_ptr<Machine> machine;
+    std::optional<ChipKey> synchronous;
+    unsigned tenths{};
+    uint64_t fade_end;
     std::map<ChipKey, Track> tracks;
     std::vector<TrackInfo> info;
     std::vector<Diagnostic> warnings;
@@ -462,7 +553,7 @@ struct Renderer::State {
         : source(song), rhythm(o.opna_rhythm), opl4_rom(o.opl4_rom), repeats(loops), scheduler(std::in_place, song, loops),
           rate(o.rate), ticks(duration), frames(length),
           fade(uint64_t(std::min(double(length), std::round(o.fade_seconds * rate)))),
-          master_gain(o.master_gain) {}
+          master_gain(o.master_gain) { fade_end = length; }
     OperationObserver observer{};
     void* user{};
     bool replay{}, peak_ready{true};
@@ -478,12 +569,26 @@ struct Renderer::State {
             }
         }
     }
-    uint64_t file_position(uint64_t tick) const {
-        if (natural_end && tick == ticks)
-            return source.ticks;
+    std::pair<uint64_t, uint64_t> file_position(uint64_t tick) const {
         if (tick < source.ticks || !source.loop_ticks)
-            return tick;
-        return source.ticks - source.loop_ticks + (tick - source.ticks) % source.loop_ticks;
+            return {tick, 0};
+        if (natural_end && tick == ticks)
+            return {source.ticks, *repeats};
+        uint64_t i = (tick - source.ticks) / source.loop_ticks;
+        if (source.s98 && source.s98->loop_fraction) {
+            uint64_t hi = (tick - source.ticks) / source.s98->loop_whole;
+            i = 0;
+            while (i < hi) {
+                const auto mid = i + (hi - i + 1) / 2;
+                auto boundary = end_after(source, mid);
+                if (boundary && *boundary <= tick)
+                    i = mid;
+                else
+                    hi = mid - 1;
+            }
+        }
+        const auto elapsed_in_loop = tick - *end_after(source, i);
+        return {source.ticks - source.loop_ticks + std::min(source.loop_ticks, elapsed_in_loop), i + 1};
     }
     Status fill() {
         uint64_t end = elapsed + std::min<uint64_t>(ticks - elapsed, 256);
@@ -495,10 +600,22 @@ struct Renderer::State {
             s.base += drop;
         }
         for (;;) {
-            auto result = scheduler->next({end});
+            auto result = machine ? machine->next(end == ticks && tenths ? end - 1 : end,
+                                                  end == ticks ? tenths : 0, replay)
+                                  : scheduler->next({end});
+            if (machine) {
+                if (auto warning = machine->take_warning())
+                    warnings.push_back(std::move(*warning));
+            }
             if (auto* d = std::get_if<Diagnostic>(&result))
                 return *d;
             auto& step = std::get<Step>(result);
+            if (machine && !step.write)
+                break;
+            if (machine && !tracks.contains(step.write->chip))
+                return machine->missing_target(step.write->chip, step.time.tick);
+            if (machine && synchronous == step.write->chip)
+                return Diagnostic{ErrorCode::unsupported, "invalid machine write target", {}, step.write->chip};
             ChipKey target = step.write ? step.write->chip : ChipKey{};
             const bool paired = t6w28 && target.id == ChipId::sn76489;
             if (paired)
@@ -585,22 +702,28 @@ struct Renderer::State {
                     return Diagnostic{ErrorCode::core_failure, reason, op.source, op.chip};
                 }
                 if (observer && applied)
-                    observer(user, {&op, scheduler->file_tick(), step.stream, replay});
+                    observer(user, {&op, machine ? step.time.tick : scheduler->file_tick(), step.stream, replay});
             }
             // A natural end may still have multiple writes before the End opcode.
-            if (step.eos || (step.time.tick == end && (!natural_end || end < ticks)))
+            if (!machine && (step.eos || (step.time.tick == end && (!natural_end || end < ticks))))
                 break;
         }
         for (auto& [key, s] : tracks) {
-            if (!s.advance({end}))
-                return Diagnostic{ErrorCode::core_failure, s.advance_error("invalid or missing native PCM"), {}, key};
+            const unsigned part = end == ticks ? tenths : 0;
+            // Round the final plugin deadline upward to Q32 so an exactly
+            // completed native interval is not dropped (e.g. 1 ms at 32 kHz).
+            Time to{end - (part != 0), uint32_t(((uint64_t(part) << 32) + 9) / 10)};
+            auto* device = synchronous == key ? machine.get() : nullptr;
+            if (!s.advance(to, device, part))
+                return Diagnostic{ErrorCode::core_failure, device ? "invalid synchronous PCM" :
+                                      s.advance_error("invalid or missing native PCM"), {}, key};
             // A complete song can be shorter than one native interval. The SRC already
             // zero-extends the final partial interval. Give the linear path the same endpoint.
             if (end == ticks && frames && !s.received && !s.converter) {
                 s.pcm.resize(s.core.format.channels);
                 s.received = 1;
             }
-            if (!s.convert(rate, end == ticks))
+            if (!s.convert(rate, end == ticks, machine ? frames : 0))
                 return Diagnostic{ErrorCode::core_failure, "sample rate conversion failed", {}, key};
         }
         elapsed = end;
@@ -620,27 +743,21 @@ std::span<const TrackInfo> Renderer::tracks() const { return state->info; }
 PlaybackPosition Renderer::playback_position() const {
     const auto& s = *state;
     const auto t = play_tick();
-    const auto& song = s.source;
     const bool ended = position() == frames();
-    uint64_t loops = 0;
-    if (song.loop_ticks && t >= song.ticks) {
-        loops = 1 + (t - song.ticks) / song.loop_ticks;
-        if (ended && s.natural_end)
-            --loops;
-    }
-    return {position(), t, file_tick(), loops, frames() == UINT64_MAX ? std::nullopt : std::optional{frames()},
-            !ended && frames() - position() <= s.fade, ended};
+    const auto [file, loops] = s.file_position(t);
+    return {position(), t, file, loops, frames() == UINT64_MAX ? std::nullopt : std::optional{frames()},
+            !ended && s.fade_end - position() <= s.fade, ended};
 }
 uint64_t Renderer::frames() const {
     return state->frames;
 }
 uint64_t Renderer::play_tick() const {
     if (position() == frames())
-        return state->ticks;
+        return state->ticks - (state->tenths != 0);
     return position() / rate() * 44100 + position() % rate() * 44100 / rate();
 }
 uint64_t Renderer::file_tick() const {
-    return state->file_position(play_tick());
+    return state->file_position(play_tick()).first;
 }
 Status Renderer::seek_seconds(double seconds) {
     double frame = seconds * rate();
@@ -652,22 +769,29 @@ Status Renderer::seek(uint64_t frame) {
     auto& s = *state;
     if (frame > s.frames || frame > INT64_MAX)
         return Diagnostic{ErrorCode::invalid_input, "seek past end", {}, {}};
+    if (s.machine && frame > 600ull * s.rate)
+        return Diagnostic{ErrorCode::overflow, "program seek time limit", {}, {}};
     ++s.generation;
     if (s.observer)
         s.observer(s.user, {nullptr, 0, false, true});
     s.peak_ready = false;
-    s.scheduler.emplace(s.source, s.repeats);
+    if (s.machine) {
+        if (auto error = s.machine->restart())
+            return error;
+    } else
+        s.scheduler.emplace(s.source, s.repeats);
     s.elapsed = s.position = 0;
     s.peak = 0;
     for (auto& [key, t] : s.tracks) {
-        if (t.core.factory.api->reset(t.core.instance.get()) != VGM_OK ||
+        if ((s.synchronous != key && t.core.factory.api->reset(t.core.instance.get()) != VGM_OK) ||
             (t.converter && src_reset(t.converter.get()) != 0))
             return Diagnostic{ErrorCode::core_failure, "seek reset failed", {}, key};
-        if (t.voice_api)
+        if (t.voice_api || t.monitor)
             if (auto err = t.apply_voices(key))
                 return err;
-        if (auto err = t.restore(key, s.rhythm, s.opl4_rom))
-            return err;
+        if (s.synchronous != key)
+            if (auto err = t.restore(key, s.rhythm, s.opl4_rom))
+                return err;
         t.peak_status = VGM_OK;
         t.peak_begin = 0;
         t.phase = t.index = t.base = t.received = t.expected = t.tick = t.remainder = t.cursor = 0;
@@ -689,10 +813,8 @@ Status Renderer::seek(uint64_t frame) {
             return *err;
     }
     for (auto& [key, t] : s.tracks) {
-        if (t.measuring) {
-            t.peak_status = t.peak_api->clear(t.core.instance.get());
-            t.peak_begin = t.expected;
-        }
+        if (t.measuring)
+            t.reset_peaks();
     }
     s.peak_ready = true;
     s.peak = 0;
@@ -704,7 +826,25 @@ double Renderer::peak() const {
 std::span<const Diagnostic> Renderer::warnings() const {
     return state->warnings;
 }
+bool Renderer::synchronous() const { return state->synchronous.has_value(); }
+
+Result<Renderer> Renderer::open_program(const Song& layout, const Registry& registry, const RenderOptions& o,
+                                        ProgramRender program) {
+    if (!program.machine || layout.chips.empty() || layout.loop || !layout.commands.empty() ||
+        o.fade_seconds != 0 || (program.synchronous &&
+        std::ranges::count(layout.chips, program.synchronous->chip, &ChipRequirement::chip) != 1))
+        return Diagnostic{ErrorCode::invalid_input, "invalid machine routing or options", {}, {}};
+    if (std::holds_alternative<std::optional<uint64_t>>(o.loops))
+        return Diagnostic{ErrorCode::unsupported, "program repeats unavailable", {}, {}};
+    return open_impl(layout, registry, o, &program);
+}
+
 Result<Renderer> Renderer::open(const Song& song, const Registry& registry, const RenderOptions& o) {
+    return open_impl(song, registry, o, nullptr);
+}
+
+Result<Renderer> Renderer::open_impl(const Song& song, const Registry& registry, const RenderOptions& o,
+                                     ProgramRender* program) {
     if (!std::isfinite(o.master_gain) || o.master_gain < 0)
         return Diagnostic{ErrorCode::invalid_input, "invalid master gain", {}, {}};
     if (!o.opl4_rom.empty() || o.opl4_crc32) {
@@ -736,25 +876,70 @@ Result<Renderer> Renderer::open(const Song& song, const Registry& registry, cons
         loops = song.loop ? std::max(0, passes - base - 1) : 0;
     }
     if (o.rate < 8000 || o.rate > 192000 || !std::isfinite(o.fade_seconds) || o.fade_seconds < 0 ||
-        (!loops && (!song.loop || (!o.limit_ticks && !unbounded))) || (unbounded && o.fade_seconds != 0))
+        (!program && !loops && (!song.loop || (!o.limit_ticks && !unbounded))) || (unbounded && o.fade_seconds != 0))
         return Diagnostic{ErrorCode::invalid_input, "invalid output rate, fade or unbounded loop", {}, {}};
     const double master = file_master(m);
     auto ticks = song.ticks;
     if (loops) {
-        if (song.loop_ticks && *loops > (UINT64_MAX - ticks) / song.loop_ticks)
+        auto end = end_after(song, *loops);
+        if (!end)
             return Diagnostic{ErrorCode::overflow, "loop duration overflow", {}, {}};
-        ticks += *loops * song.loop_ticks;
+        ticks = *end;
     } else
         ticks = o.limit_ticks.value_or(UINT64_MAX);
     bool natural_end = loops && (!o.limit_ticks || *o.limit_ticks >= ticks);
     if (o.limit_ticks)
         ticks = std::min(ticks, *o.limit_ticks);
     auto length = unbounded ? std::optional<uint64_t>{UINT64_MAX} : frames_at({ticks}, o.rate);
+    uint32_t tenths = 0;
+    uint64_t fade_end = 0, fade_start = 0;
+    if (program) {
+        auto ceiling = [](uint64_t n, uint32_t rate, uint32_t divisor) -> std::optional<uint64_t> {
+            uint32_t rem = 0;
+            auto v = advance_ratio(n, rate, divisor, rem);
+            if (!v || *v >= INT64_MAX)
+                return {};
+            return *v + (rem != 0);
+        };
+        const bool infinite = std::holds_alternative<UnboundedLoops>(o.loops);
+        if (infinite) {
+            ticks = o.limit_ticks.value_or(UINT64_MAX);
+            length = fade_end = fade_start = UINT64_MAX;
+        } else {
+            Diagnostic overflow{ErrorCode::overflow, "program duration overflow", {}, {}};
+            if (program->fade_ms > UINT64_MAX - program->body_ms)
+                return overflow;
+            auto total = program->body_ms + program->fade_ms;
+            auto whole = advance_ratio(total, 441, 10, tenths);
+            auto start = ceiling(program->body_ms, o.rate, 1000);
+            length = ceiling(total, o.rate, 1000);
+            if (!whole || *whole == UINT64_MAX || !start || !length)
+                return overflow;
+            ticks = *whole + (tenths != 0);
+            fade_start = *start;
+            fade_end = *length;
+        }
+        if (o.limit_ticks && (infinite || *o.limit_ticks < ticks)) {
+            ticks = *o.limit_ticks;
+            tenths = 0;
+            length = ceiling(ticks, o.rate, 44100);
+        }
+        natural_end = false;
+    }
     if (!length || (!unbounded && *length > INT64_MAX))
         return Diagnostic{ErrorCode::overflow, "output length overflow", {}, {}};
     Renderer r;
     r.state = std::make_unique<State>(song, o, ticks, *length, loops);
     r.state->natural_end = natural_end;
+    if (program) {
+        r.state->scheduler.reset();
+        r.state->machine = std::move(program->machine);
+        if (program->synchronous)
+            r.state->synchronous = program->synchronous->chip;
+        r.state->tenths = tenths;
+        r.state->fade_end = fade_end;
+        r.state->fade = fade_end - fade_start;
+    }
     for (auto& [id, core] : o.choices.cli.chip)
         if (std::ranges::none_of(song.chips, [&](auto& c) { return c.chip.id == id; }))
             return Diagnostic{ErrorCode::invalid_input, "requested chip not present", {}, {}};
@@ -794,6 +979,38 @@ Result<Renderer> Renderer::open(const Song& song, const Registry& registry, cons
         auto key = req.chip;
         if (r.state->t6w28 && key == noise)
             continue;
+        if (r.state->synchronous == key) {
+            if (o.choices.requested(key))
+                return Diagnostic{ErrorCode::unsupported, "synchronous device cannot be replaced", {}, key};
+            const auto& f = program->synchronous->format;
+            const auto num = f.rate_num, den = f.rate_den;
+            const auto* roles = f.channel_roles;
+            if (!den || den > UINT32_MAX || num > UINT32_MAX || num < 1000 * den || num > 1000000 * den ||
+                !((f.channels == 1 && roles[0] == VGM_OUTPUT_MONO) ||
+                  (f.channels == 2 && roles[0] == VGM_OUTPUT_LEFT && roles[1] == VGM_OUTPUT_RIGHT)))
+                return Diagnostic{ErrorCode::unsupported, "unsupported synchronous PCM format", {}, key};
+            double gain = o.gain.contains(key) ? o.gain.at(key) : 1.;
+            if (!std::isfinite(gain) || gain < 0)
+                return Diagnostic{ErrorCode::invalid_input, "invalid chip gain", {}, key};
+            const auto level = program->file_gains.find(key);
+            const double file_gain = level == program->file_gains.end() ? 1. : level->second;
+            auto& track = r.state->tracks.emplace(key, Track{Core{}, file_gain, 1., {gain}, gain, gain, num, den})
+                              .first->second;
+            track.core.format = f;
+            track.monitor = r.state->machine->monitor();
+            if (track.monitor) {
+                for (const auto& v : track.monitor->info()) {
+                    track.voices.push_back({v.voice_id,v.kind,v.group,v.capabilities,v.name});
+                    track.peak_list.push_back({sizeof(vgm_peak_info_v1),v.voice_id,
+                                               VGM_PEAK_DIRECT,1,{VGM_OUTPUT_MONO},v.name});
+                }
+            }
+            r.state->info.push_back({key, req.variant, {}, {}, {}, {}, Selection::automatic, false,
+                                     req.clock_hz, 0, 0, num, den, f.channels});
+            if (auto err = track.setup_converter(o.quality, o.rate, key))
+                return *err;
+            continue;
+        }
         uint64_t flags = m.feedback | (uint64_t(m.shift) << 16) | (uint64_t(m.sn_flags) << 24);
         vgm_config_option_v1 options[] = {
             {sizeof(vgm_config_option_v1), VGM_CONFIG_VGM_VERSION, 0, 0, m.version},
@@ -847,26 +1064,46 @@ Result<Renderer> Renderer::open(const Song& song, const Registry& registry, cons
             options[1].value = key.id == ChipId::ym2203   ? m.ym2203_flags
                                : key.id == ChipId::ym2608 ? m.ym2608_flags
                                                           : m.ay_flags;
+            if (song.s98 && key.id == ChipId::ay8910 && req.variant == Variant(VGM_VARIANT_YM2149))
+                options[1].value = 0x10;
             options[1].flags = options[1].value ? VGM_OPTION_REQUIRED : 0;
         }
         auto request = req;
+        unsigned pan = song.s98 ? song.s98->pan[static_cast<size_t>(key.id) * 2 + key.instance] : 0;
         if (key == tone)
             request.required_caps |= paired_caps;
         const bool external_opl4 = key.id == ChipId::ymf278b && !o.opl4_rom.empty();
         if (external_opl4 || (key.id == ChipId::ym2608 && !o.opna_rhythm.empty()))
             request.required_caps |= VGM_CAP_ROM;
-        auto selection =
-            registry.create(request, o.choices,
-                            {options, key.id == ChipId::sn76489 || key.id == ChipId::sega_pcm ||
+        const std::span<const vgm_config_option_v1> config{
+                             options, key.id == ChipId::sn76489 || key.id == ChipId::sega_pcm ||
                                               key.id == ChipId::okim6258 || key.id == ChipId::okim6295 ||
                                               key.id == ChipId::es5503 || key.id == ChipId::es5505 ||
                                               key.id == ChipId::c352 || key.id == ChipId::msm5205 ||
                                               key.id == ChipId::k054539 || key.id == ChipId::ym2203 ||
                                               key.id == ChipId::ym2608 || key.id == ChipId::ay8910
                                           ? 2u
-                                          : 1u});
+                                          : 1u};
+        // An optional program device may never be accessed. Defer absence only,
+        // never a failed creation or a requested core that could not be found.
+        if (program && program->optional_chip == key && !o.choices.requested(key) &&
+            std::ranges::none_of(registry.factories(), [&](const auto& f) {
+                const auto& d = f.descriptor;
+                return !f.module && std::ranges::any_of(std::span(d.support, d.support_count),
+                    [&](const auto& s) { return s.chip_id == uint32_t(key.id); });
+            }))
+            continue;
+        auto selection = registry.create(request, o.choices, config);
+        if (pan && key.id == ChipId::ay8910 && song.mode == Mode::compatibility) {
+            if (auto* d = std::get_if<Diagnostic>(&selection); d && d->code == ErrorCode::unsupported) {
+                request.required_caps &= ~VGM_CAP_STEREO_MASK;
+                selection = registry.create(request, o.choices, config);
+                pan = 0;
+                r.state->warnings.push_back({ErrorCode::unsupported, "ignored unsupported S98 PSG PAN", {}, key});
+            }
+        }
         if (auto* d = std::get_if<Diagnostic>(&selection)) {
-            if (song.mode == Mode::compatibility && d->code == ErrorCode::unsupported &&
+            if (!program && song.mode == Mode::compatibility && d->code == ErrorCode::unsupported &&
                 !external_opl4 && !o.choices.requested(key)) {
                 r.state->warnings.push_back(*d);
                 continue;
@@ -902,6 +1139,10 @@ Result<Renderer> Renderer::open(const Song& song, const Registry& registry, cons
         if (!std::isfinite(gain) || gain < 0)
             return Diagnostic{ErrorCode::invalid_input, "invalid chip gain", {}, key};
         FileLevel main, paired;
+        if (program) {
+            if (auto it = program->file_gains.find(key); it != program->file_gains.end())
+                main.gain = it->second;
+        }
         for (auto& v : m.volumes) {
             if (v.chip != key)
                 continue;
@@ -980,6 +1221,21 @@ Result<Renderer> Renderer::open(const Song& song, const Registry& registry, cons
             r.state->tracks
                 .emplace(key, Track{std::move(core), main_level, paired_level, {gain}, gain, gain, num, den})
                 .first->second;
+        if (pan && key.id == ChipId::ay8910)
+            track.ay_pan = static_cast<uint8_t>(pan);
+        else if (pan && key.id == ChipId::ym2203) {
+            if (builtin_opn) {
+                // ymfm.opn exposes FM, then SSG A/B/C. The file orders FM last.
+                for (unsigned ch = 0; ch < 4; ++ch)
+                    track.mute[ch] = static_cast<uint8_t>((pan >> (2 * ((ch + 3) % 4))) & 3);
+            } else {
+                Diagnostic d{ErrorCode::unsupported, "unknown S98 YM2203 PAN routing", {}, key};
+                if (song.mode == Mode::strict)
+                    return d;
+                warnings.push_back(d);
+            }
+        } else if (pan)
+            track.mute.fill(static_cast<uint8_t>(pan));
         if (key.id == ChipId::pokey && song.mode == Mode::compatibility && !writes_pokey_skctl(song, key)) {
             track.initialize_pokey = true;
             warnings.push_back({ErrorCode::invalid_input,
@@ -1012,16 +1268,15 @@ Result<Renderer> Renderer::open(const Song& song, const Registry& registry, cons
             }
             track.custom_melody = bank.empty() || o.custom_melody;
         }
+        track.s98_opna = song.s98 && key.id == ChipId::ym2608;
         if (auto err = track.restore(key, r.state->rhythm, r.state->opl4_rom))
             return *err;
-        if (o.quality == Quality::band_limited && num != den * o.rate) {
-            int error = 0;
-            track.converter.reset(src_new(SRC_SINC_MEDIUM_QUALITY, track.core.format.channels, &error));
-            if (!track.converter)
-                return Diagnostic{ErrorCode::core_failure, src_strerror(error), {}, key};
-        }
+        if (auto err = track.setup_converter(o.quality, o.rate, key))
+            return *err;
     }
-    if (!*length)
+    if (song.s98 && r.state->tracks.empty())
+        return Diagnostic{ErrorCode::unsupported, "no playable S98 devices", {}, {}};
+    if (!program && !*length)
         if (auto error = r.state->fill())
             return *error;
     return r;
@@ -1031,6 +1286,10 @@ Result<std::span<const VoiceInfo>> Renderer::voices(ChipKey key) {
     if (it == state->tracks.end())
         return Diagnostic{ErrorCode::invalid_input, "unknown track", {}, key};
     auto& t = it->second;
+    if (t.monitor)
+        return std::span<const VoiceInfo>(t.voices);
+    if (state->synchronous == key)
+        return Diagnostic{ErrorCode::unsupported, "no synchronous voice extension", {}, key};
     if (t.voice_api)
         return std::span<const VoiceInfo>(t.voices);
     const void* table{};
@@ -1072,6 +1331,8 @@ Result<vgm_voice_state_v1> Renderer::voice_state(ChipKey key, uint32_t id) {
         return Diagnostic{ErrorCode::invalid_input, "unknown voice ID", {}, key};
     if (!(v->capabilities & VGM_VOICE_INFO_STATE))
         return Diagnostic{ErrorCode::unsupported, "voice state unavailable", {}, key};
+    if (t.monitor)
+        return t.monitor->state(id);
     vgm_voice_state_v1 s{};
     s.struct_size = sizeof(s);
     if (t.voice_api->state(t.core.instance.get(), id, &s) != VGM_OK || s.struct_size != sizeof(s) ||
@@ -1089,6 +1350,12 @@ vgm_status Renderer::peak_info(ChipKey key, std::span<const vgm_peak_info_v1>& o
     if (it == state->tracks.end())
         return VGM_INVALID_ARGUMENT;
     auto& t = it->second;
+    if (t.monitor) {
+        out = t.peak_list;
+        return VGM_OK;
+    }
+    if (state->synchronous == key)
+        return VGM_UNSUPPORTED;
     if (!t.peak_api) {
         const void* raw{};
         auto rc = t.core.query_extension(VGM_EXT_VOICE_PEAK, 1, 0, &raw);
@@ -1136,6 +1403,10 @@ vgm_status Renderer::enable_peaks(ChipKey key, bool enabled) {
     auto& t = state->tracks.at(key);
     if (t.measuring == enabled)
         return t.peak_status;
+    if (t.monitor) {
+        t.measuring = enabled;
+        return t.reset_peaks();
+    }
     rc = t.peak_api->enable(t.core.instance.get(), enabled);
     if (rc == VGM_OK) {
         t.measuring = enabled;
@@ -1152,9 +1423,7 @@ vgm_status Renderer::clear_peaks(ChipKey key) {
     if (rc != VGM_OK)
         return rc;
     auto& t = state->tracks.at(key);
-    t.peak_begin = t.expected;
-    t.peak_status = t.peak_api->clear(t.core.instance.get());
-    return t.peak_status;
+    return t.reset_peaks();
 }
 vgm_status Renderer::voice_peak(ChipKey key, uint32_t id, vgm_voice_peak_v1& out) {
     std::span<const vgm_peak_info_v1> list;
@@ -1171,7 +1440,17 @@ vgm_status Renderer::voice_peak(ChipKey key, uint32_t id, vgm_voice_peak_v1& out
         return t.peak_status;
     vgm_voice_peak_v1 p{};
     p.struct_size = sizeof(p);
-    rc = t.peak_api->read(t.core.instance.get(), id, &p);
+    if (t.monitor) {
+        p.end = t.expected;
+        p.begin = t.measuring ? t.peak_begin : p.end;
+        p.state = !t.measuring ? VGM_PEAK_DISABLED :
+                  p.begin == p.end ? VGM_PEAK_EMPTY : VGM_PEAK_VALID;
+        if (p.state == VGM_PEAK_VALID) {
+            p.valid_mask = 1;
+            p.peak[0] = t.monitor->peak(id);
+        }
+    } else
+        rc = t.peak_api->read(t.core.instance.get(), id, &p);
     if (rc != VGM_OK)
         return rc;
     // expected excludes the synthetic silence inserted for a sub-frame song.
@@ -1197,6 +1476,8 @@ vgm_status Renderer::pcm_state(ChipKey key, uint32_t id, vgm_pcm_voice_state_v1&
     if (it == state->tracks.end())
         return VGM_INVALID_ARGUMENT;
     auto& t = it->second;
+    if (state->synchronous == key)
+        return VGM_UNSUPPORTED;
     if (!t.pcm_api) {
         const void* table{};
         auto rc = t.core.query_extension(VGM_EXT_PCM_VOICE, 1, 0, &table);
@@ -1345,7 +1626,7 @@ Result<size_t> Renderer::pull(std::span<float> out, std::span<const TrackTap> ta
                 }
             }
         }
-        auto remaining = s.frames - s.position;
+        auto remaining = s.fade_end - s.position;
         double envelope = remaining > s.fade ? 1.
                           : s.fade == 1      ? 0.
                                              : double(remaining - 1) / double(s.fade - 1);

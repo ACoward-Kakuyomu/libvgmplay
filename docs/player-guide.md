@@ -166,11 +166,11 @@ YM2608 があってもリズムを使うかはこの列挙だけでは決まら�
 
 ## 自作の旋律表を使う
 
-次のコマンドは runtime の親から実行する。内蔵音色と同じ結果を得られるので、手元の表に置き換える前に確認できる。既知旋律の CRC 専用オプションは使わない。
+次のコマンドは runtime の親から実行する。内蔵音色と同じ結果を得られるので、手元の表に置き換える前に確認できる。旋律だけを変更する場合は `--opll-melody` または `--vrc7-melody` に120バイトの表を渡す。
 
 ```sh
 ./runtime/bin/vgmplay render ym2413.vgz -o ym.wav --opll-bank runtime/share/libvgmplay/instruments/original/ym2413.bin
-./runtime/bin/vgmplay render vrc7.vgz -o vrc.wav --custom-vrc7-melody runtime/share/libvgmplay/instruments/original/vrc7-melody.bin
+./runtime/bin/vgmplay render vrc7.vgz -o vrc.wav --vrc7-melody runtime/share/libvgmplay/instruments/original/vrc7-melody.bin
 ```
 
 未指定部分は内蔵表を使う。次の bank は対象機種用の std::array<uint8_t, 120>。drums は空または24バイトの std::vector<uint8_t>。リズムだけの変更では旋律欄と melody_mode は既定のままにする。CLI では `--opll-rhythm drums.bin` を使う。任意表の内容はアプリ側で確認する。
@@ -179,16 +179,17 @@ YM2608 があってもリズムを使うかはこの列挙だけでは決まら�
 auto options = player.options();
 const auto kind = player.required_bank();
 if (kind == VGM_PLAYER_YM2413 || kind == VGM_PLAYER_VRC7) {
-    auto& field = kind == VGM_PLAYER_YM2413 ? options.opll_melody : options.vrc7_melody;
-    field = {bank.data(), bank.size()};
-    options.melody_mode = 1;
+    if (kind == VGM_PLAYER_YM2413)
+        vgm::set_opll_melody(options, bank);
+    else
+        vgm::set_vrc7_melody(options, bank);
     if (kind == VGM_PLAYER_YM2413 && !drums.empty())
         options.opll_rhythm = {drums.data(), drums.size()};
 }
 player.open(options);
 ```
 
-[Player 1.4 の条件](player-reference.md) を満たす場合だけ利用できる。標準経路の CRC エラーから自動で切り替えない。
+[Player 1.4 の条件](player-reference.md) を満たす場合だけ利用できる。ヘルパーは音色をコピーしない。open が戻るまで bank を保持する。固定 CRC 検査が必要な場合はヘルパーを使わず、既定モードで旋律欄に設定する。
 
 ## YM2413 / VRC7 音色ファイルの仕様
 

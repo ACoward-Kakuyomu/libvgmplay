@@ -79,9 +79,9 @@ Additional feedback/shift pairs are 0x03/15, 0x06/16, 0x0C/17 and 0x22/16 with b
 
 Standard YM2413 prefers `emu2413` then `ymfm.opll`. Both use shared instruments, REG port 0 and clock/72. Sum melody and rhythm, divide by 32768 and duplicate mono in the host.
 
-Both advertise VGM_CAP_ROM. For an explicitly selected known melody, transfer `ym2413-melody.bin` once via write_memory after create and each reset, before register writes or advancing. Set region_kind to VGM_REGION_ROM, region_id, flags and address to 0, image_size and byte_count to 120. CRC32 is 0x24F644DD. No partial or duplicate transfers. The core copies the data and combines it with 24 supplied rhythm bytes. The host also transfers to dynamic versions with matching IDs and capabilities. Other IDs are exempt. Known melodies use CC BY-SA. Player sends its built-in MIT instruments via optional extensions below.
+Both advertise VGM_CAP_ROM. For an explicitly selected known melody in Player mode 0, transfer `ym2413-melody.bin` once via write_memory after create and each reset, before register writes or advancing. Set region_kind to VGM_REGION_ROM, region_id, flags and address to 0, image_size and byte_count to 120. CRC32 is 0x24F644DD. No partial or duplicate transfers. The core copies the data and combines it with 24 supplied rhythm bytes. The host also transfers to dynamic versions with matching IDs and capabilities. Other IDs are exempt. Known melodies use CC BY-SA. Player sends its built-in MIT instruments via optional extensions below.
 
-VRC7 (VGM_VARIANT_VRC7, 1) is available only with emu2413. For known melodies use the same contract with `vrc7-melody.bin` (CRC32 0x939C2E88). Only six FM voices sound. Rhythm and voice 7–9 writes have no effect. Known melodies are excluded from the package. See [distribution terms](distribution.en.md) for external materials.
+VRC7 (VGM_VARIANT_VRC7, 1) is available only with emu2413. For reference melodies in Player mode 0 use the same contract with `vrc7-melody.bin` (CRC32 0x939C2E88). Only six FM voices sound. Rhythm and voice 7–9 writes have no effect. Known melodies are excluded from the package. See [distribution terms](distribution.en.md) for external materials.
 
 `ymfm.opn2` handles standard YM2612, PORT 0/1, clock/144 stereo, direct DAC and sample-boundary timers. Reset rebuilds the DAC latch too. Divide integer output by 32768. Preserve idle DAC DC (504/32768). Variant 1 (YM3438) uses dedicated generation with zero idle DC. The [pitch formula](https://jppass.jp/mdtracer/ym2612-technical-notes/) at multiplier 1 is `clock/144 × FNUM × 2^(block−1) / 2^20`.
 
@@ -137,6 +137,10 @@ Use vgm_voice_api_v1 only when `query_extension(instance, VGM_EXT_VOICE, 1, 0, &
 - VGM_VOICE_INFO_STATE requires state. Set output struct_size first. time and kind are always valid. In valid_fields, ACTIVE and KEY_ON indicate gate state and key command as 0 or 1. FREQUENCY gives finite nonnegative reference Hz. PAN bits 0 and 1 mean left and right. INSTRUMENT is the patch number. See [units](player-api.en.md) for POSITION and LEVEL. Never infer missing values. Queries must neither advance the instance nor read registers with side effects.
 - A missing or nonconforming extension alone does not disqualify ordinary playback. Missing capabilities give VGM_UNSUPPORTED. Invalid index or voice_id, NULL or insufficient capacity gives VGM_INVALID_ARGUMENT. Playback ownership, non-reentrancy and exception rules apply.
 
+Starting with core version 1.3.0, emu2149, mame.scc and mame.huc6280 support per-voice mute. State and peak queries share voice IDs. Muting gates each contribution after synthesis and before peak measurement and summation. Shared envelopes, noise, waves and modulation continue. Check capabilities per voice for external implementations.
+
+The Player provides the same controls for the internal synchronous NSF NES APU:0 track. It does not enumerate this track as a plugin. Voice IDs can have gaps depending on the declared expansions. VRC7 and 5B use separate regular tracks. See the [Player tables](player-api.en.md) for IDs and measurement points.
+
 ## VGM_EXT_PCM_VOICE 1.0
 
 This extension does not manage periodicity, confidence or saved corrections. The [Player](player-reference.en.md) estimates pitch on request from a complete copy. Cores must not report a playback rate or estimated pitch as the voice reference frequency.
@@ -149,7 +153,7 @@ Optional extension ID 4. Enumerate VGM_VOICE_PCM in Voice 1.0 and provide both s
 
 ## ABI 1.0 layout
 
-Default alignment for Windows x64, Linux x64 and macOS ARM64. Sizes and offsets are in bytes in header declaration order. vgm_status is signed 32-bit. Function pointers and opaque vgm_instance pointers occupy 8 bytes. The Plugin ABI and the optional Voice, OPLL, PCM Voice (introduced in 1.1.0-rc.1) and Voice Peak (introduced in 1.1.0-rc.2) extensions each preserve existing layouts and semantics within their respective major versions. Chip coverage, observation precision and mute location are outside that guarantee.
+Default alignment for Windows x64, Linux x64 and macOS ARM64. Sizes and offsets are in bytes in header declaration order. vgm_status is signed 32-bit. Function pointers and opaque vgm_instance pointers occupy 8 bytes. The Plugin ABI and the optional Voice, OPLL, PCM Voice and Voice Peak extensions each preserve existing layouts and semantics within their respective major versions. libvgmplay 1.1.0 introduced PCM Voice and Voice Peak. Chip coverage, observation precision and mute location are outside that guarantee.
 
 | Type | Size | Alignment | Offsets |
 |---|---:|---:|---|
@@ -211,7 +215,7 @@ Standard variant, FC clock, REG8 | ROM | STEREO | TIMING_SAMPLE. In 44 aa dd, bi
 
 ## Optional melody extension 1.0
 
-Plugin ABI 1.0 table length is unchanged. Use write_memory above for known tables. For built-in or custom melodies call `query_extension(instance, VGM_EXT_OPLL_MELODY, 1, 0, &table)`. Unsupported extensions return VGM_UNSUPPORTED. The plugin owns vgm_opll_melody_api_v1 for the instance lifetime. Require major 1, reserved 0, full 1.0 size or larger and non-NULL load. Immediately after create or reset call `load(instance, bytes, 120)` once in place of the usual transfer. The core copies borrowed bytes during the call. Supply instruments 1–15 in order at 8 bytes each. Reject known tables for the other chip. Exclude external instruments from core license_spdx.
+Plugin ABI 1.0 table length is unchanged. Use write_memory above for Player mode 0 reference tables. The CLI sends explicitly supplied melodies, including reference tables, as custom melodies. For built-in or custom melodies call `query_extension(instance, VGM_EXT_OPLL_MELODY, 1, 0, &table)`. Unsupported extensions return VGM_UNSUPPORTED. The plugin owns vgm_opll_melody_api_v1 for the instance lifetime. Require major 1, reserved 0, full 1.0 size or larger and non-NULL load. Immediately after create or reset call `load(instance, bytes, 120)` once in place of the usual transfer. The core copies borrowed bytes during the call. Supply instruments 1–15 in order at 8 bytes each. Reject known tables for the other chip. Exclude external instruments from core license_spdx.
 
 For YM2413 rhythm use `query_extension(instance, VGM_EXT_OPLL_RHYTHM, 1, 0, &table)` (ID 3). Apply melody version, lifetime and validation rules to vgm_opll_rhythm_api_v1. After create or reset and before melody transfer call `load(instance, bytes, 24)` once with 8 bytes each for BD, HH/SD and TOM/CYM. No partial transfers or replacement. Reset clears rhythm and seek resupplies it. Both built-ins return VGM_UNSUPPORTED if 0x0E bit 5 is set without data. Never send rhythm to VRC7. Player sends built-in rhythm only to valid rhythm extensions. Known melody ROM transfers remain possible without the extension. Explicit rhythm selection requires extension support.
 

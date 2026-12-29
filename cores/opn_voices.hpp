@@ -29,7 +29,8 @@ template <class Engine> struct ObservedOpn : Engine {
     static constexpr bool four = std::is_same_v<Engine, ymfm::ym2610>;
     static constexpr bool dac = std::is_same_v<Engine, ymfm::ym3438>;
     static constexpr unsigned base = small ? 3 : 6;
-    bool keys[6]{};
+    uint8_t keys[6]{};
+    bool s98_retrigger{};
 
     void observe_peaks(const float* out, float (*peaks)[Engine::OUTPUTS]) const requires (!dac) {
         for (unsigned i = 0; i < base; ++i)
@@ -47,8 +48,23 @@ template <class Engine> struct ObservedOpn : Engine {
     }
     void observe_key(const vgm_write_v1& w) {
         unsigned ch = w.value & 3;
-        if (!w.port && w.address == 0x28 && ch != 3)
-            keys[ch + (!small && (w.value & 4) ? 3 : 0)] = (w.value & 0xf0) != 0;
+        if (w.port || w.address != 0x28 || ch == 3)
+            return;
+        if (!small && (w.value & 4))
+            ch += 3;
+        const auto next = uint8_t(w.value >> 4);
+        if constexpr (std::is_same_v<Engine, ymfm::ym2608>) {
+            if (s98_retrigger) {
+                // Latch only falling edges before another write can overwrite them.
+                // prepare() updates the key state without clocking FM, timers or PCM.
+                const unsigned released = keys[ch] & ~unsigned(next);
+                auto* channel = this->m_fm.debug_channel(ch);
+                for (unsigned i = 0; i < 4; ++i)
+                    if (released & (1u << i))
+                        channel->debug_operator(i)->prepare();
+            }
+        }
+        keys[ch] = next;
     }
     unsigned voice_count() const { return base + (dac ? 0 : 3) - (four ? 2 : 0); }
     vgm_voice_info_v1 voice_info(unsigned index) const {
@@ -79,7 +95,7 @@ template <class Engine> struct ObservedOpn : Engine {
         auto* ch = fm.debug_channel(id);
         auto off = ch->choffs();
         s.valid_fields = VGM_VOICE_ACTIVE | VGM_VOICE_KEY_ON;
-        s.key_on = keys[id];
+        s.key_on = keys[id] != 0;
         s.active = carrier_active(ch, r.ch_algorithm(off));
         if constexpr (std::is_same_v<Engine, ymfm::ym2608>)
             if (id >= 3 && !(this->m_irq_enable & 0x80))

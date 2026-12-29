@@ -35,6 +35,7 @@ class Scheduler {
     Time now_{}, due_{};
     bool repeated_{};
     uint64_t loop_offset_{};
+    uint32_t sync_phase_{};
     size_t dac_offset_{};
     struct Dac {
         const Stream* target{};

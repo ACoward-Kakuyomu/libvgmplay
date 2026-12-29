@@ -200,7 +200,7 @@ runtime_link = true
 upstream_modifications = true
 third_party_dependencies = []
 system_dependencies = ["C++ runtime", "math"]
-files = ["cmake/Nes.cmake","cores/nes.cpp","third_party/tetorica/cores/tetorica-nes/AUTHORS-JSNES.md","third_party/tetorica/cores/tetorica-nes/LICENSE-FDS","third_party/tetorica/cores/tetorica-nes/LICENSE-JSNES","third_party/tetorica/cores/tetorica-nes/nes_core.cpp","third_party/tetorica/cores/tetorica-nes/nes_core.h"]
+files = ["cmake/Nes.cmake","cmake/NsfApu.cmake","cores/nes.cpp","src/machine/nsf_apu.cpp","src/machine/nsf_apu.hpp","third_party/tetorica/cores/tetorica-nes/AUTHORS-JSNES.md","third_party/tetorica/cores/tetorica-nes/LICENSE-FDS","third_party/tetorica/cores/tetorica-nes/LICENSE-JSNES","third_party/tetorica/cores/tetorica-nes/nes_core.cpp","third_party/tetorica/cores/tetorica-nes/nes_core.h"]
 
 [[component]]
 name = "tetorica-wonderswan"
@@ -357,3 +357,99 @@ upstream_modifications = true
 third_party_dependencies = []
 system_dependencies = ["C++ runtime", "math"]
 files = ["cores/ics2115.cpp","third_party/mame/docs/legal/BSD-3-Clause"]
+
+[[component]]
+name = "icu-s98"
+scope = "runtime-s98-data"
+upstream_url = "https://github.com/unicode-org/icu"
+commit = "ddc6b66926bfac6036144ca9902992a0d6d50af9"
+license_expression = "Unicode-3.0"
+upstream_modifications = true
+third_party_dependencies = []
+system_dependencies = []
+runtime_link = true
+files = ["third_party/icu/LICENSE","third_party/icu/s98_table.hpp"]
+
+[[component]]
+name = "chips-z80"
+upstream_url = "https://github.com/floooh/chips"
+commit = "7ef8776f637a6424ac615da64de6b968b06de791"
+scope = "runtime-kss"
+runtime_link = true
+license_expression = "Zlib"
+upstream_modifications = false
+third_party_dependencies = []
+system_dependencies = ["C standard library"]
+files = ["third_party/chips/chips/z80.h","third_party/chips/LICENSE"]
+
+[[component]]
+name = "cpu-huc6280"
+upstream_url = "https://github.com/kxkx5150/CPU-HuC6280-cpp"
+commit = "5fa0023ba64605da51dcce7f6f33b47549d970cc"
+scope = "runtime-hes"
+runtime_link = true
+license_expression = "MIT"
+upstream_modifications = true
+system_dependencies = []
+third_party_dependencies = []
+files = ["src/machine/hes_cpu.cpp","src/machine/hes_cpu.hpp","third_party/cpu-huc6280/LICENSE"]
+
+[[component]]
+name = "qe6502"
+upstream_url = "https://github.com/nnqe/qe6502"
+commit = "7af43cec306de72459e0b71d6587066876afaa3a"
+scope = "runtime-nsf-cpu"
+runtime_link = true
+license_expression = "MIT"
+upstream_modifications = false
+system_dependencies = []
+third_party_dependencies = []
+files = ["third_party/qe6502/cpu/include/qe6502/qe6502_version.h","third_party/qe6502/cpu/include/qe6502/qe6502.h","third_party/qe6502/cpu/src/control_store/nes_block.inc","third_party/qe6502/cpu/src/control_store/nmos_block.inc","third_party/qe6502/cpu/src/control_store/rw_block.inc","third_party/qe6502/cpu/src/control_store/st_block.inc","third_party/qe6502/cpu/src/control_store/wdc_block.inc","third_party/qe6502/cpu/src/qe6502.c","third_party/qe6502/LICENSE"]
+
+[[component]]
+name = "mame-spc700"
+upstream_url = "https://github.com/mamedev/mame"
+commit = "f34f02505e32c1993c6a782b6814232cbfc74e36"
+scope = "runtime-spc"
+runtime_link = true
+license_expression = "BSD-3-Clause"
+upstream_modifications = true
+system_dependencies = []
+third_party_dependencies = []
+files = ["src/machine/spc/cpu.cpp","src/machine/spc/cpu.hpp","third_party/mame/COPYING","third_party/mame/docs/legal/BSD-3-Clause"]
+
+[[component]]
+name = "lakesnes-dsp"
+upstream_url = "https://github.com/angelo-wf/LakeSnes"
+commit = "9db90b86e46a377609305e298dd92d71cd1d4c8a"
+scope = "runtime-spc"
+runtime_link = true
+license_expression = "MIT"
+upstream_modifications = true
+system_dependencies = []
+third_party_dependencies = []
+files = ["src/machine/spc/dsp.cpp","src/machine/spc/dsp.hpp","third_party/lakesnes/LICENSE.txt"]
+
+[[component]]
+name = "mame-psx"
+upstream_url = "https://github.com/mamedev/mame"
+commit = "f34f02505e32c1993c6a782b6814232cbfc74e36"
+scope = "runtime-psf1"
+runtime_link = true
+license_expression = "BSD-3-Clause"
+upstream_modifications = false
+system_dependencies = []
+third_party_dependencies = []
+files = ["src/machine/psx/cpu.cpp","third_party/mame/COPYING","third_party/mame/docs/legal/BSD-3-Clause","third_party/mame/src/devices/cpu/psx/psxdefs.h"]
+
+[[component]]
+name = "tetorica-ps1-spu"
+upstream_url = "https://github.com/kyorohiro/tetorica-soundchip-native"
+commit = "cd57151d84d443e9e507c9ac0c63e47c723baeeb"
+scope = "runtime-psf1"
+runtime_link = true
+license_expression = "BSD-3-Clause"
+upstream_modifications = true
+system_dependencies = []
+third_party_dependencies = []
+files = ["src/machine/psx/adpcm.cpp","src/machine/psx/envelope.cpp","src/machine/psx/sound.cpp","src/machine/psx/spu.h","third_party/tetorica/cores/mame-ps1-spu/LICENSE"]

@@ -82,7 +82,8 @@ struct Device {
         return {};
     }
     char poll() {
-        std::this_thread::sleep_for(std::chrono::milliseconds(2));
+        if (!opened || !queue->needs_refill())
+            std::this_thread::sleep_for(std::chrono::milliseconds(2));
 #ifdef _WIN32
         if (_isatty(_fileno(stdin)) && _kbhit()) {
             const int key = _getch();
@@ -105,7 +106,8 @@ int play(Player& player) {
     Queue queue(renderer.frames());
     Device device;
     std::cerr << "p pause/resume, b/f -/+5s, r rewind, q stop (Enter on Unix)\n";
-    auto error = run(renderer, queue, device);
+    const auto format = player.format_info().format;
+    auto error = run(renderer, queue, device, format != VGM_PLAYER_FORMAT_VGM && format != VGM_PLAYER_FORMAT_S98);
     if (error) {
         std::cerr << error->message << '\n';
         return 5;

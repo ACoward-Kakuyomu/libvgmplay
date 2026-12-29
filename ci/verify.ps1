@@ -7,8 +7,13 @@ $work = (New-Item -Type Directory "$buildPath/verify-$([guid]::NewGuid().ToStrin
 if ($Tests) {
     ctest --test-dir $buildPath --no-tests=error --output-on-failure --output-junit "$work/result.xml"
     [xml]$report = Get-Content "$work/result.xml" -Raw
-    if ($report.testsuite.tests -ne 26 -or $report.testsuite.skipped -ne 0 -or $report.SelectNodes('//skipped').Count) {
-        throw 'Expected twenty-six mandatory Player and Plugin tests'
+    if ($report.testsuite.tests -ne 54 -or $report.testsuite.skipped -ne 0 -or $report.SelectNodes('//skipped').Count) {
+        throw 'Expected 54 mandatory Player and Plugin tests'
+    }
+    foreach ($case in 'PsfSingleSongTagsAndPlaylist','PsfRatesSeekAndControls','PsfFileLevelIsSignedAndAppliedOnce') {
+        if ($report.testsuite.testcase.name -cnotcontains "PlayerApi.$case") {
+            throw "Missing mandatory PlayerApi.$case"
+        }
     }
 }
 cmake --install $buildPath --prefix "$work/staging"

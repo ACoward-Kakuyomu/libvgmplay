@@ -15,7 +15,7 @@ struct Hudson {
                                                        1,
                                                        "mame.huc6280",
                                                        "MAME HuC6280",
-                                                       "1.2.0",
+                                                       "1.3.0",
                                                        "f34f02505e32c1993c6a782b6814232cbfc74e36",
                                                        "BSD-3-Clause",
                                                        &support};
@@ -137,10 +137,12 @@ struct Hudson {
                           int(c.control & 31);
         return volume[std::min(31, attenuation)];
     }
+    unsigned muted{};
+    void apply_mute(unsigned bits) { muted = bits; }
     unsigned voice_count() const { return 6; }
     vgm_voice_info_v1 voice_info(unsigned i) const {
         constexpr const char* names[]{"Wave 1", "Wave 2", "Wave 3", "Wave 4", "Wave 5", "Wave 6"};
-        return {sizeof(vgm_voice_info_v1), i, VGM_VOICE_WAVE, 0, VGM_VOICE_INFO_STATE, names[i]};
+        return {sizeof(vgm_voice_info_v1), i, VGM_VOICE_WAVE, 0, VGM_VOICE_INFO_STATE | VGM_VOICE_INFO_MUTE, names[i]};
     }
     void voice_state(unsigned i, unsigned clock, vgm_voice_state_v1& s) const {
         const auto& c = voices[i];
@@ -172,7 +174,7 @@ struct Hudson {
         for (unsigned bus = 0; bus < 2; ++bus) {
             int total = 0;
             for (unsigned i = 0; i < peak_voices; ++i) {
-                int value = partial[i][bus];
+                const int value = (muted & (1u << i)) ? 0 : partial[i][bus];
                 total += value;
                 if (peaks)
                     peaks[i][bus] = std::max(peaks[i][bus], std::abs(float(value)) / (32768 * divider));

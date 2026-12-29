@@ -14,7 +14,7 @@ struct Ay {
                                                        3,
                                                        "emu2149",
                                                        "emu2149",
-                                                       "1.2.0",
+                                                       "1.3.0",
                                                        "02fc5f0b411c35e3d69cc7f161595b56b4fda4f2",
                                                        "MIT",
                                                        variants};
@@ -26,10 +26,12 @@ struct Ay {
     bool extended_envelope{};
     unsigned envelope_shift[3]{};
     unsigned raw_level[3]{};
+    unsigned muted{};
+    void apply_mute(unsigned bits) { muted = bits; }
     unsigned voice_count() const { return 3; }
     vgm_voice_info_v1 voice_info(unsigned i) const {
         constexpr const char* names[]{"Tone A", "Tone B", "Tone C"};
-        return {sizeof(vgm_voice_info_v1), i, VGM_VOICE_TONE, 0, VGM_VOICE_INFO_STATE, names[i]};
+        return {sizeof(vgm_voice_info_v1), i, VGM_VOICE_TONE, 0, VGM_VOICE_INFO_STATE | VGM_VOICE_INFO_MUTE, names[i]};
     }
     void voice_state(unsigned i, unsigned clock, vgm_voice_state_v1& s) const {
         s.valid_fields = VGM_VOICE_ACTIVE | VGM_VOICE_PAN | VGM_VOICE_LEVEL;
@@ -90,6 +92,8 @@ struct Ay {
         PSG_calc(chip.get());
         out[0] = out[1] = 0;
         for (unsigned i = 0; i < 3; ++i) {
+            if (muted & (1u << i))
+                continue;
             float value = chip->ch_out[i] / 32768.f;
             // The AY table duplicates each level. Zero stays zero after attenuation.
             if (envelope_shift[i] && chip->ch_out[i])

@@ -102,6 +102,50 @@ void Decoder::extra(size_t p) {
         warn(p + 4, "ignoring second clock offset shared with volume table (no dual chip)");
 }
 
+bool valid_utf8(std::string_view bytes) {
+    for (size_t i = 0; i < bytes.size();) {
+        unsigned a = uint8_t(bytes[i++]);
+        if (a < 128)
+            continue;
+        if (a < 0xc2 || a > 0xf4)
+            return false;
+        unsigned n = a < 0xe0 ? 1 : a < 0xf0 ? 2 : 3;
+        unsigned cp = a & (63u >> n);
+        if (bytes.size() - i < n)
+            return false;
+        for (unsigned k = 0; k < n; ++k) {
+            unsigned b = uint8_t(bytes[i++]);
+            if ((b & 0xc0) != 0x80)
+                return false;
+            cp = (cp << 6) | (b & 63);
+        }
+        if ((n == 2 && cp < 0x800) || (n == 3 && cp < 0x10000) ||
+            (cp >= 0xd800 && cp <= 0xdfff) || cp > 0x10ffff)
+            return false;
+    }
+    return true;
+}
+
+void append_utf8(std::string& field, uint32_t cp) {
+    auto emit = [&](unsigned v) { field.push_back(static_cast<char>(v)); };
+    if (cp < 128)
+        emit(cp);
+    else {
+        if (cp < 2048)
+            emit(192 | (cp >> 6));
+        else {
+            if (cp < 65536)
+                emit(224 | (cp >> 12));
+            else {
+                emit(240 | (cp >> 18));
+                emit(128 | ((cp >> 12) & 63));
+            }
+            emit(128 | ((cp >> 6) & 63));
+        }
+        emit(128 | (cp & 63));
+    }
+}
+
 void Decoder::gd3(size_t p) {
     if (r.u32(p) != 0x20336447)
         fail(p, "invalid GD3 signature");
@@ -132,23 +176,7 @@ void Decoder::gd3(size_t p) {
                 cp = 65536 + ((cp - 0xd800) << 10) + (r.u16(p) & 1023);
                 p += 2;
             }
-            auto emit = [&](unsigned v) { field.push_back(static_cast<char>(v)); };
-            if (cp < 128)
-                emit(cp);
-            else {
-                if (cp < 2048)
-                    emit(192 | (cp >> 6));
-                else {
-                    if (cp < 65536)
-                        emit(224 | (cp >> 12));
-                    else {
-                        emit(240 | (cp >> 18));
-                        emit(128 | ((cp >> 12) & 63));
-                    }
-                    emit(128 | ((cp >> 6) & 63));
-                }
-                emit(128 | (cp & 63));
-            }
+            append_utf8(field, cp);
         }
     }
     if (stop != r.data.size())
@@ -304,18 +332,35 @@ void Decoder::header() {
     r.data = r.data.first(end);
 }
 
-Result<Song> probe(std::span<const uint8_t> input, Mode mode, const Limits& limits) {
+std::optional<uint64_t> S98Info::advance(uint32_t count, uint32_t& phase) const {
+    const uint64_t x = uint64_t(count) * remainder + phase;
+    const auto carry = x / denominator;
+    if (count && quotient > (UINT64_MAX - carry) / count)
+        return {};
+    phase = static_cast<uint32_t>(x % denominator);
+    return count * quotient + carry;
+}
+
+static Result<Song> decode(std::span<const uint8_t> input, Mode mode, const Limits& limits, bool allow_s98) {
     Decoder d{{}, {}, mode, limits, limits.memory, limits.banks};
     try {
         d.song.mode = mode;
-        d.song.bytes = unpack(input, limits);
+        d.song.bytes = unpack(input, limits, allow_s98);
         charge(d.budget, input.size(), 0);
         charge(d.budget, d.song.bytes.capacity(), 0);
         d.song.same_tick_limit = limits.same_tick;
         d.song.stream_write_limit = limits.stream_writes;
         d.r.data = d.song.bytes;
-        d.header();
-        d.commands();
+        if (d.r.u8(0) == 'S') {
+#ifdef VGM_DISABLE_S98
+            fail(0, "S98 disabled", ErrorCode::unsupported);
+#else
+            d.s98();
+#endif
+        } else {
+            d.header();
+            d.commands();
+        }
         return std::move(d.song);
     } catch (Diagnostic& error) {
         error.opcode = d.opcode;
@@ -323,5 +368,11 @@ Result<Song> probe(std::span<const uint8_t> input, Mode mode, const Limits& limi
         error.source->order = d.song.commands.size();
         return error;
     }
+}
+Result<Song> probe(std::span<const uint8_t> input, Mode mode, const Limits& limits) {
+    return decode(input, mode, limits, false);
+}
+Result<Song> probe_input(std::span<const uint8_t> input, Mode mode, const Limits& limits) {
+    return decode(input, mode, limits, true);
 }
 } // namespace vgm

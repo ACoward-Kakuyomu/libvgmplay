@@ -66,10 +66,12 @@ struct RenderOptions {
     std::vector<uint8_t> vrc7_melody;
     bool custom_melody{};
 };
+struct ProgramRender;
 class Renderer {
     struct State;
     std::unique_ptr<State> state;
     Renderer();
+    static Result<Renderer> open_impl(const Song&, const Registry&, const RenderOptions&, ProgramRender*);
     Status control_voice(ChipKey, uint32_t id, bool value, bool solo);
 
   public:
@@ -77,6 +79,9 @@ class Renderer {
     Renderer(Renderer&&) noexcept;
     // Borrows the immutable Song until destruction. The registry may be released.
     static Result<Renderer> open(const Song&, const Registry&, const RenderOptions& = {});
+    // Borrows only the immutable routing metadata, not a command sequence.
+    static Result<Renderer> open_program(const Song&, const Registry&, const RenderOptions&, ProgramRender);
+    bool synchronous() const;
     // Interleaved stereo. Returns frames, zero at EOS. Discard after error.
     Result<size_t> pull(std::span<float>);
     Result<size_t> pull(std::span<float>, std::span<const TrackTap>);

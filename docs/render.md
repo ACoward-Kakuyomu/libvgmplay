@@ -28,11 +28,11 @@ vgmplay render input.vgm -o bounded.wav --loops infinite --limit 60
 Player API の設定由来の指定には choose の from_config を 1 にする。外部は明示時のみ。明示失敗は中断し、
 自動選択時の候補失敗は warnings に残す。重複 ID の登録はモジュール単位で拒否する。
 標準 YM2413 は `emu2413` を優先する。上の dual-opll.vgm の例では 0 番を `ymfm.opll`、1 番を `emu2413` で演奏する。音色表は共通だが、出力レベルや波形は異なる。
-VRC7（YM2413 のクロック bit 31）は `emu2413` の6声を使う。どちらも独自音色を内蔵し、旧配置は探索しない。`--vrc7-melody <file>` は既知の VRC7 旋律専用。対象外の既知旋律は無視する。任意表・一体表・リズムの機種違いは拒否する。入力に明示したファイルは出力先にできない。
+VRC7（VGM では YM2413 のクロック bit 31）は `emu2413` の6声を使う。未指定時は内蔵音色を使い、旧配置は探索しない。VGM/VGZ では通常名で指定した対象外の旋律ファイルは開かない。入力に明示したファイルは出力先にできない。
 
-`play` と `render` は `--opll-melody <file>` で両標準コアの旋律ファイルを指定できる。相対パスは作業ディレクトリ基準。CLI は標準 YM2413 の使用時のみ指定ファイルを読み込み、長さ（120バイト）と CRC32 を検査する。読み込みや検査に失敗した場合はエラーで終了し、既定の内蔵音色には戻らない。
+`play` と `render` では YM2413 に `--opll-melody`、VRC7 に `--vrc7-melody` を使う。相対パスの基準は作業ディレクトリ。参照表・同梱の MIT 音色・編集済みの表を同じ方法で指定できる。120バイトの長さを確認し、既知の反対機種の参照表を拒否する。従来の固定 CRC32 一致は要求しないため、任意表の破損一般は検出できない。読み込みや検査に失敗すると停止する。
 
-`play` と `render` は音色ファイルのサイズ不正や処理上限超過で終了コード 2、ファイルを開けない場合やコアでの CRC32 不一致で 4 を返す。
+音色ファイルのサイズ不正や処理上限超過は終了コード 2、ファイルを開けない場合、読取り中の I/O エラー、コアによる機種違いの拒否は 4 を返す。
 [SDK 契約と音源別制約](plugin-sdk.md)も参照。
 
 ### YMF278B の外部波形 ROM
@@ -89,8 +89,41 @@ info / play / render は互換モードが既定。厳密な処理には `--stri
 
 ## 自作の旋律表
 
-`vgmplay play song.vgz --custom-opll-melody my-ym2413.bin` または VRC7 用に `vgmplay render song.vgz -o song.wav --custom-vrc7-melody my-vrc7.bin` を使う。任意指定はどちらか1件だけ、標準の旋律指定と併用不可。非同梱版でも既知の表を手動指定できる。いずれも必要な機種の120バイトを用意する。
+`vgmplay play song.vgz --opll-melody my-ym2413.bin` または `vgmplay render song.vgz -o song.wav --vrc7-melody my-vrc7.bin` を使う。各指定は1回まで。旧名 `--custom-opll-melody` と `--custom-vrc7-melody` も使えるが、他の旋律指定と併用できず、対象外の機種では拒否される。
 
 ## YM2413 のリズム
 
-`--opll-rhythm drums.bin` は任意。BD、HH/SD、TOM/CYM の順で24バイトを渡す。未指定の部分は内蔵表を使う。`--opll-bank ym2413.bin` は旋律とリズムを一括置換し、個別指定と併用できない。[Player の供給例](player-guide.md)
+`--opll-rhythm drums.bin` は任意。BD、HH/SD、TOM/CYM の順で24バイトを渡す。未指定の部分は内蔵表を使う。`--opll-bank ym2413.bin` は144バイトで旋律とリズムを一括置換し、個別指定と併用できない。[Player の供給例](player-guide.md)
+
+## 実行型入力専用の指定
+
+KSS は `vgmplay info input.kss --json` で既定曲と 音源別倍率（psg_gain、候補の場合は scc_candidate=true と scc_gain、宣言時は fmpac_gain。候補は使用実績を示さない）を調べ、`vgmplay render input.kss --song 2 --duration 30 --fade 2 -o out.wav` で API の曲番号1を変換できる。CLI は API の番号に1を加える。先頭番号が0でない KSSX では default_song を確認する。VGM・VGZ・S98 では曲番号、本編時間、仮想資源の指定は使えない。
+
+- info は既定曲、曲数（不明なら JSON の null）、時間の由来と不足資源を返す。info、play、render は `--resource 仮想名 ファイル` を資源ごとに受け付ける。自動探索はしない。
+- KSS 単体の play と render の `--song 1` は API の曲番号0。例として `--duration 1 --fade 0.5` は本編1秒とフェード0.5秒。秒は小数3桁まで。省略した項目は選択行、曲のタグ、次に既定の180秒と5秒を使う。
+- `--loops infinite` と時間・フェード指定は排他。render では正の `--limit` が必須。play は上限なしで継続できる。先頭から600秒を超える位置への送り・戻しは警告して再生を続ける。
+
+## プレイリスト
+
+set.m3u8 に `input.kss::KSS,2,Stage,1:30,10-,5,2` と書く例です。曲番号2は単体入力の --song 3 に相当します。下記の変換例では FMPAC を使う曲と独自旋律120バイトを用意します。内蔵音色でよければ音色指定を省きます。
+
+```sh
+vgmplay info input.kss --songs --json
+vgmplay info set.m3u8 --json
+vgmplay render set.m3u8 --song 1 --opll-melody my120.bin -o out.wav
+vgmplay play set.m3u8 --song 1
+```
+
+- info は参照先を開きません。内部一覧の index と外部一覧の playlist_index は0始まり。count の null は総数不明。number が原表記、song_id が選択値です。外部一覧の --song はコメントと空行を除いた1始まりの位置で、選択した1行だけを再生します。参照先は一覧の親配下の相対ファイルに限定し、URL・再帰一覧は使えません。
+- NSF の VRC7 には `--vrc7-melody`、KSS の FMPAC には `--opll-melody` を使います。KSS・HES・NSF では一覧経由でも選択先の音源に合わない旋律指定を拒否します。
+- `vgmplay info input.nsf` は宣言した拡張音源、合成先と基準倍率を表示します。`--json` の nsf_mix.expansion_gain は宣言した音源だけを名前で列挙します。[倍率の基準](player-api.md) は機種ごとに異なります。
+- `vgmplay info input.nsf --songs --json` は曲数と0始まりの初期曲 ID を示します。`vgmplay render input.nsf --song 1 --duration 30 --fade 2 -o out.wav` は ID 0 を選択します。
+- `vgmplay info input.hes --songs --json` は HESM v0 の初期曲を0始まりの initial で示します。通常の info の default は1始まりです。`vgmplay render input.hes --song 1 --duration 30 --fade 2 -o out.wav` は曲番号0を変換します。`vgmplay play set.m3u --song 1` では一覧の最初の有効行を再生します。
+- M3U8 は UTF-8、M3U は Shift_JIS 系（UTF-8 BOM 付きなら UTF-8）。LF・CRLF に対応。# 行は EXTINF を含め無視します。順にファイル名::形式、番号、題名、本編、ループ、フェード、回数。形式省略時は拡張子を使います。ファイル名のカンマと引用構文は非対応。題名では `\,` と `\\` が使えます。後続欄は省略でき、空欄はカンマで区切ります。番号省略時は初期曲。10進は KSS でそのまま、HES・NSF・SPC で1を引きます。16進はそのままで、SPC の単曲は `$00` です。
+- 時間は秒、分:秒、時:分:秒で小数は最大3桁。ループは長さ、- で本編全体、T- で導入 T を除いた残り。後二者には本編が必要です。ループと回数は表示専用。入力4 MiB、65536行、1行64 KiB、復号総量16 MiB、各文字列4096 UTF-8 バイトまで。不正行があると一覧全体を拒否します。
+
+## 単体 SPC v0.30
+
+`vgmplay info song.spc --json` で機器と時間、`--songs` を追加して曲情報を確認します。`vgmplay play song.spc` で再生し、`vgmplay render song.spc --duration 30 --fade 2 -o out.wav` で本編30秒とフェード2秒を書き出せます。曲番号は1だけです。時間は項目ごとに明示値、一覧、xid6、ID666、既定値（180秒と5秒）の順です。
+
+SPC700 の32周期ごとに左右1組を生成します。未保存のタイマー位相やエコー履歴は近似し、DSP 内部の標本内動作までは再現しません。RSN・外部転送は対象外で、IPL ROM が必要な読出しはエラーになります。

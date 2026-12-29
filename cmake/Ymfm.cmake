@@ -120,6 +120,11 @@ template class ymfm::opn_registers_base<true>;
 endif()
 
 if(VGM_CORE_YMFM AND VGM_CORE_YAMAHA)
+    string(APPEND source [=[
+
+// libvgmplay: allow the S98 OPNA adapter to latch key releases between FM clocks.
+template bool ymfm::fm_operator<ymfm::opna_registers>::prepare();
+]=])
     # libvgmplay: retain the FM contributions across held samples and expose
     # individual resampled SSG sums before the shared integer division.
     set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${ymfm}/ymfm_opn.h")

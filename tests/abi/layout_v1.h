@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: MIT */
-/* Plugin 1.0 and Player 1.4, default packing on supported 64-bit targets. */
+/* Plugin 1.0 and Player 1.6, default packing on supported 64-bit targets. */
 #include <vgm/player.h>
 #if UINTPTR_MAX == UINT64_MAX
 #ifdef __cplusplus
@@ -93,7 +93,8 @@ CHECK(offsetof(vgm_plugin_api_v1, advance_to) == 64);
 CHECK(offsetof(vgm_plugin_api_v1, write) == 72);
 CHECK(offsetof(vgm_plugin_api_v1, write_memory) == 80);
 CHECK(offsetof(vgm_plugin_api_v1, query_extension) == 88);
-CHECK(VGM_ABI_MAJOR == 1 && VGM_PLAYER_MAJOR == 1 && VGM_PLAYER_MINOR == 4);
+CHECK(VGM_ABI_MAJOR == 1 && VGM_PLAYER_MAJOR == 1 && VGM_PLAYER_MINOR == 6);
+CHECK(VGM_PLAYER_MELODY_REFERENCE == 0u && VGM_PLAYER_MELODY_CUSTOM == 1u);
 CHECK(VGM_EXT_VOICE == 1 && VGM_EXT_OPLL_MELODY == 2 && VGM_EXT_OPLL_RHYTHM == 3);
 CHECK(sizeof(vgm_get_player_api_fn) == 8);
 CHECK(sizeof(vgm_opll_rhythm_api_v1) == 24);
@@ -389,7 +390,32 @@ CHECK(offsetof(vgm_player_peak_api_v1, read) == 40);
 CHECK(offsetof(vgm_player_peak_api_v1, clear) == 48);
 CHECK(offsetof(vgm_player_api_v1, peaks) == 272);
 CHECK(offsetof(vgm_player_api_v1, open_with_opl4_rom) == 280);
-CHECK(sizeof(vgm_player_api_v1) == 288 && ALIGN(vgm_player_api_v1) == 8);
+CHECK(sizeof(vgm_player_format_info) == 16 && ALIGN(vgm_player_format_info) == 4);
+CHECK(offsetof(vgm_player_api_v1, format_info) == 288);
+CHECK(sizeof(vgm_player_program_options) == 32);
+CHECK(offsetof(vgm_player_program_options, duration_ms) == 16);
+CHECK(sizeof(vgm_player_program_info) == 64);
+CHECK(offsetof(vgm_player_program_info, duration_ms) == 48);
+CHECK(sizeof(vgm_player_resource) == 16);
+CHECK(offsetof(vgm_player_resource, name) == 8);
+CHECK(offsetof(vgm_player_api_v1, program_info) == 296);
+CHECK(offsetof(vgm_player_api_v1, resource_name) == 304);
+CHECK(offsetof(vgm_player_api_v1, add_resource) == 312);
+CHECK(offsetof(vgm_player_api_v1, open_program) == 320);
+CHECK(offsetof(vgm_player_api_v1, songs) == 328);
+CHECK(sizeof(vgm_player_catalog) == 28);
+CHECK(sizeof(vgm_player_song) == 120);
+CHECK(sizeof(vgm_player_catalog) == 28);
+CHECK(sizeof(vgm_player_song_api_v1) == 88);
+CHECK(offsetof(vgm_player_song_api_v1, open_entry) == 80);
+CHECK(sizeof(vgm_playlist_entry) == 176);
+CHECK(offsetof(vgm_playlist_entry, song) == 56);
+CHECK(sizeof(vgm_playlist_diagnostic) == 24);
+CHECK(offsetof(vgm_player_song, duration_ms) == 48);
+CHECK(sizeof(vgm_player_nsf_mix) == 72);
+CHECK(offsetof(vgm_player_nsf_mix, expansion_gain) == 24);
+CHECK(offsetof(vgm_player_api_v1, nsf_mix) == 336);
+CHECK(sizeof(vgm_player_api_v1) == 344 && ALIGN(vgm_player_api_v1) == 8);
 CHECK(offsetof(vgm_player_api_v1, struct_size) == 0);
 CHECK(offsetof(vgm_player_api_v1, major) == 4);
 CHECK(offsetof(vgm_player_api_v1, minor) == 8);

@@ -166,11 +166,11 @@ To convert authorized 16-bit integer PCM WAVs, supply bass drum, snare, top cymb
 
 ## Use your own melodies
 
-Run from the parent of runtime. Verify against built-ins before substituting your files. Avoid the reference-only CRC options here.
+Run from the parent of runtime. Verify against built-ins before substituting your files. For melody alone, pass a 120-byte bank to `--opll-melody` or `--vrc7-melody`.
 
 ```sh
 ./runtime/bin/vgmplay render ym2413.vgz -o ym.wav --opll-bank runtime/share/libvgmplay/instruments/original/ym2413.bin
-./runtime/bin/vgmplay render vrc7.vgz -o vrc.wav --custom-vrc7-melody runtime/share/libvgmplay/instruments/original/vrc7-melody.bin
+./runtime/bin/vgmplay render vrc7.vgz -o vrc.wav --vrc7-melody runtime/share/libvgmplay/instruments/original/vrc7-melody.bin
 ```
 
 Omitted parts use built-ins. bank is a target-specific `std::array<uint8_t, 120>`. drums is an empty or 24-byte `std::vector<uint8_t>`. For rhythm alone keep melody fields and melody_mode at defaults, or use `--opll-rhythm drums.bin`. Validate custom data in the application.
@@ -179,16 +179,17 @@ Omitted parts use built-ins. bank is a target-specific `std::array<uint8_t, 120>
 auto options = player.options();
 const auto kind = player.required_bank();
 if (kind == VGM_PLAYER_YM2413 || kind == VGM_PLAYER_VRC7) {
-    auto& field = kind == VGM_PLAYER_YM2413 ? options.opll_melody : options.vrc7_melody;
-    field = {bank.data(), bank.size()};
-    options.melody_mode = 1;
+    if (kind == VGM_PLAYER_YM2413)
+        vgm::set_opll_melody(options, bank);
+    else
+        vgm::set_vrc7_melody(options, bank);
     if (kind == VGM_PLAYER_YM2413 && !drums.empty())
         options.opll_rhythm = {drums.data(), drums.size()};
 }
 player.open(options);
 ```
 
-Follow [Player 1.4 constraints](player-reference.en.md). Never silently switch to custom mode on a reference CRC failure.
+Follow [Player 1.4 constraints](player-reference.en.md). The helpers borrow bank until open returns. To require a reference CRC, fill the melody field directly in the default mode.
 
 ## YM2413 and VRC7 file format
 

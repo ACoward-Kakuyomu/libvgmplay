@@ -4,6 +4,16 @@
 
 Changes appear newest first. See the [README](README.en.md) for installation and upgrades.
 
+## 1.2.0-rc.1
+
+This candidate adds six formats alongside VGM and VGZ. See the [Player API](docs/player-api.en.md) for supported subsets and limits.
+
+- **Formats** — Play uncompressed S98 V3 and a subset of V1, MSX KSS, HES with the built-in PSG, NSF v1, standalone SPC v0.30, and PSF1 including MiniPSF. PSF1 emulates a limited set of BIOS services. Register MiniPSF dependencies explicitly.
+- **Song selection** — Query song metadata and use M3U and M3U8 playlists. Playlist positions are independent of song numbers in the original file.
+- **Audio** — Combine VRC6, VRC7, FDS, MMC5, N163 and Sunsoft 5B in NSF. Monitor and control NSF voices, mute individual PSG, SCC/SCC+ and HuC6280 voices, and read per-voice peaks for NES APU and FDS in VGM. Triangle peak normalization has been corrected.
+- **Upgrading** — Player ABI 1.5 adds S98. Version 1.6 adds CPU-driven formats and song selection. Earlier tables and Plugin ABI 1.0 remain available. Use the new C++ headers with the matching library.
+- **External presets** — The CLI accepts custom 120-byte melody banks with `--opll-melody` and `--vrc7-melody`. It rejects known banks for the opposite chip but cannot detect arbitrary corruption. The old custom aliases remain available. The API still checks the fixed CRC in reference mode.
+
 ## 1.1.0
 
 This release adds per-voice pitch and peak monitoring and support for external YMF278B wave ROMs. The following changes apply when upgrading from 1.0.1.

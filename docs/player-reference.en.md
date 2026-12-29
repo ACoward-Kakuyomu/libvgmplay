@@ -1,4 +1,4 @@
-# Player 1.4 reference
+# Player 1.6 reference
 
 [日本語](player-reference.md)
 
@@ -10,7 +10,7 @@ Use [player.h](../include/vgm/player.h) for C11, [player.hpp](../include/vgm/pla
 
 Starting with product version 1.0.0, the Player C ABI preserves backward compatibility within each ABI major version on the same OS, CPU and calling convention. Earlier development builds may be incompatible even if the numbers match. When migrating, rebuild with headers and libraries from the stable release.
 
-Call `vgm_get_player_api(major, minor)` with (1, 4) for the current table. Dynamic loaders use vgm_get_player_api_fn. A (1, 0) request returns minor 0 with the original prefix ending at last_error (248 bytes on supported 64-bit targets). Request (1, 1) for the prefix through volume and pitch (264 bytes), (1, 2) through pcm (272 bytes), (1, 3) through peaks (280 bytes), or (1, 4) through open_with_opl4_rom (288 bytes). Other versions return NULL. Check the pointer, requested major and minor, and struct_size against the requested layout before use. Functions and callbacks use VGM_CALL (`__cdecl` on Windows). The read-only table lives until unload. Player and Plugin negotiate independently.
+Call `vgm_get_player_api(major, minor)` with (1, 6) for the current table. Dynamic loaders use vgm_get_player_api_fn. A (1, 0) request returns minor 0 with the original prefix ending at last_error (248 bytes on supported 64-bit targets). Request (1, 1) for the prefix through volume and pitch (264 bytes), (1, 2) through pcm (272 bytes), (1, 3) through peaks (280 bytes), (1, 4) through open_with_opl4_rom (288 bytes), (1, 5) through format_info (296 bytes), or (1, 6) through nsf_mix (344 bytes). Other versions return NULL. Check the pointer, requested major and minor, and struct_size against the requested layout before use. Functions and callbacks use VGM_CALL (`__cdecl` on Windows). The read-only table lives until unload. Player and Plugin negotiate independently.
 
 Allocate one opaque vgm_player per song and owner thread. Destroy all handles before unloading. Keep input strings and bytes alive through the call. Copy borrowed output strings before the next operation. Zero-initialize structs with the headers' default layout and set each input or output struct_size to sizeof its type. Undersized buffers, NULL required pointers, invalid states, indices or enum values generally give VGM_INVALID_ARGUMENT. Read outputs only on success.
 
@@ -42,7 +42,8 @@ The C column omits `api->`. p denotes the handle and & caller-provided output. E
 | `load(p, path)` | `void` | Execute a trusted native module by absolute path before open. Invalid versions or descriptors, duplicate IDs and disabled loading can cause failure. |
 | `core_count(p)` | `uint64_t` | Total registered support entries. NULL gives zero. |
 | `core(p, index, &core)` | `vgm_player_core` | index < core_count. One core can have several rows. |
-| `probe(p, bytes, mode, limits)` | `probe(span<const uint8_t>, mode = VGM_PLAYER_COMPAT, limits = nullptr)` | Validate VGM/VGZ in memory. One successful call. Use VGM_PLAYER_STRICT or VGM_PLAYER_COMPAT. NULL limits select defaults. Release input after return. |
+| `probe(p, bytes, mode, limits)` | `probe(span<const uint8_t>, mode = VGM_PLAYER_COMPAT, limits = nullptr)` | Validate VGM/VGZ in memory. Since 1.5, also accepts uncompressed S98 V3 and a subset of V1. One successful call. Use VGM_PLAYER_STRICT or VGM_PLAYER_COMPAT. NULL limits select defaults. Release input after return. |
+| `format_info(p, &out)` | `format_info()` | Since 1.5. Copies `vgm_player_format_info` after probe. Set `struct_size`. Before probe, NULL or short output returns `VGM_INVALID_ARGUMENT`. `format` is `VGM_PLAYER_FORMAT_VGM` (1, includes VGZ) or `VGM_PLAYER_FORMAT_S98` (2). Player 1.6 adds `VGM_PLAYER_FORMAT_KSS` (3), `VGM_PLAYER_FORMAT_HES` (4), `VGM_PLAYER_FORMAT_NSF` (5), `VGM_PLAYER_FORMAT_SPC` (6) and `VGM_PLAYER_FORMAT_PSF1` (7, standalone and MiniPSF with limited InitHeap, setjmp, HookEntryInt, ChangeClearPAD(0), ChangeClearPAD(1), ChangeClearRCnt(2,0), ChangeClearRCnt(3,0), ChangeClearRCnt(3,1) and A0/72 support with CD uninitialized, plus SYS(01h/02h) at an empty normal vector and SPU completion event registration and enabling). See [Player API](player-api.en.md) for startup workarounds in compatibility mode. `format_version` is packed VGM BCD, the numeric S98 revision, zero for KSS and HES, 1 for NSF v1 and PSF1, or 30 for SPC v0.30. NSF song IDs start at zero. NSF supports any combination of the low six expansion bits. Probe rejects either high bit. Inspection and playlist resolution remain available when execution is disabled. `reserved` is zero. No borrowed fields. |
 | `info(p, &info)` | `vgm_player_info` | After successful probe. Only open determines playability. |
 | `chip(p, index, &chip)` | `vgm_player_chip` | index < info.chip_count. No core needed. |
 | `volume(p, index, &volume)` | `volume(index)` → vgm_player_volume | Since 1.1. Same index as chip, after successful probe. No core or open required. |
@@ -96,7 +97,7 @@ After open succeeds, count one left/right sample pair as one frame for positions
 - `vgm_player_tap` has key, point (VGM_PLAYER_BEFORE or VGM_PLAYER_AFTER track controls), samples and capacity_frames at least as large as the pull request. Use disjoint master and tap buffers.
 - `vgm_player_voice` has id, name, kind, group, capabilities, mute and solo. Check VGM_VOICE_INFO_MUTE and VGM_VOICE_INFO_STATE. [Support](player-api.en.md) varies by core.
 - `vgm_voice_state_v1` contains time, kind and valid_fields. Bits ACTIVE, KEY_ON, FREQUENCY, PAN, INSTRUMENT, POSITION and LEVEL prefixed by VGM_VOICE_ validate active, key_on, frequency_hz, pan_mask, instrument, sample_position and level respectively. Never display unavailable fields as zero.
-- `vgm_player_observer` returns void and takes (user, event). `vgm_player_event` carries time, file_tick, offset, source_tick, order, key, variant, stream (DAC origin) and replay (seek). Discard prior display state on reset when write and memory are both NULL.
+- `vgm_player_observer` returns void and takes (user, event). `vgm_player_event` carries time, file_tick, offset, source_tick, order, key, variant, stream (DAC origin) and replay (seek). Discard prior display state on reset when write and memory are both NULL. For CPU-generated writes, offset is UINT64_MAX when the input position is unknown. source_tick is the integer virtual tick at the write and order is the zero-based write sequence.
 - `vgm_time_v1` uses tick and frac (2^-32 tick units). Divide ticks by 44100 for seconds. `vgm_write_v1` holds kind, port, address, value, width_bits and flags. `vgm_memory_v1` holds region_kind, region_id, flags, image_size, address, byte_count and bytes. Leave reserved fields untouched.
 - `vgm_player_sink` returns vgm_status for (user, bytes, size in bytes). Return VGM_OK only for complete acceptance, otherwise failure. Both callbacks are synchronous and non-reentrant. Keep user alive during registration or the WAV call. Read borrowed data only inside the callback.
 
@@ -198,7 +199,7 @@ For AY, type 0 is standard, 0x10 is YM2149 and other types map to 0x100 + type. 
 
 Use the `open` options to supply melody and percussion presets.
 
-Built-ins fill omitted parts with original MIT instruments. Follow required_bank and set only opll_melody for YM2413 or vrc7_melody for VRC7. Supply instruments 1–15 in order, 8 bytes each, 120 total. melody_mode 0 (default) checks explicitly supplied melodies against known CRCs. Mode 1 accepts custom melodies. Known tables for the opposite chip are rejected. Corruption in arbitrary tables cannot be detected.
+Built-ins fill omitted parts with original MIT instruments. Follow required_bank and set only opll_melody for YM2413 or vrc7_melody for VRC7. Supply instruments 1–15 in order, 8 bytes each, 120 total. `melody_mode` defaults to `VGM_PLAYER_MELODY_REFERENCE` (0), which verifies explicitly supplied melodies against known CRCs. `VGM_PLAYER_MELODY_CUSTOM` (1) accepts custom melodies. C++ helpers `vgm::set_opll_melody(options, bytes)` and `vgm::set_vrc7_melody(options, bytes)` set the corresponding field and mode 1. Keep the data behind the `std::span<const uint8_t>` alive until open, open_program or open_entry returns. That call validates the input. Known tables for the opposite chip are rejected. Corruption in arbitrary tables cannot be detected.
 
 YM2413 opll_bank takes 144 bytes, the first 120 custom melody and last 24 rhythm. It defaults to empty. When supplied, use melody_mode 0 and empty opll_melody, vrc7_melody and opll_rhythm. opna_rhythm can coexist.
 
@@ -263,3 +264,36 @@ Since Player 1.3, the library returns a borrowed vgm_player_peak_api_v1 via `api
 The interval [begin, end) counts native frames since reset. Multiply by track.rate_den / track.rate_num for seconds. It includes lookahead and can lead device playback. Seek discards replay peaks. Loops keep accumulating. The VGM_PEAK_SKIPPED_FIRST flag indicates omission of an incomplete sample that could not be reconstructed.
 
 State is VGM_PEAK_DISABLED, VGM_PEAK_EMPTY (no new frames), VGM_PEAK_UNAVAILABLE (inseparable) or VGM_PEAK_VALID. Use peak[i] only when its valid_mask bit is set. A valid zero is silence. Absolute maxima include voice volume and pan, precede shared clipping, DAC rounding, SRC and track controls, and may exceed one. Bus peaks need not sum to the master peak. Invalid arguments or IDs return VGM_INVALID_ARGUMENT. Invalid measurements return VGM_CORE_ERROR.
+
+## Program input interface (Player 1.6)
+
+For SPC, chip(0) reports VGM_PLAYER_S_DSP (0xF0), instance 0, clock 1024000 Hz. The 32 kHz stereo track(0) has an empty core ID. See [controls and limitations](player-api.en.md).
+
+KSS execution requires the Z80 and an AY8910 core. HES requires the HuC6280 CPU and its PSG core. These calls require a successful probe of a supported program. The original open rejects programs. Set struct_size to sizeof the output structure in C. Wrong formats, short structures, invalid indices and invalid call order return VGM_INVALID_ARGUMENT. The C++ wrapper reports errors through PlayerError.
+
+| C | Player method | Arguments and lifetime |
+|---|---|---|
+| nsf_mix(p, &out) | nsf_mix() | Copies vgm_player_nsf_mix after NSF probe without execution or registered cores. Returns VGM_INVALID_ARGUMENT before probe, for other formats or for a null or short output. See [NSF routing and gains](player-api.en.md). |
+| program_info(p, &out) | program_info() | Copies vgm_player_program_info. first through last delimit the zero-based selector range. initial is the default. selected is the default before open and the chosen song afterwards. Use count only if has_count is set. resources counts all resources and missing counts those still needed |
+| resource_name(p, i, &out) | resource_name(i) | For 0 ≤ i < resources, returns vgm_player_resource with a UTF-8 name borrowed until destruction and a supplied flag |
+| add_resource(p, name, bytes) | add_resource(name, bytes) | Supply each declared name once before open. Both C arguments are vgm_player_bytes. Exclude the name terminator. Names match exactly and data is copied. For MiniPSF query resources and missing again after each registration. No file discovery |
+| open_program(p, options, program) | open_program(options, program = {}) | Reuses output options. In C, NULL selects defaults for options or omits all fields for program, a pointer to vgm_player_program_options. Setup failure allows retry with resources intact. Guest initialization runs during the first pull or replay on seek. Discard the Player on execution failure |
+
+Zero-initialize program and set struct_size in C. Leave reserved zero. Combine VGM_PROGRAM_SONG, VGM_PROGRAM_DURATION and VGM_PROGRAM_FADE in fields to supply song, duration_ms and fade_ms respectively. Explicit zero is valid. Keep fade_seconds zero. Use another Player to change songs.
+
+program_info reports duration_ms and fade_ms before applying limits. Each of duration_source and fade_source follows the precedence VGM_TIME_EXPLICIT, VGM_TIME_PLAYLIST, VGM_TIME_TAG, then VGM_TIME_DEFAULT (180 seconds and 5 seconds respectively, with warnings). VGM_PLAYER_UNBOUNDED sets unbounded and both sources become VGM_TIME_ABSENT. Omit explicit times in this mode. Repeat counts are unsupported. Applying limit_ticks last does not move the fade earlier. Check has_total in position for a finite length.
+
+For the NSF NES APU:0 track, use voice_count, voice, voice_state, voice_control and Voice Peak. The enumeration index may differ from the voice ID. N163 keeps eight slots even when the active count changes. State timestamps reflect CPU lookahead. Peak intervals count delivered 96 kHz samples. See the [voice tables](player-api.en.md).
+
+For NSF, volume(i) reports main and effective_main of 1 for NES APU:0 and 4 for each separate VRC7 or 5B track. All use VGM_VOLUME_DEFAULT for main_mode. Synchronous expansion gains are applied before summing. Do not reapply the nsf_mix() factors to the output.
+
+For KSS, volume(i) corresponds to chip(i) and reports zero raw_modifier and modifier with master set to one. For KSSX with 16 extra bytes, signed byte v at 0x1C (PSG), 0x1D (SCC candidate) or 0x1E (FMPAC) sets main and effective_main to 2^(v/16) with main_mode VGM_VOLUME_ABSOLUTE. Other files in this format use unity by default. Initial gain and track controls remain separate.
+
+## songs table (Player 1.6)
+
+songs(1, 0) returns a pointer to a read-only vgm_player_song_api_v1. Unsupported versions return NULL. In C set struct_size on outputs and optional diagnostics. All functions except destroy_playlist return vgm_status. Short structures, song queries before probe, conflicting or out-of-range selectors return VGM_INVALID_ARGUMENT. Unsupported formats return VGM_UNSUPPORTED. C++ throws PlayerError.
+
+- catalog(p,out) returns vgm_player_catalog. song_at(p,index,out) and song_info(p,id,out) return vgm_player_song. Check VGM_SONG_* in valid_fields and each *_source (VGM_TIME_ABSENT, DEFAULT, TAG, EXPLICIT, PLAYLIST) to distinguish missing values from explicit zero. Title and artist use UTF-8. raw_type preserves the INFO type. INFO duration and fade use milliseconds with 0xffffffff for missing values. Titles use Shift_JIS variants or BOM-marked UTF-8.
+- parse_playlist(bytes,encoding,out,diagnostic) accepts VGM_M3U or VGM_M3U8 and creates an independent list. Failure diagnostics give a one-based physical line (zero for the whole input), byte offset of its start and a static message. Use playlist_count(list,out) and playlist_entry(list,index,out) to obtain the count and vgm_playlist_entry. Check has_song for a selector. Call destroy_playlist(list) to release it. C++ offers Playlist::parse, size, entry and automatic cleanup.
+- resolve(p,list,index,program,out) returns effective finite settings. Use NULL and zero without a list. open_entry(p,options,program,list,index) opens a selected KSS, HES, NSF or SPC entry. C++ uses resolve(&list,index,program) and open_entry(options,list,index,program). Omit program for defaults. External titles take priority. Duration and fade independently prefer explicit settings, playlist, internal tags and finally defaults (180000 / 5000 ms). Unlimited playback ignores metadata times.
+- C borrows strings from their owner (Player or list). Copy combined results before destroying either owner. Release the list after successful open_entry if desired. C++ SongInfo and PlaylistEntry own their strings.

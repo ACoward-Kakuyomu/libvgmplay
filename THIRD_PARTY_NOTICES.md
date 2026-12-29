@@ -4,6 +4,60 @@ Original libvgmplay code is licensed under the MIT License in `LICENSE`.
 
 The runtime notices below apply to both shared and static Player distributions. Retain the notices and accompanying licenses when redistributing the linked code. miniaudio is used by the two command-line players. The ace88 encoder is used by vgm-rhythm-rom. External melody files retain their separate attribution and terms.
 
+## ICU 79.1 (S98, KSSX and playlist Japanese text conversion)
+
+https://github.com/unicode-org/icu/blob/ddc6b66926bfac6036144ca9902992a0d6d50af9/icu4c/source/data/mappings/ibm-943_P15A-2003.ucm
+
+Copyright (C) 2016 and later: Unicode, Inc. and others.
+Copyright (C) 1995-2007, International Business Machines Corporation and others. All Rights Reserved.
+
+The generated table retains decoding entries and uses identity mappings for single-byte ASCII.
+No ICU runtime is linked.
+
+~~~~text
+UNICODE LICENSE V3
+
+COPYRIGHT AND PERMISSION NOTICE
+
+Copyright © 1991-2026 Unicode, Inc.
+
+NOTICE TO USER: Carefully read the following legal agreement. BY
+DOWNLOADING, INSTALLING, COPYING OR OTHERWISE USING DATA FILES, AND/OR
+SOFTWARE, YOU UNEQUIVOCALLY ACCEPT, AND AGREE TO BE BOUND BY, ALL OF THE
+TERMS AND CONDITIONS OF THIS AGREEMENT. IF YOU DO NOT AGREE, DO NOT
+DOWNLOAD, INSTALL, COPY, DISTRIBUTE OR USE THE DATA FILES OR SOFTWARE.
+
+Permission is hereby granted, free of charge, to any person obtaining a
+copy of data files and any associated documentation (the "Data Files") or
+software and any associated documentation (the "Software") to deal in the
+Data Files or Software without restriction, including without limitation
+the rights to use, copy, modify, merge, publish, distribute, and/or sell
+copies of the Data Files or Software, and to permit persons to whom the
+Data Files or Software are furnished to do so, provided that either (a)
+this copyright and permission notice appear with all copies of the Data
+Files or Software, or (b) this copyright and permission notice appear in
+associated Documentation.
+
+THE DATA FILES AND SOFTWARE ARE PROVIDED "AS IS", WITHOUT WARRANTY OF ANY
+KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF
+MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT OF
+THIRD PARTY RIGHTS.
+
+IN NO EVENT SHALL THE COPYRIGHT HOLDER OR HOLDERS INCLUDED IN THIS NOTICE
+BE LIABLE FOR ANY CLAIM, OR ANY SPECIAL INDIRECT OR CONSEQUENTIAL DAMAGES,
+OR ANY DAMAGES WHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS,
+WHETHER IN AN ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION,
+ARISING OUT OF OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THE DATA
+FILES OR SOFTWARE.
+
+Except as contained in this notice, the name of a copyright holder shall
+not be used in advertising or otherwise to promote the sale, use or other
+dealings in these Data Files or Software without prior written
+authorization of the copyright holder.
+
+SPDX-License-Identifier: Unicode-3.0
+~~~~
+
 ## PicoSHA2 v1.0.1 (PCM sample identification)
 
 https://github.com/okdshin/PicoSHA2/tree/161cb3fc4170fa7a3eca9e582cebd27cc4d1fe29
@@ -106,6 +160,7 @@ SOFTWARE.
 
 https://github.com/aaronsgiles/ymfm at 7c14828549bcfc0fde5347aa32518eb25386d68b (code only, unused devices filtered at build time)
 The generated OPN source explicitly instantiates opn_registers_base<true> for OPN2 voice peak monitoring.
+It also instantiates fm_operator<opna_registers>::prepare() for S98 OPNA key releases.
 Generated opl.cpp explicitly instantiates operator_map for OPL revisions 1 through 3 for Voice queries.
 
 ~~~~text
@@ -322,6 +377,12 @@ SOFTWARE.
 
 ## MAME sound devices (BSD-3-Clause)
 
+- PSX CPU (psx.cpp, psx.h and psxdefs.h), Copyright 2003-2017 smf.
+  Adapted integer instruction execution for standalone PSF1 playback.
+- SPC700 CPU (spc700.cpp and spc700.h), Copyright R. Belmont and Karl Stenerud.
+  Original emulation by Anthony Kruize and Lee Hammerton. Adapted for resumable
+  bus cycles and standalone execution without the MAME framework or IPL ROM.
+
 https://github.com/mamedev/mame/tree/f34f02505e32c1993c6a782b6814232cbfc74e36/src/devices/sound
 
 - ta7630.cpp and ta7630.h — Copyright Angelo Salese.
@@ -402,6 +463,46 @@ NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS
 SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 ~~~~
 
+## Tetorica PlayStation SPU (BSD-3-Clause)
+
+https://github.com/kyorohiro/tetorica-soundchip-native/tree/cd57151d84d443e9e507c9ac0c63e47c723baeeb/cores/mame-ps1-spu
+
+Adapted ADPCM, interpolation, voice mixing and envelope processing.
+The hardware coefficient table and preset reverb implementation are excluded
+from playback. libvgmplay uses generated filters and its own reverb circuit.
+
+BSD 3-Clause License
+
+Copyright (c) pSXAuthor, R. Belmont
+Copyright (c) 2026 kyorohiro (standalone adaptation and C interface)
+All rights reserved.
+
+Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the following conditions are met:
+
+1. Redistributions of source code must retain the above copyright notice,
+   this list of conditions and the following disclaimer.
+
+2. Redistributions in binary form must reproduce the above copyright notice,
+   this list of conditions and the following disclaimer in the documentation
+   and/or other materials provided with the distribution.
+
+3. Neither the name of the copyright holder nor the names of its contributors
+   may be used to endorse or promote products derived from this software
+   without specific prior written permission.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS"
+AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
+IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE
+ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE
+LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR
+CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF
+SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS
+INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN
+CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE)
+ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE
+POSSIBILITY OF SUCH DAMAGE.
+
 ## Tetorica 32X PWM (BSD-3-Clause)
 
 https://github.com/kyorohiro/tetorica-soundchip-native/tree/cd57151d84d443e9e507c9ac0c63e47c723baeeb
@@ -481,7 +582,7 @@ Tetorica https://github.com/kyorohiro/tetorica-soundchip-native at cd57151d84d44
 
 NES APU and FDS — Copyright 2026 Tetorica contributors.
 Modified by libvgmplay at build time for zero DAC reset, full mono nonlinear input,
-exact clock accumulation and missing DMC data detection. See cmake/Nes.cmake in the source archive.
+exact clock accumulation, missing DMC data detection and post-mute APU and FDS peak measurement. See cmake/Nes.cmake in the source archive.
 JSNES portions — Copyright JSNES contributors (Apache-2.0), b8a45d088e922b6abcd87c4eb1b7237919e9d3d2.
 FDS portions — Copyright (C) 2017-2020 FIX94 (MIT), 156fcaca9f4cd9c23d423737994c45cfb05d16ca.
 WonderSwan — MAME d0f1c15a0f6df2dd51a754cb46e6175b7079c8f2 and the Tetorica standalone adaptation (BSD-3-Clause).
@@ -947,3 +1048,117 @@ WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWIS
 ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY
 OF SUCH DAMAGE.
 ~~~~
+
+## chips Z80 (KSS)
+
+https://github.com/floooh/chips/tree/7ef8776f637a6424ac615da64de6b968b06de791
+
+chips/z80.h (unmodified), Copyright (c) 2021 Andre Weissflog.
+The following terms cover the header and repository.
+
+zlib/libpng license
+
+Copyright (c) 2018 Andre Weissflog
+This software is provided 'as-is', without any express or implied warranty.
+In no event will the authors be held liable for any damages arising from the
+use of this software.
+Permission is granted to anyone to use this software for any purpose,
+including commercial applications, and to alter it and redistribute it
+freely, subject to the following restrictions:
+    1. The origin of this software must not be misrepresented; you must not
+    claim that you wrote the original software. If you use this software in a
+    product, an acknowledgment in the product documentation would be
+    appreciated but is not required.
+    2. Altered source versions must be plainly marked as such, and must not
+    be misrepresented as being the original software.
+    3. This notice may not be removed or altered from any source
+    distribution.
+
+## HuC6280 CPU (HES)
+
+CPU-HuC6280-cpp by Kunihiro Ando, revision 5fa0023ba64605da51dcce7f6f33b47549d970cc
+https://github.com/kxkx5150/CPU-HuC6280-cpp
+
+The instruction tables and execution logic were adapted for a resumable bus.
+Changes include timing, mapping, interrupt handling and decimal arithmetic.
+The original platform, file and debug code is excluded.
+
+MIT License
+
+Copyright (c) 2022 Kunihiro Ando
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+## qe6502 (NSF CPU)
+
+https://github.com/nnqe/qe6502 at 7af43cec306de72459e0b71d6587066876afaa3a
+Version header: Copyright (c) 2026 Nikolay Nedelchev
+
+MIT License
+
+Copyright (c) 2025 Nikolay Nedelchev
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+The accompanying NSF APU adapts the Tetorica NES oscillators and mixer with synchronous bus, frame and DMC control, and per-voice monitoring before nonlinear mixing. The Tetorica NES notices and terms above apply.
+
+## LakeSnes S-DSP (SPC)
+
+https://github.com/angelo-wf/LakeSnes at 9db90b86e46a377609305e298dd92d71cd1d4c8a.
+Adapted for shared RAM, snapshot startup and standalone 32 kHz output.
+The upstream interpolation table, state handler and resampler are excluded.
+Coefficients are independently generated from the Ryphecha/nocash formula
+with reference to Near's description (see gaussian.cpp).
+MIT License
+
+Copyright (c) 2021-2023 angelo_wf and contributors
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.

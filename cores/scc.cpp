@@ -16,7 +16,7 @@ struct Scc {
                                                        2,
                                                        "mame.scc",
                                                        "MAME K051649 / K052539",
-                                                       "1.2.0",
+                                                       "1.3.0",
                                                        "f34f02505e32c1993c6a782b6814232cbfc74e36",
                                                        "BSD-3-Clause",
                                                        variants};
@@ -38,10 +38,12 @@ struct Scc {
         // eight chip clocks span four input clocks for half-clock MSX logs.
         divider = (hz == 1789772 || hz == 1789773) ? clocks_per_sample / 2 : clocks_per_sample;
     }
+    unsigned muted{};
+    void apply_mute(unsigned bits) { muted = bits; }
     unsigned voice_count() const { return 5; }
     vgm_voice_info_v1 voice_info(unsigned i) const {
         constexpr const char* names[]{"Wave 1", "Wave 2", "Wave 3", "Wave 4", "Wave 5"};
-        return {sizeof(vgm_voice_info_v1), i, VGM_VOICE_WAVE, 0, VGM_VOICE_INFO_STATE, names[i]};
+        return {sizeof(vgm_voice_info_v1), i, VGM_VOICE_WAVE, 0, VGM_VOICE_INFO_STATE | VGM_VOICE_INFO_MUTE, names[i]};
     }
     void voice_state(unsigned i, unsigned clock, vgm_voice_state_v1& s) const {
         const auto& v = voices[i];
@@ -114,8 +116,9 @@ struct Scc {
     static constexpr unsigned peak_voices = 5;
     void sample(float* out, float (*peaks)[1] = nullptr) {
         int sum = 0;
-        for (auto& v : voices) {
-            const int before = sum;
+        for (unsigned id = 0; id < peak_voices; ++id) {
+            auto& v = voices[id];
+            int contribution = 0;
             for (unsigned i = 0; i < clocks_per_sample; ++i) {
                 if (v.frequency > 8) {
                     if (++v.clock > v.frequency) {
@@ -125,11 +128,14 @@ struct Scc {
                     if (!v.clock)
                         v.sample = v.key ? v.wave[v.position] * v.level : 0;
                 }
-                sum += v.sample >> 4;
+                contribution += v.sample >> 4;
             }
+            if (muted & (1u << id))
+                contribution = 0;
+            sum += contribution;
             if (peaks) {
                 float& peak = (*peaks++)[0];
-                peak = std::max(peak, std::abs(float(sum - before)) / (1024 * clocks_per_sample));
+                peak = std::max(peak, std::abs(float(contribution)) / (1024 * clocks_per_sample));
             }
         }
         *out = float(sum) / (1024 * clocks_per_sample);

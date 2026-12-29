@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 #include "native.hpp"
+#include "../src/backend/s98_opna.hpp"
 #include <vgm/registry.hpp>
 #include <ymfm_opm.h>
 #include "opm_pitch.hpp"
@@ -262,7 +263,7 @@ constexpr vgm_core_descriptor_v1 describe(const char* id, const char* name, cons
 template <> const vgm_core_descriptor_v1 Opm::descriptor = describe("ymfm.opm", "ymfm YM2151", "1.2.0", Opm::support);
 template <> const vgm_core_descriptor_v1 Opn::descriptor = describe("ymfm.opn", "ymfm YM2203", "1.2.0", Opn::support);
 template <>
-const vgm_core_descriptor_v1 Opna::descriptor = describe("ymfm.opna", "ymfm YM2608", "1.2.0", Opna::support);
+const vgm_core_descriptor_v1 Opna::descriptor = describe("ymfm.opna", "ymfm YM2608", "1.2.1", Opna::support);
 template <>
 const vgm_core_descriptor_v1 Opnb::descriptor = describe("ymfm.opnb", "ymfm YM2610", "1.2.0", Opnb::support);
 template <>
@@ -277,6 +278,11 @@ const vgm_core_descriptor_v1 Opl3::descriptor = describe("ymfm.opl3", "ymfm YMF2
 template <>
 const vgm_core_descriptor_v1 Opl4::descriptor = describe("ymfm.opl4", "ymfm YMF278B", "1.2.0", Opl4::support);
 } // namespace
+void enable_s98_opna_retrigger(Core& core) {
+    constexpr vgm_host_api_v1 host{sizeof(host), VGM_ABI_MAJOR, VGM_ABI_MINOR, 0};
+    if (!core.factory.module && core.factory.api == Native<Opna>::entry(host.abi_major, host.abi_minor, &host))
+        Native<Opna>::get(core.instance.get())->chip.engine->s98_retrigger = true;
+}
 Status add_yamaha(Registry& r) {
     for (auto entry : {Native<Opm>::entry, Native<Opn>::entry, Native<Opna>::entry, Native<Opnb>::entry,
                        Native<OpnbB>::entry, Native<Opl2>::entry, Native<Opl>::entry, Native<Y8950>::entry,

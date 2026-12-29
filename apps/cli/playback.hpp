@@ -6,6 +6,7 @@
 #include <variant>
 #include <algorithm>
 #include <atomic>
+#include <iostream>
 #ifdef VGM_BENCH_DEVICE
 #include <chrono>
 #endif
@@ -37,6 +38,7 @@ struct Source {
 class Queue {
     static_assert(std::atomic<uint64_t>::is_always_lock_free);
     static constexpr uint64_t capacity = 8192;
+    static constexpr uint64_t block = 512;
     float pcm[capacity * 2]{};
     std::atomic<uint64_t> tail{};
     const uint64_t end;
@@ -57,6 +59,11 @@ class Queue {
     } worker, callback;
 #endif
     explicit Queue(uint64_t length) : end(length) {}
+    // Worker only. A timed sleep can last longer than a device period.
+    bool needs_refill() const {
+        const auto pos = tail.load(std::memory_order_relaxed);
+        return pos < end && pos - played.load(std::memory_order_acquire) <= capacity - block;
+    }
     uint64_t generation{};
     std::atomic<uint64_t> played{}, underflows{}, drained{};
     // Precondition: stop has joined all callbacks. The epoch check alone cannot protect PCM.
@@ -77,7 +84,7 @@ class Queue {
         uint64_t left = limit;
         while (left) {
             auto at = pos % capacity;
-            auto n = std::min({left, capacity - at, uint64_t(512)});
+            auto n = std::min({left, capacity - at, block});
 #ifdef VGM_BENCH_DEVICE
             auto start = Timing::Clock::now();
 #endif
@@ -121,7 +128,7 @@ class Queue {
     }
 };
 // CLI owns the render loop. Device callbacks cannot enter the renderer.
-template <class Device> Status run(auto& r, Queue& q, Device& device) {
+template <class Device> Status run(auto& r, Queue& q, Device& device, bool program = false) {
     bool paused = false;
     while (q.drained.load() < 3) {
         if (!paused) {
@@ -137,6 +144,17 @@ template <class Device> Status run(auto& r, Queue& q, Device& device) {
         auto key = device.poll();
         if (key != 'p' && key != 'q' && key != 'r' && key != 'f' && key != 'b')
             continue;
+        const auto step = 5ull * r.rate();
+        auto target = [&](uint64_t pos) -> uint64_t {
+            if (key == 'f')
+                return pos + std::min<uint64_t>(step, r.frames() - pos);
+            return key == 'b' && pos > step ? pos - step : 0;
+        };
+        const auto requested = target(q.played.load());
+        if (program && requested > 600ull * r.rate()) {
+            std::cerr << "program seek exceeds 600 seconds; playback continues\n";
+            continue;
+        }
         if (auto err = device.stop())
             return Failure{err->message};
         if (key == 'q')
@@ -145,12 +163,7 @@ template <class Device> Status run(auto& r, Queue& q, Device& device) {
             paused = !paused;
             continue;
         }
-        auto pos = q.played.load();
-        uint64_t step = 5 * r.rate();
-        auto target = key == 'f'                 ? std::min(pos + step, r.frames())
-                      : key == 'b' && pos > step ? pos - step
-                                                 : 0;
-        if (auto err = q.reposition(r, target))
+        if (auto err = q.reposition(r, program ? requested : target(q.played.load())))
             return Failure{err->message};
     }
     return device.stop();

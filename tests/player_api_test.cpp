@@ -13,6 +13,1366 @@
 #include <string_view>
 
 namespace vgm::test {
+TEST(PlayerApi, PlaylistResolutionAndLifetime) {
+    Player p;
+    p.add_standard();
+    Bytes b{'K','S','S','X',0,64,1,0,0,64,0,64,0,0,16,4,1};
+    b.resize(32);
+    b[24]=b[26]=3;
+    b.insert(b.end(),{0xc9,'I','N','F','O',0,0,0,0,1,0,0,0,0,0,0,0,
+                      3,7,25,0,0,0,0xb8,11,0,0,'a',0});
+    p.probe(b);
+    EXPECT_EQ(p.resolve().title,"a");
+    {
+        std::string rows="x.kss,3,first,90,1-,0,2\nx.kss,,second,90\nx.kss,4\nx.nsf,1";
+        auto list=Playlist::parse({reinterpret_cast<const uint8_t*>(rows.data()),rows.size()},VGM_M3U8);
+        rows.clear();
+        auto s=p.resolve(&list,1);
+        EXPECT_EQ(s.title,"second");
+        EXPECT_EQ(s.title_source,VGM_TIME_PLAYLIST);
+        EXPECT_EQ(s.song_id,3u);
+        EXPECT_EQ(s.duration_ms,90000u);
+        EXPECT_EQ(s.duration_source,VGM_TIME_PLAYLIST);
+        EXPECT_EQ(s.fade_ms,3000u);
+        EXPECT_EQ(s.fade_source,VGM_TIME_TAG);
+        EXPECT_EQ(s.raw_type,7u);
+        EXPECT_EQ(p.resolve(&list,0).repeat_count,2u);
+        EXPECT_EQ(p.resolve(&list,0).fade_ms,0u);
+        EXPECT_THROW(p.resolve(&list,2),PlayerError);
+        EXPECT_THROW(p.resolve(&list,3),PlayerError);
+        EXPECT_THROW(p.resolve(&list,4),PlayerError);
+        vgm_player_program_options o{};
+        o.fields=VGM_PROGRAM_FADE;
+        EXPECT_EQ(p.resolve(&list,1,o).fade_source,VGM_TIME_EXPLICIT);
+        EXPECT_EQ(p.resolve(&list,1,o).fade_ms,0u);
+        o.fields=VGM_PROGRAM_SONG;
+        o.song=2;
+        EXPECT_THROW(p.open_entry(p.options(),list,0,o),PlayerError);
+#ifdef TEST_KSS_AY
+        p.open_entry(p.options(),list,1);
+#endif
+    }
+#ifdef TEST_KSS_AY
+    EXPECT_EQ(p.program_info().duration_source,VGM_TIME_PLAYLIST);
+    EXPECT_EQ(p.position().total_frames,4464000u);
+    std::vector<float> pcm(96);
+    EXPECT_EQ(p.pull(pcm),48u);
+    p.seek(0);
+    EXPECT_EQ(p.pull(pcm),48u);
+#endif
+}
+TEST(PlayerApi, PlaylistDialectAndLimits) {
+    auto parse = [](std::string_view s, uint32_t encoding = VGM_M3U8) {
+        return Playlist::parse({reinterpret_cast<const uint8_t*>(s.data()),s.size()},encoding);
+    };
+    auto list = parse("# skipped\r\na.kss::KSS,1,Title\\, A,1:02.3,2.3-,0,2\r\n"
+                      "a.kss,$01,B,12,-\nb.hes,1\nc.nsf,$01\nc.nsf,1\na.kss");
+    ASSERT_EQ(list.size(),6u);
+    auto a=list.entry(0);
+    EXPECT_EQ(a.file,"a.kss");
+    EXPECT_EQ(a.song.title,"Title, A");
+    EXPECT_EQ(a.song.duration_ms,62300u);
+    EXPECT_EQ(a.song.intro_ms,2300u);
+    EXPECT_EQ(a.song.loop_ms,60000u);
+    EXPECT_EQ(a.song.repeat_count,2u);
+    EXPECT_EQ(a.song.fade_source,VGM_TIME_PLAYLIST);
+    EXPECT_EQ(a.song.fade_ms,0u);
+    EXPECT_EQ(a.song.song_id,1u);
+    EXPECT_EQ(list.entry(1).song.song_id,1u);
+    EXPECT_EQ(list.entry(1).number,"$01");
+    EXPECT_EQ(list.entry(1).song.loop_ms,12000u);
+    EXPECT_EQ(list.entry(2).song.song_id,0u);
+    EXPECT_EQ(list.entry(3).song.song_id,1u);
+    EXPECT_EQ(list.entry(4).song.song_id,0u);
+    EXPECT_FALSE(list.entry(5).has_song);
+    EXPECT_THROW(list.entry(6),PlayerError);
+    EXPECT_EQ(parse("a.kss,0,\x83\x5c",VGM_M3U).entry(0).song.title,"\xe3\x82\xbd");
+    EXPECT_EQ(parse("\xef\xbb\xbf" "a.kss,1,\xe3\x81\x82",VGM_M3U).entry(0).song.title,"\xe3\x81\x82");
+    for (auto bad : {"","a.nsf,0","a.hes,0","a.kss,$","a.kss,256","a.kss,1,,1:60",
+                     "a.kss,1,,2,3-","a.kss,1,,18446744073709552","a.kss,1,,0.0001",
+                     "a.kss,1,\xff","a.kss,0,,,1,,2,3","a.kss,0,abc\\","a.kss\na.xyz"})
+        EXPECT_THROW(parse(bad),PlayerError);
+    EXPECT_THROW(parse(std::string_view("a.kss\0x",7)),PlayerError);
+    EXPECT_THROW(parse("a.kss,1," + std::string(4097,'x')),PlayerError);
+    EXPECT_THROW(parse(std::string(4*1024*1024+1,'x')),PlayerError);
+    auto api = vgm_get_player_api(1,6)->songs(1,0);
+    vgm_playlist* pl{};
+    vgm_playlist_diagnostic d{};
+    d.struct_size=sizeof(d);
+    Bytes broken{'a','.','k','s','s','\n','b','.','h','e','s',',','0'};
+    EXPECT_EQ(api->parse_playlist({broken.data(),broken.size()},VGM_M3U8,&pl,&d),VGM_INVALID_ARGUMENT);
+    EXPECT_EQ(d.line,2u);
+    EXPECT_EQ(d.offset,6u);
+    EXPECT_EQ(pl,nullptr);
+}
+TEST(PlayerApi, SongCatalogAndNegotiation) {
+    auto api = vgm_get_player_api(1,6);
+    ASSERT_NE(api,nullptr);
+    ASSERT_NE(api->nsf_mix,nullptr);
+    EXPECT_EQ(api->nsf_mix(nullptr,nullptr),VGM_INVALID_ARGUMENT);
+    ASSERT_NE(api->songs,nullptr);
+    EXPECT_EQ(api->songs(2,0),nullptr);
+    EXPECT_EQ(api->songs(1,1),nullptr);
+    auto songs = api->songs(1,0);
+    ASSERT_NE(songs,nullptr);
+    EXPECT_EQ(songs->struct_size,sizeof(*songs));
+    EXPECT_EQ(songs->catalog(nullptr,nullptr),VGM_INVALID_ARGUMENT);
+    Player p;
+    EXPECT_THROW(p.nsf_mix(),PlayerError);
+    EXPECT_THROW(p.catalog(),PlayerError);
+    Bytes data{'K','S','C','C',0,64,1,0,0,64,0,64,0,0,0,4,0xc9};
+    p.probe(data);
+    EXPECT_THROW(p.nsf_mix(),PlayerError);
+    EXPECT_FALSE(p.catalog().has_count);
+    EXPECT_EQ(p.catalog().list_count,0u);
+    EXPECT_EQ(p.song_info(255).song_id,255u);
+    EXPECT_EQ(p.song_info(0).valid_fields,0u);
+    EXPECT_THROW(p.song_info(256),PlayerError);
+    EXPECT_THROW(p.song_at(0),PlayerError);
+    EXPECT_THROW(p.probe(data),PlayerError);
+    EXPECT_EQ(p.song_info(1).song_id,1u);
+    Player x;
+    data[2]='S';
+    data[3]='X';
+    data[14]=16;
+    data.insert(data.begin()+16,16,0);
+    data[24]=3;
+    data[26]=5;
+    x.probe(data);
+    EXPECT_EQ(x.catalog().list_count,3u);
+    EXPECT_EQ(x.song_at(1).song_id,4u);
+    EXPECT_THROW(x.song_at(3),PlayerError);
+    EXPECT_THROW(x.song_info(2),PlayerError);
+    Player log;
+    log.probe(gzip);
+    EXPECT_EQ(log.catalog().count,1u);
+    EXPECT_EQ(log.song_at(0).song_id,0u);
+    EXPECT_THROW(log.song_info(1),PlayerError);
+}
+TEST(PlayerApi, KssInfoTimeAndTitleOwnership) {
+    auto song = [] {
+        Bytes b{'K','S','S','X',0,64,1,0,0,64,0,64,0,0,16,4,1};
+        b.resize(32);
+        b.insert(b.end(),{0xc9,'I','N','F','O',0,0,0,0,1,0,0,0,0,0,0,0,
+                          0,0,25,0,0,0,0,0,0,0,'a',0});
+        Player p;
+        p.probe(b);
+        b.clear();
+        auto t = p.program_info();
+        EXPECT_EQ(t.duration_ms,25u);
+        EXPECT_EQ(t.fade_ms,0u);
+        EXPECT_EQ(t.fade_source,VGM_TIME_TAG);
+#ifdef TEST_KSS_AY
+        p.add_standard();
+        p.open_program(p.options());
+        EXPECT_EQ(p.position().total_frames,1200u);
+#endif
+        return p.song_at(0);
+    }();
+    EXPECT_EQ(song.title,"a");
+    EXPECT_EQ(song.valid_fields,uint64_t(VGM_SONG_TITLE|VGM_SONG_DURATION|VGM_SONG_FADE|VGM_SONG_TYPE));
+}
+TEST(PlayerApi, PsfSingleSongTagsAndPlaylist) {
+    // Node zlib.deflateSync, 2048-byte header and 2048 bytes of zero text.
+    Bytes b{'P','S','F',1};
+    b.resize(16);
+    put(b,8,67);
+    put(b,12,1409352659);
+    b.insert(b.end(),{120,156,11,8,214,141,80,112,141,112,101,128,3,198,6,56,205,193,128,1,62,252,
+                      151,111,192,20,133,0,175,196,130,196,60,92,146,163,96,20,140,130,81,48,10,70,
+                      193,40,24,5,163,96,20,140,130,81,48,10,70,193,40,24,48,0,0,164,145,7,173});
+    constexpr std::string_view tags="[TAG]Title=T\nARTIST=A\nlength=1:59.1\nfade=0\nvolume=-0.5";
+    b.insert(b.end(),tags.begin(),tags.end());
+    for (unsigned minor=0;minor<6;++minor) {
+        const auto* api=vgm_get_player_api(1,minor);
+        vgm_player* handle{};
+        ASSERT_EQ(api->create(&handle),VGM_OK);
+        EXPECT_NE(api->probe(handle,{b.data(),b.size()},VGM_PLAYER_COMPAT,nullptr),VGM_OK);
+        api->destroy(handle);
+    }
+    Player p;
+    p.probe(b);
+    Player mini;
+    auto root = b;
+    constexpr std::string_view base="\n_lib=a";
+    root.insert(root.end(),base.begin(),base.end());
+    mini.probe(root);
+    auto name=mini.resource_name(0).name;
+    EXPECT_EQ(mini.program_info().missing,1u);
+    EXPECT_THROW(mini.open_program(mini.options()),PlayerError);
+    constexpr std::string_view child="\n_lib=b";
+    root.resize(b.size());
+    root.insert(root.end(),child.begin(),child.end());
+    mini.add_resource("a",root);
+    EXPECT_EQ(name,mini.resource_name(0).name);
+    EXPECT_EQ(mini.program_info().resources,2u);
+    EXPECT_THROW(mini.add_resource("b",root),PlayerError);
+    mini.add_resource("b",b);
+    EXPECT_EQ(mini.program_info().missing,0u);
+    b.clear();
+    EXPECT_EQ(p.format_info().format,7u);
+    EXPECT_EQ(p.format_info().format_version,1u);
+    EXPECT_EQ(p.catalog().list_count,1u);
+    EXPECT_EQ(p.song_at(0).title,"T");
+    EXPECT_EQ(p.song_info(0).artist,"A");
+    EXPECT_EQ(p.program_info().duration_ms,119100u);
+    EXPECT_EQ(p.program_info().fade_ms,0u);
+    EXPECT_EQ(p.chip(0).key.chip,0xf1u);
+    EXPECT_EQ(p.volume(0).effective_main,-0.5);
+    constexpr std::string_view rows="x.psf,1,X,10\nx::PSF,2";
+    auto list=Playlist::parse({reinterpret_cast<const uint8_t*>(rows.data()),rows.size()},VGM_M3U8);
+    EXPECT_EQ(p.resolve(&list,0).duration_ms,10000u);
+    EXPECT_EQ(p.resolve(&list,0).artist,"A");
+    EXPECT_THROW(p.resolve(&list,1),PlayerError);
+#ifdef TEST_PSF1
+    p.open_program(p.options());
+    mini.open_program(mini.options());
+    EXPECT_THROW(mini.add_resource("a",root),PlayerError);
+    EXPECT_EQ(mini.position().total_frames,p.position().total_frames);
+    EXPECT_EQ(p.position().total_frames,5716800u);
+    EXPECT_EQ(p.track(0).key.chip,VGM_PLAYER_SPU);
+#else
+    EXPECT_THROW(p.open_program(p.options()),PlayerError);
+#endif
+}
+
+#ifdef TEST_PSF1
+// Synthetic EXE: upload looping ADPCM (0700, seven 4444 words) to 0x2000,
+// enable voice 1 with different L/R gains, branch to self. Node zlib.deflateSync.
+static Bytes psf_tone(std::string_view volume) {
+    Bytes data{80,83,70,1,0,0,0,0,157,0,0,0,223,10,146,161,120,156,11,8,214,141,
+               80,112,141,112,101,128,3,198,6,56,205,193,128,1,62,252,151,111,192,20,133,0,
+               175,196,130,196,60,92,146,163,96,20,140,130,81,48,10,70,193,40,24,52,160,65,
+               158,209,70,224,0,147,201,42,89,165,37,12,44,76,38,203,64,52,59,147,201,10,
+               89,165,37,46,46,228,209,255,237,153,76,26,160,116,19,148,22,144,81,90,194,160,
+               192,100,34,4,162,5,152,76,68,100,32,246,137,201,40,45,225,103,96,50,145,144,
+               81,90,114,64,158,201,68,74,70,105,9,19,3,147,73,7,72,223,127,6,129,129,
+               14,159,81,48,10,70,193,40,24,5,163,96,56,2,0,70,15,49,117};
+    std::string tags="[TAG]length=0.06\nfade=0\nreplaygain_track_gain=6.0 dB\nvolume=";
+    tags+=volume;
+    data.insert(data.end(),tags.begin(),tags.end());
+    return data;
+}
+TEST(PlayerApi, PsfRatesSeekAndControls) {
+    constexpr vgm_player_key key{VGM_PLAYER_SPU,0};
+    for(unsigned rate:{44100u,48000u,96000u}) {
+        Player p;
+        auto data=psf_tone("1");
+        p.probe(data);
+        auto o=p.options();
+        o.rate=rate;
+        p.open_program(o);
+        EXPECT_EQ(p.track(0).rate_num,44100u);
+        EXPECT_EQ(p.track(0).channels,2u);
+        unsigned count=rate*60/1000;
+        std::vector<float> all(count*2),tap(count*2);
+        vgm_player_tap t{key,VGM_PLAYER_AFTER,tap.data(),count};
+        ASSERT_EQ(p.pull(all,{&t,1}),count);
+        EXPECT_EQ(all,tap);
+        EXPECT_NEAR(all[1000],0.498,0.002);
+        EXPECT_NEAR(all[1001],0.249,0.002);
+        for(unsigned n:{2047u,2048u,2049u}){
+            p.seek(257);
+            std::vector<float> chunk(n*2);
+            ASSERT_EQ(p.pull(chunk),n);
+            EXPECT_TRUE(std::equal(chunk.begin(),chunk.end(),all.begin()+514));
+        }
+        p.control(key,VGM_PLAYER_SOLO,1);
+        p.control(key,VGM_PLAYER_MUTE,1);
+        p.seek(0);
+        EXPECT_TRUE(p.track(0).solo);
+        ASSERT_EQ(p.pull(all),count);
+        EXPECT_TRUE(std::ranges::all_of(all,[](float x){return x==0;}));
+    }
+}
+TEST(PlayerApi, PsfFileLevelIsSignedAndAppliedOnce) {
+    for(auto value:{"0","-0.5","1"}){
+        Player p;
+        auto data=psf_tone(value);
+        p.probe(data);
+        p.initial_gain({VGM_PLAYER_SPU,0},0.5);
+        p.open_program(p.options());
+        std::vector<float> out(2048);
+        ASSERT_EQ(p.pull(out),1024u);
+        EXPECT_NEAR(out[1000],0.249*std::stod(value),0.002);
+    }
+}
+#endif
+
+TEST(PlayerApi, SpcSingleSongTagsAndPlaylist) {
+    Bytes data(0x10200);
+    constexpr std::string_view magic="SNES-SPC700 Sound File Data v0.30\x1a\x1a\x1a\x1e";
+    std::ranges::copy(magic,data.begin());
+    for (unsigned minor=0;minor<6;++minor) {
+        const auto* api=vgm_get_player_api(1,minor);
+        vgm_player* handle{};
+        ASSERT_EQ(api->create(&handle),VGM_OK);
+        EXPECT_NE(api->probe(handle,{data.data(),data.size()},VGM_PLAYER_COMPAT,nullptr),VGM_OK);
+        api->destroy(handle);
+    }
+    Player empty;
+    empty.probe(data);
+    EXPECT_EQ(empty.program_info().duration_ms,180000u);
+    EXPECT_EQ(empty.program_info().fade_ms,5000u);
+    EXPECT_EQ(empty.song_info(0).valid_fields,0u);
+    data[0x2e]='T';
+    data[0xb1]='A';
+    data[0xac]='0';
+    data.insert(data.end(),{'x','i','d','6',20,0,0,0,0x30,4,4,0,0,250,0,0,
+                            0x31,4,4,0,0,125,0,0,0x35,0,2,0});
+    Player p;
+    p.probe(data);
+    data.clear();
+    EXPECT_EQ(p.format_info().format,VGM_PLAYER_FORMAT_SPC);
+    EXPECT_EQ(p.format_info().format_version,30u);
+    EXPECT_EQ(p.catalog().list_count,1u);
+    EXPECT_EQ(p.song_at(0).title,"T");
+    EXPECT_EQ(p.song_info(0).artist,"A");
+    EXPECT_THROW(p.song_info(1),PlayerError);
+    EXPECT_EQ(p.program_info().duration_ms,2000u);
+    EXPECT_EQ(p.program_info().fade_ms,0u);
+    EXPECT_EQ(p.resolve().intro_ms,1000u);
+    EXPECT_EQ(p.resolve().loop_ms,500u);
+    EXPECT_EQ(p.resolve().repeat_count,2u);
+    constexpr std::string_view rows="x.spc,1,X,10\nx.spc,2";
+    auto list=Playlist::parse({reinterpret_cast<const uint8_t*>(rows.data()),rows.size()},VGM_M3U8);
+    const auto row=p.resolve(&list,0);
+    EXPECT_EQ(row.title,"X");
+    EXPECT_EQ(row.artist,"A");
+    EXPECT_EQ(row.duration_ms,10000u);
+    EXPECT_EQ(row.loop_source,VGM_TIME_TAG);
+    EXPECT_THROW(p.resolve(&list,1),PlayerError);
+    EXPECT_EQ(p.chip(0).key.chip,VGM_PLAYER_S_DSP);
+#ifdef TEST_SPC
+    p.open_program(p.options());
+    EXPECT_EQ(p.position().total_frames,96000u);
+    std::vector<float> silence(192000,1.f);
+    ASSERT_EQ(p.pull(silence),96000u);
+    EXPECT_TRUE(std::ranges::all_of(silence,[](float x){ return x==0; }));
+#else
+    EXPECT_THROW(p.open_program(p.options()),PlayerError);
+#endif
+}
+
+#ifdef TEST_SPC
+TEST(PlayerApi, SpcRatesSeekAndControls) {
+    Bytes data(0x10200);
+    constexpr std::string_view magic="SNES-SPC700 Sound File Data v0.30\x1a\x1a\x1b\x1e";
+    std::ranges::copy(magic,data.begin());
+    data[0x26]=8;
+    // Timer 0 drives the left volume. Replay must restore the timer, RAM,
+    // noise generator and echo history before resuming at an arbitrary frame.
+    data[0x1f1]=1;
+    data[0x1fa]=3;
+    const Bytes loop{0xe4,0xfd,0xf0,0xfc,0xab,0x40,0xe4,0x40,0x28,0x3f,0xc4,0xf3,0x2f,0xf2};
+    std::ranges::copy(loop,data.begin()+0x900);
+    auto* r=data.data()+0x10100;
+    r[0]=r[1]=r[12]=r[28]=64;
+    r[7]=64;
+    r[0x4c]=r[0x3d]=r[0x4d]=1;
+    r[0x6c]=31;
+    r[0x6d]=32;
+    r[0x7d]=1;
+    r[0x7f]=r[0x2c]=64;
+    for (unsigned rate : {44100u,48000u,96000u}) {
+        Player p;
+        constexpr vgm_player_key key{VGM_PLAYER_S_DSP,0};
+        EXPECT_THROW(p.initial_gain(key,1),PlayerError);
+        p.probe(data);
+        EXPECT_THROW(p.initial_gain({key.chip,1},1),PlayerError);
+        p.initial_gain(key,0.5);
+        auto options=p.options();
+        options.rate=rate;
+        p.open_program(options,{0,VGM_PROGRAM_DURATION|VGM_PROGRAM_FADE,0,0,1000,0});
+        ASSERT_EQ(p.position().track_count,1u);
+        const auto track=p.track(0);
+        EXPECT_EQ(track.key.chip,key.chip);
+        EXPECT_EQ(track.rate_num,32000u);
+        EXPECT_EQ(track.channels,2u);
+        EXPECT_EQ(track.gain,0.5);
+        std::vector<float> all(rate*2), tap(rate*2);
+        vgm_player_tap t{key,VGM_PLAYER_AFTER,tap.data(),rate};
+        ASSERT_EQ(p.pull(all,{&t,1}),rate);
+        EXPECT_EQ(all,tap);
+        EXPECT_TRUE(std::ranges::any_of(all,[](float x){return x!=0;}));
+        bool stereo=false;
+        for (size_t i=0;i<all.size();i+=2) stereo |= all[i]!=all[i+1];
+        EXPECT_TRUE(stereo);
+        for (unsigned n : {1023u,1024u,1025u}) {
+            std::vector<float> block(2*n);
+            p.seek(1234);
+            ASSERT_EQ(p.pull(block),n);
+            EXPECT_TRUE(std::equal(block.begin(),block.end(),all.begin()+2468));
+        }
+        p.control(key,VGM_PLAYER_GAIN,1);
+        p.control(key,VGM_PLAYER_SOLO,1);
+        p.control(key,VGM_PLAYER_MUTE,1);
+        p.seek(0);
+        EXPECT_TRUE(p.track(0).solo);
+        EXPECT_TRUE(p.track(0).mute);
+        ASSERT_EQ(p.pull(all),rate);
+        EXPECT_TRUE(std::ranges::all_of(all,[](float x){return x==0;}));
+    }
+}
+#endif
+
+TEST(PlayerApi, NsfProbeAndPlaylist) {
+    Bytes data{'N','E','S','M',26,1,3,2,0,128,0,128,0,128,'T'};
+    data.resize(129);
+    data.back() = 0x60;
+    for (unsigned minor = 0; minor < 6; ++minor) {
+        auto api = vgm_get_player_api(1, minor);
+        vgm_player* handle{};
+        ASSERT_EQ(VGM_OK, api->create(&handle));
+        EXPECT_NE(VGM_OK, api->probe(handle, {data.data(),data.size()}, VGM_PLAYER_COMPAT, nullptr));
+        api->destroy(handle);
+    }
+    Player p;
+    p.probe(data);
+    EXPECT_EQ(p.format_info().format, VGM_PLAYER_FORMAT_NSF);
+    EXPECT_EQ(p.format_info().format_version, 1u);
+    EXPECT_EQ(p.catalog().list_count, 3u);
+    EXPECT_EQ(p.song_at(2).song_id, 2u);
+    EXPECT_EQ(p.song_info(1).valid_fields, 0u);
+    EXPECT_EQ(p.resolve().song_id, 1u);
+    constexpr std::string_view rows = "x.nsf,1,A,10,,0\nx.nsf,$01\nx.nsf,4\nx.hes,1";
+    auto list = Playlist::parse({reinterpret_cast<const uint8_t*>(rows.data()), rows.size()}, VGM_M3U8);
+    EXPECT_EQ(p.resolve(&list,0).song_id, 0u);
+    EXPECT_EQ(p.resolve(&list,0).duration_ms, 10000u);
+    EXPECT_EQ(p.resolve(&list,1).song_id, 1u);
+    EXPECT_THROW(p.resolve(&list,2), PlayerError);
+    EXPECT_THROW(p.resolve(&list,3), PlayerError);
+    data[123] = 63;
+    data[9] = data[11] = 0x60;
+    for (auto mode : {VGM_PLAYER_COMPAT, VGM_PLAYER_STRICT}) {
+        Player expanded;
+        expanded.probe(data,mode);
+        EXPECT_EQ(expanded.warning_count(),0u);
+        EXPECT_EQ(expanded.info().chip_count,3u);
+        // No VRC7 or 5B core registered: never play a partial arrangement.
+        EXPECT_THROW(expanded.open_program(expanded.options()), PlayerError);
+    }
+}
+
+#if defined(TEST_NSF) && defined(TEST_NSF_VRC7) && defined(TEST_NSF_AY)
+static void check_expansion_playback(Bytes data) {
+    for (unsigned region : {0u,1u}) {
+        data[122] = uint8_t(region);
+        for (unsigned rate : {44100u,48000u,96000u}) {
+            SCOPED_TRACE(region);
+            SCOPED_TRACE(rate);
+            Player p;
+            p.add_standard();
+            p.probe(data);
+            auto options = p.options();
+            options.rate = rate;
+            p.open_program(options,{0,VGM_PROGRAM_FADE | VGM_PROGRAM_DURATION,0,0,100,0});
+            const size_t frames = rate/10;
+            std::vector<float> reference(2*frames), out(2*frames);
+            ASSERT_EQ(p.pull(reference),frames);
+            for (unsigned i=0; i<3; ++i)
+                p.enable_peaks(p.track(i).key,true);
+            for (size_t block : {1u,257u,4096u}) {
+                p.seek(0);
+                for (size_t i=0; i<frames; i+=block) {
+                    auto count = std::min(block,frames-i);
+                    ASSERT_EQ(p.pull(std::span(out).subspan(2*i,2*count)),count);
+                }
+                EXPECT_EQ(out,reference);
+                for (size_t start : {block-1,block,block+1}) {
+                    p.seek(start);
+                    ASSERT_EQ(p.pull(out),frames-start);
+                    EXPECT_TRUE(std::equal(reference.begin()+2*start,reference.end(),out.begin()));
+                }
+            }
+            p.seek(0);
+            for (unsigned i=0; i<3; ++i)
+                p.control(p.track(i).key,VGM_PLAYER_MUTE,1);
+            const size_t ramp = rate/200;
+            ASSERT_EQ(p.pull(std::span(out).first(4*ramp)),2*ramp);
+            EXPECT_TRUE(std::ranges::all_of(std::span(out).subspan(2*ramp,2*ramp),[](float x){return x==0;}));
+            for (unsigned i=0; i<3; ++i)
+                p.control(p.track(i).key,VGM_PLAYER_MUTE,0);
+            ASSERT_EQ(p.pull(out),frames-2*ramp);
+            EXPECT_TRUE(std::equal(reference.begin()+6*ramp,reference.end(),out.begin()+2*ramp));
+        }
+    }
+}
+#endif
+
+TEST(PlayerApi, NsfExpansionCombinations) {
+    for (unsigned mask=0; mask<64; ++mask) {
+        SCOPED_TRACE(mask);
+        Bytes data{'N','E','S','M',26,1,1,1,0,128,0,128,0,128};
+        data.resize(128);
+        data[123] = uint8_t(mask);
+        // Keep every write at the same CPU cycle, using scratch RAM for absent devices.
+        auto write = [&](unsigned bit, uint16_t port, uint8_t value) {
+            if (!(mask & bit))
+                port = 0;
+            data.insert(data.end(),{0xa9,value,0x8d,uint8_t(port),uint8_t(port>>8)});
+        };
+        write(1,0x9000,0x4f);
+        write(1,0x9001,160);
+        write(1,0x9002,128);
+        write(2,0x9010,0x30);
+        write(2,0x9030,0x10);
+        write(2,0x9010,0x10);
+        write(2,0x9030,0x80);
+        write(2,0x9010,0x20);
+        write(2,0x9030,0x19);
+        write(4,0x4089,128);
+        write(4,0x4040,63);
+        write(4,0x4089,0);
+        write(4,0x4080,0xa0);
+        write(4,0x4082,0x80);
+        write(4,0x4083,1);
+        write(8,0x5011,64);
+        write(16,0xf800,0x7f);
+        write(16,0x4800,15);
+        write(32,0xc000,0);
+        write(32,0xe000,80);
+        write(32,0xc000,7);
+        write(32,0xe000,0x3e);
+        write(32,0xc000,8);
+        write(32,0xe000,15);
+        data[12] = uint8_t(data.size()-128);
+        data.insert(data.end(),{0x60,0xea});
+#if defined(TEST_NSF) && defined(TEST_NSF_VRC7) && defined(TEST_NSF_AY)
+        if (mask == 63)
+            check_expansion_playback(data);
+#endif
+        std::vector<float> reference;
+        for (auto mode : {VGM_PLAYER_COMPAT,VGM_PLAYER_STRICT}) {
+            Player p;
+            p.add_standard();
+            p.probe(data,mode);
+            const auto mix = p.nsf_mix();
+            EXPECT_EQ(mix.declared_mask,mask);
+            EXPECT_EQ(mix.synchronous_mask,mask & 0x1du);
+            EXPECT_EQ(mix.apu_gain,1.);
+            constexpr double gains[]{1.,4.,1.5,1.5,4.,4.};
+            for (unsigned bit=0; bit<6; ++bit)
+                EXPECT_EQ(mix.expansion_gain[bit],(mask & (1u<<bit)) ? gains[bit] : 0.);
+            const unsigned count = 1u + bool(mask & 2) + bool(mask & 32);
+            EXPECT_EQ(p.warning_count(),0u);
+            EXPECT_EQ(p.info().chip_count,count);
+            for (unsigned i=0; i<count; ++i) {
+                const auto volume = p.volume(i);
+                EXPECT_EQ(volume.main_mode,VGM_VOLUME_DEFAULT);
+                EXPECT_EQ(volume.main,i==0 ? 1. : 4.);
+                EXPECT_EQ(volume.effective_main,volume.main);
+            }
+            bool available = true;
+#ifndef TEST_NSF
+            available = false;
+#endif
+#ifndef TEST_NSF_AY
+            if (mask & 32)
+                available = false;
+#endif
+#ifdef TEST_NSF_VRC7
+            EXPECT_EQ(p.required_bank(),(mask & 2) ? VGM_PLAYER_VRC7 : VGM_PLAYER_NO_BANK);
+#else
+            EXPECT_EQ(p.required_bank(),VGM_PLAYER_NO_BANK);
+            if (mask & 2)
+                available = false;
+#endif
+            vgm_player_program_options opt{};
+            opt.fields = VGM_PROGRAM_DURATION | VGM_PROGRAM_FADE;
+            opt.duration_ms = 30;
+            if (!available) {
+                EXPECT_THROW(p.open_program(p.options(),opt),PlayerError);
+                continue;
+            }
+            p.open_program(p.options(),opt);
+            ASSERT_EQ(p.position().track_count,count);
+            EXPECT_EQ(p.track(0).key.chip,VGM_CHIP_NES_APU);
+            if (mask & 2)
+                EXPECT_EQ(p.track(1).key.chip,VGM_CHIP_YM2413);
+            if (mask & 32)
+                EXPECT_EQ(p.track(count-1).key.chip,VGM_CHIP_AY8910);
+            const auto apu = p.track(0).key;
+            std::vector<unsigned> ids{0,1,2,3,4};
+            if (mask & 1) ids.insert(ids.end(),{5,6,7});
+            if (mask & 4) ids.push_back(8);
+            if (mask & 8) ids.insert(ids.end(),{9,10,11});
+            if (mask & 16)
+                for (unsigned i=12;i<20;++i)
+                    ids.push_back(i);
+            ASSERT_EQ(p.voice_count(apu),ids.size());
+            ASSERT_EQ(p.peak_count(apu),ids.size());
+            for (unsigned i=0;i<ids.size();++i) {
+                EXPECT_EQ(p.voice(apu,i).id,ids[i]);
+                EXPECT_EQ(p.peak_info(apu,i).voice_id,ids[i]);
+            }
+            EXPECT_THROW(p.voice_control(apu,20,VGM_PLAYER_MUTE,true),PlayerError);
+            if (mask & 2)
+                EXPECT_EQ(p.voice_count(p.track(1).key),6u);
+            if (mask & 32)
+                EXPECT_EQ(p.voice_count(p.track(count-1).key),3u);
+            std::vector<float> pcm(2880);
+            ASSERT_EQ(p.pull(pcm),1440u);
+            EXPECT_TRUE(std::ranges::all_of(pcm,[](float x){return std::isfinite(x);}));
+            if (mask)
+                EXPECT_TRUE(std::ranges::any_of(pcm,[](float x){return x!=0;}));
+            if (reference.empty())
+                reference = pcm;
+            else
+                EXPECT_EQ(reference,pcm);
+            if (mask == 63) {
+                p.seek(123);
+                ASSERT_EQ(p.pull(pcm),1317u);
+                EXPECT_TRUE(std::equal(reference.begin()+246,reference.end(),pcm.begin()));
+                p.voice_control(apu,19,VGM_PLAYER_SOLO,true);
+                p.enable_peaks(apu,true);
+                for (unsigned i=1;i<3;++i)
+                    p.enable_peaks(p.track(i).key,true);
+                p.seek(0);
+                ASSERT_EQ(p.pull(pcm),1440u);
+                for (auto id : ids)
+                    EXPECT_EQ(p.voice_peak(apu,id).peak[0],0.f);
+                for (unsigned i=1;i<3;++i)
+                    EXPECT_GT(p.voice_peak(p.track(i).key,0).peak[0],0.f);
+            }
+        }
+    }
+}
+
+TEST(PlayerApi, HesProbeAndPlaylist) {
+    Bytes data{'H','E','S','M',0,14,0,0xe1,0xff,0xf8,0,0,0,0x1b,0,0,
+               'D','A','T','A',1,0,0,0,0,1,0,0,0,0,0,0,0x60};
+    for (unsigned minor = 0; minor < 6; ++minor) {
+        auto api = vgm_get_player_api(1, minor);
+        ASSERT_NE(api, nullptr);
+        vgm_player* handle{};
+        ASSERT_EQ(VGM_OK, api->create(&handle));
+        EXPECT_NE(VGM_OK, api->probe(handle, {data.data(),data.size()}, VGM_PLAYER_COMPAT, nullptr));
+        api->destroy(handle);
+    }
+    Player p;
+    EXPECT_THROW(p.probe(std::span(data).first(16)), PlayerError);
+    p.probe(data, VGM_PLAYER_STRICT);
+    EXPECT_EQ(p.format_info().format, VGM_PLAYER_FORMAT_HES);
+    EXPECT_EQ(p.format_info().format_version, 0u);
+    EXPECT_EQ(p.chip(0).key.chip, VGM_CHIP_HUC6280);
+    EXPECT_EQ(p.chip(0).clock_hz, 3579545u);
+    EXPECT_THROW(p.nsf_mix(),PlayerError);
+    EXPECT_FALSE(p.catalog().has_count);
+    EXPECT_EQ(p.catalog().list_count, 0u);
+    EXPECT_EQ(p.resolve().song_id, 14u);
+    EXPECT_EQ(p.song_info(255).valid_fields, 0u);
+    EXPECT_THROW(p.song_info(256), PlayerError);
+    constexpr std::string_view rows = "x.hes,1,Start,29,,0\nx.hes,$0F\nx.hes\nx.kss,1";
+    auto list = Playlist::parse({reinterpret_cast<const uint8_t*>(rows.data()), rows.size()}, VGM_M3U8);
+    auto first = p.resolve(&list, 0);
+    EXPECT_EQ(first.song_id, 0u);
+    EXPECT_EQ(first.duration_ms, 29000u);
+    EXPECT_EQ(first.fade_ms, 0u);
+    EXPECT_EQ(p.resolve(&list, 1).song_id, 15u);
+    EXPECT_EQ(p.resolve(&list, 2).song_id, 14u);
+    EXPECT_THROW(p.resolve(&list, 3), PlayerError);
+    EXPECT_THROW(p.open_program(p.options()), PlayerError);
+}
+#if defined(TEST_NSF) && defined(ORIGINAL_OPLL_DIR)
+TEST(PlayerApi, NsfVrc7IndependentClockAndPlaylistBank) {
+    std::ifstream file(ORIGINAL_OPLL_DIR "/vrc7-melody.bin", std::ios::binary);
+    Bytes bank(std::istreambuf_iterator<char>(file), {});
+    ASSERT_EQ(bank.size(),120u);
+    constexpr std::string_view rows = "fm.nsf,1,Test,0.05,,0";
+    auto list = Playlist::parse({reinterpret_cast<const uint8_t*>(rows.data()),rows.size()},VGM_M3U8);
+    for (uint8_t region : {uint8_t{0},uint8_t{1}}) {
+        Bytes data{'N','E','S','M',26,1,1,1,0,128,0,128,0,128};
+        data.resize(128);
+        data[122] = region;
+        data[123] = 2;
+        auto reg = [&](uint8_t a, uint8_t v) {
+            data.insert(data.end(),{0xa9,a,0x8d,0x10,0x90,0xa9,v,0x8d,0x30,0x90});
+        };
+        reg(0x35,0x10);
+        reg(0x15,0x80);
+        reg(0x25,0x19);
+        data[12] = uint8_t(data.size()-128);
+        data.insert(data.end(),{0x60,0xea});
+        std::vector<float> expected(4800), custom(4800);
+        for (bool external : {false,true}) {
+            Player p;
+            p.add_standard();
+            p.probe(data);
+            EXPECT_EQ(p.required_bank(),VGM_PLAYER_VRC7);
+            auto o = p.options();
+            if (external) {
+                o.vrc7_melody = {bank.data(),120};
+                EXPECT_THROW(p.open_entry(o,list,0),PlayerError); // reference CRC
+                o.melody_mode = 1;
+                p.open_entry(o,list,0);
+            } else {
+                vgm_player_program_options opt{};
+                opt.fields = VGM_PROGRAM_DURATION | VGM_PROGRAM_FADE;
+                opt.duration_ms = 50;
+                p.open_program(o,opt);
+            }
+            constexpr vgm_player_key fm{VGM_CHIP_YM2413,0};
+            EXPECT_EQ(p.voice_count(fm),6u);
+            const auto t = p.track(1);
+            EXPECT_EQ(t.rate_num*72,3579545*t.rate_den);
+            EXPECT_STREQ(t.core.id,"emu2413");
+            auto& pcm = external ? custom : expected;
+            ASSERT_EQ(p.pull(pcm),2400u);
+            p.seek(0);
+            std::vector<float> replay(4800);
+            ASSERT_EQ(p.pull(replay),2400u);
+            EXPECT_EQ(pcm,replay);
+        }
+        EXPECT_TRUE(std::ranges::any_of(expected,[](float x){return x!=0;}));
+        EXPECT_EQ(expected,custom);
+    }
+}
+#endif
+
+TEST(PlayerApi, NsfSunsoftClockLevelNoiseAndEnvelope) {
+    auto play = [](uint8_t region, uint8_t period, uint8_t mixer, uint8_t level) {
+        Bytes data{'N','E','S','M',26,1,1,1,0,128,0,128,0,128};
+        data.resize(128);
+        data[122] = region;
+        data[123] = 0x20;
+        auto reg = [&](uint8_t address, uint8_t value) {
+            data.insert(data.end(),{0xa9,address,0x8d,0,0xc0,0xa9,value,0x8d,0,0xe0});
+        };
+        reg(0,period);
+        reg(6,3);
+        reg(7,mixer);
+        reg(11,30);
+        reg(13,12);
+        reg(8,level);
+        reg(0x18,0); // Must not mute channel A.
+        data[12] = uint8_t(data.size()-128); // PLAY reuses INIT's RTS at $8000 + payload length.
+        data.insert(data.end(),{0x60,0xea});
+        Player p;
+        p.add_standard();
+        p.probe(data);
+        constexpr vgm_player_key ay{VGM_CHIP_AY8910,0};
+        EXPECT_EQ(p.chip(1).key.chip,ay.chip);
+        EXPECT_EQ(p.chip(1).variant,VGM_VARIANT_YM2149);
+        vgm_player_program_options opt{};
+        opt.fields = VGM_PROGRAM_DURATION | VGM_PROGRAM_FADE;
+        opt.duration_ms = 50;
+        std::vector<float> out(4800);
+#if defined(TEST_NSF) && defined(TEST_NSF_AY)
+        p.open_program(p.options(),opt);
+        const auto t = p.track(1);
+        const auto hz = region ? 1662607u : 1789773u;
+        EXPECT_STREQ(t.core.id,"emu2149");
+        EXPECT_EQ(t.rate_num*16,hz*t.rate_den);
+        EXPECT_EQ(p.voice_count(ay),3u);
+        p.enable_peaks(ay,true);
+        EXPECT_EQ(p.pull(out),2400u);
+        EXPECT_EQ(p.voice_state(ay,0).level,level);
+        if (period && mixer == 0x3e)
+            EXPECT_DOUBLE_EQ(p.voice_state(ay,0).frequency_hz,hz/(32.*period));
+        EXPECT_GT(p.voice_peak(ay,0).peak[0],0.f);
+        EXPECT_TRUE(std::ranges::any_of(out,[](float x){return x!=0;}));
+        p.voice_control(ay,0,VGM_PLAYER_MUTE,true);
+        p.seek(0);
+        std::vector<float> quiet(4800);
+        EXPECT_EQ(p.pull(quiet),2400u);
+        EXPECT_EQ(p.voice_peak(ay,0).peak[0],0.f);
+        EXPECT_EQ(p.voice_state(ay,0).level,level);
+        p.voice_control(ay,0,VGM_PLAYER_MUTE,false);
+        p.seek(17);
+        std::vector<float> tail(4766);
+        EXPECT_EQ(p.pull(tail),2383u);
+        EXPECT_TRUE(std::equal(tail.begin(),tail.end(),out.begin()+34));
+#else
+        EXPECT_THROW(p.open_program(p.options(),opt),PlayerError);
+#endif
+        return out;
+    };
+    for (uint8_t region : {uint8_t{0},uint8_t{1}}) {
+        EXPECT_EQ(play(region,0,0x3e,15),play(region,1,0x3e,15));
+        play(region,127,0x3e,15);
+        play(region,0,0x37,15);
+        play(region,0,0x3f,16);
+    }
+}
+
+#ifdef TEST_NSF
+static void check_single_expansion(Player& p, const std::vector<float>& reference,
+                                   unsigned id, unsigned count, double hz) {
+    auto k = p.track(0).key;
+    ASSERT_EQ(p.voice_count(k),count);
+    ASSERT_EQ(p.peak_count(k),count);
+    auto s = p.voice_state(k,id);
+    EXPECT_TRUE(s.valid_fields & VGM_VOICE_FREQUENCY);
+    EXPECT_DOUBLE_EQ(s.frequency_hz,hz);
+    EXPECT_TRUE(s.active);
+    EXPECT_TRUE(s.key_on);
+    EXPECT_EQ(bool(s.valid_fields & VGM_VOICE_LEVEL),id!=7);
+    p.enable_peaks(k,true);
+    p.seek(0);
+    std::vector<float> pcm(reference.size());
+    ASSERT_EQ(p.pull(pcm),reference.size()/2);
+    EXPECT_EQ(pcm,reference);
+    for (unsigned i=0;i<count;++i) {
+        auto voice = p.voice(k,i);
+        EXPECT_EQ(p.peak_info(k,i).voice_id,voice.id);
+        EXPECT_EQ(p.voice_peak(k,voice.id).peak[0]>0,voice.id==id);
+    }
+    p.voice_control(k,id,VGM_PLAYER_MUTE,true);
+    p.seek(0);
+    ASSERT_EQ(p.pull(pcm),reference.size()/2);
+    EXPECT_TRUE(std::ranges::all_of(pcm,[](float v){return v==0;}));
+    EXPECT_EQ(p.voice_peak(k,id).peak[0],0.f);
+    EXPECT_EQ(p.voice_state(k,id).frequency_hz,hz);
+    p.voice_control(k,id,VGM_PLAYER_MUTE,false);
+}
+
+TEST(PlayerApi, NsfFdsWaveOnlyAndSeek) {
+    Bytes data{'N','E','S','M',26,1,1,1,0,0x60,0,0x60,0,0x60};
+    data.resize(128);
+    data[123] = 4;
+    auto write = [&](uint8_t reg, uint8_t value) {
+        data.insert(data.end(),{0xa9,value,0x8d,reg,0x40});
+    };
+    write(0x89,128);
+    for (int i=0; i<64; ++i)
+        write(uint8_t(0x40+i),uint8_t(i));
+    write(0x89,0);
+    write(0x80,0xa0);
+    write(0x82,0);
+    write(0x83,4);
+    const auto play = 0x6000+data.size()-128;
+    data[12] = uint8_t(play);
+    data[13] = uint8_t(play>>8);
+    data.insert(data.end(),{0x60,0xea});
+    for (uint8_t region : {uint8_t{0},uint8_t{1}}) {
+        data[122] = region;
+        Player p;
+        p.probe(data);
+        vgm_player_program_options opt{};
+        opt.fields = VGM_PROGRAM_DURATION | VGM_PROGRAM_FADE;
+        opt.duration_ms = 50;
+        p.open_program(p.options(),opt);
+        EXPECT_EQ(p.position().track_count,1u);
+        EXPECT_EQ(p.track(0).key.chip,VGM_CHIP_NES_APU);
+        std::vector<float> pcm(4800), replay(4800);
+        ASSERT_EQ(p.pull(pcm),2400u);
+        EXPECT_TRUE(std::ranges::any_of(pcm,[](float x){return x > 0.1f;}));
+        EXPECT_TRUE(std::ranges::any_of(pcm,[](float x){return x < -0.05f;}));
+        check_single_expansion(p,pcm,8,6,(region ? 26601712./16 : 21477272./12)/4096);
+        EXPECT_EQ(p.voice_state(p.track(0).key,8).level,32u);
+        EXPECT_THROW(p.voice_state(p.track(0).key,5),PlayerError);
+        p.seek(121);
+        ASSERT_EQ(p.pull(replay),2279u);
+        EXPECT_TRUE(std::equal(pcm.begin()+242,pcm.end(),replay.begin()));
+    }
+}
+
+TEST(PlayerApi, NsfMmc5PulseOnlyAndSeek) {
+    Bytes data{'N','E','S','M',26,1,1,1,0,128,0,128,20,128};
+    data.resize(128);
+    data[123] = 8;
+    data.insert(data.end(),{0xa9,1,0x8d,0x15,0x50,0xa9,0xbf,0x8d,0,0x50,
+                            0xa9,200,0x8d,2,0x50,0xa9,0,0x8d,3,0x50,0x60,0xea});
+    Player p;
+    p.probe(data);
+    vgm_player_program_options opt{};
+    opt.fields = VGM_PROGRAM_DURATION | VGM_PROGRAM_FADE;
+    opt.duration_ms = 50;
+    p.open_program(p.options(),opt);
+    EXPECT_EQ(p.position().track_count,1u);
+    EXPECT_EQ(p.track(0).key.chip,VGM_CHIP_NES_APU);
+    std::vector<float> pcm(4800), replay(4800);
+    ASSERT_EQ(p.pull(pcm),2400u);
+    EXPECT_TRUE(std::ranges::any_of(pcm,[](float x){return x < -0.1f;}));
+    check_single_expansion(p,pcm,9,8,21477272./12/(16*201));
+    p.seek(121);
+    ASSERT_EQ(p.pull(replay),2279u);
+    EXPECT_TRUE(std::equal(pcm.begin()+242,pcm.end(),replay.begin()));
+}
+
+TEST(PlayerApi, NsfN163WaveOnlyAndSeek) {
+    Bytes data{'N','E','S','M',26,1,1,1,0,128,0,128,0,128};
+    data.resize(128);
+    data[123] = 0x10;
+    auto write = [&](uint8_t port, uint8_t value) {
+        data.insert(data.end(),{0xa9,value,0x8d,0,port});
+    };
+    write(0xf8,0x80);
+    write(0x48,0x00);
+    write(0x48,0xff);
+    write(0xf8,0xf8);
+    // Four samples, increment 1/64 of a sample, volume 15.
+    for (auto b : std::array<uint8_t,8>{0,0,4,0,0xfc,0,0,15})
+        write(0x48,b);
+    data[12] = uint8_t(data.size()-128);
+    data.insert(data.end(),{0x60,0xea});
+    for (uint8_t region : {uint8_t{0},uint8_t{1}}) {
+        data[122] = region;
+        Player p;
+        p.probe(data);
+        vgm_player_program_options opt{};
+        opt.fields = VGM_PROGRAM_DURATION | VGM_PROGRAM_FADE;
+        opt.duration_ms = 50;
+        p.open_program(p.options(),opt);
+        EXPECT_EQ(p.position().track_count,1u);
+        EXPECT_EQ(p.track(0).key.chip,VGM_CHIP_NES_APU);
+        std::vector<float> pcm(4800), replay(4800);
+        ASSERT_EQ(p.pull(pcm),2400u);
+        EXPECT_TRUE(std::ranges::any_of(pcm,[](float x){return x>0.1f;}));
+        EXPECT_TRUE(std::ranges::any_of(pcm,[](float x){return x< -0.1f;}));
+        const auto key = p.track(0).key;
+        auto s = p.voice_state(key,12);
+        EXPECT_EQ(s.level,15u);
+        EXPECT_TRUE(s.valid_fields & VGM_VOICE_FREQUENCY);
+        EXPECT_DOUBLE_EQ(s.frequency_hz,(region ? 26601712./16 : 21477272./12)/(15*64*4));
+        p.enable_peaks(key,true);
+        p.voice_control(key,12,VGM_PLAYER_MUTE,true);
+        p.seek(0);
+        ASSERT_EQ(p.pull(replay),2400u);
+        EXPECT_EQ(p.voice_peak(key,12).peak[0],0.f);
+        EXPECT_TRUE(std::ranges::all_of(replay,[](float v){return v==0;}));
+        p.voice_control(key,12,VGM_PLAYER_MUTE,false);
+        p.seek(121);
+        ASSERT_EQ(p.pull(replay),2279u);
+        EXPECT_TRUE(std::equal(pcm.begin()+242,pcm.end(),replay.begin()));
+    }
+}
+
+TEST(PlayerApi, NsfVrc6SharesApuAndReplaysAfterSeek) {
+    // No internal APU writes. Enable just one expansion voice at a time.
+    for (uint8_t port : {uint8_t{0x90},uint8_t{0xa0},uint8_t{0xb0}}) {
+        Bytes data{'N','E','S','M',26,1,1,1,0,128,0,128,15,128};
+        data.resize(128);
+        data[123] = 1;
+        data.insert(data.end(),{0xa9,0x78,0x8d,0,port,0xa9,0x80,0x8d,1,port,
+                                0xa9,0x80,0x8d,2,port,0x60,0xea});
+        for (uint8_t region : {uint8_t{0},uint8_t{1}}) {
+            data[122] = region;
+            Player p;
+            p.probe(data);
+            vgm_player_program_options opt{};
+            opt.fields = VGM_PROGRAM_DURATION | VGM_PROGRAM_FADE;
+            opt.duration_ms = 50;
+            p.open_program(p.options(),opt);
+            EXPECT_EQ(p.position().track_count,1u);
+            EXPECT_EQ(p.track(0).key.chip,VGM_CHIP_NES_APU);
+            std::vector<float> pcm(4800), replay(4800);
+            ASSERT_EQ(p.pull(pcm),2400u);
+            EXPECT_TRUE(std::ranges::any_of(pcm,[](float x){return x>0.01f;}));
+            EXPECT_TRUE(std::ranges::any_of(pcm,[](float x){return x< -0.01f;}));
+            check_single_expansion(p,pcm,5+(port-0x90)/16,8,
+                                   (region ? 26601712./16 : 21477272./12)/((port==0xb0?14:16)*129));
+            p.seek(121);
+            ASSERT_EQ(p.pull(replay),2279u);
+            EXPECT_TRUE(std::equal(pcm.begin()+242,pcm.end(),replay.begin()));
+        }
+    }
+}
+#endif
+
+#ifdef TEST_NSF
+TEST(PlayerApi, NsfTriangleInterpolatedFullScale) {
+    Bytes data{'N','E','S','M',26,1,1,1,0,128,0,128,15,128};
+    data.resize(128);
+    // Period 511 holds the interpolated crest across a full 96 kHz sample.
+    data.insert(data.end(),{0xa9,0xff,0x8d,8,0x40, 0xa9,0xff,0x8d,10,0x40,
+                            0xa9,9,0x8d,11,0x40, 0x60,0xea});
+    Player p;
+    p.probe(data);
+    p.open_program(p.options(),{0,VGM_PROGRAM_FADE | VGM_PROGRAM_DURATION,0,0,100,0});
+    auto k = p.track(0).key;
+    p.enable_peaks(k,true);
+    std::vector<float> pcm(9600);
+    ASSERT_EQ(p.pull(pcm),4800u);
+    EXPECT_EQ(p.voice_peak(k,2).peak[0],1.f);
+}
+
+TEST(PlayerApi, NsfFiveVoicesObserveMuteAndSeek) {
+    Bytes data{'N','E','S','M',26,1,1,1,0,128,0,128,0,128};
+    data.resize(128);
+    auto write = [&](uint8_t address,uint8_t value) {
+        data.insert(data.end(),{0xa9,value,0x8d,address,0x40});
+    };
+    write(0,0xbf); write(2,99); write(3,8);
+    write(8,0xff); write(10,49); write(11,8);
+    write(12,0x3a); write(14,1); write(15,8);
+    write(17,64);
+    data[12] = uint8_t(data.size()-128);
+    data.insert(data.end(),{0x60,0xea});
+    for (unsigned region : {0u,1u}) {
+        data[122] = uint8_t(region);
+        Player p;
+        p.probe(data);
+        p.open_program(p.options(),{0,VGM_PROGRAM_FADE | VGM_PROGRAM_DURATION,0,0,100,0});
+        auto k = p.track(0).key;
+        ASSERT_EQ(p.voice_count(k),5u);
+        ASSERT_EQ(p.peak_count(k),5u);
+        for (unsigned i=0;i<5;++i) {
+            EXPECT_EQ(p.voice(k,i).id,i);
+            EXPECT_EQ(p.peak_info(k,i).voice_id,i);
+        }
+        EXPECT_THROW(p.voice_state(k,5),PlayerError);
+        EXPECT_THROW(p.voice_peak(k,5),PlayerError);
+        EXPECT_EQ(p.voice_peak(k,4).state,VGM_PEAK_DISABLED);
+        std::vector<float> ref(9600), pcm(9600);
+        ASSERT_EQ(p.pull(ref),4800u);
+        p.seek(0);
+        p.enable_peaks(k,true);
+        EXPECT_EQ(p.voice_peak(k,4).state,VGM_PEAK_EMPTY);
+        ASSERT_EQ(p.pull(pcm),4800u);
+        EXPECT_EQ(pcm,ref);
+        double hz = (region ? 26601712./16 : 21477272./12)/1600;
+        for (unsigned i : {0u,2u}) {
+            auto s = p.voice_state(k,i);
+            EXPECT_TRUE(s.valid_fields & VGM_VOICE_FREQUENCY);
+            EXPECT_DOUBLE_EQ(s.frequency_hz,hz);
+            EXPECT_TRUE(s.active);
+            EXPECT_TRUE(s.key_on);
+            EXPECT_GT(s.time.tick,0u);
+            EXPECT_GT(p.voice_peak(k,i).peak[0],0.f);
+        }
+        EXPECT_EQ(p.voice_state(k,0).level,15u);
+        EXPECT_FLOAT_EQ(p.voice_peak(k,0).peak[0],1.f);
+        EXPECT_EQ(p.voice_peak(k,1).peak[0],0.f);
+        EXPECT_FALSE(p.voice_state(k,1).valid_fields & VGM_VOICE_FREQUENCY);
+        EXPECT_FALSE(p.voice_state(k,2).valid_fields & VGM_VOICE_LEVEL);
+        EXPECT_EQ(p.voice_state(k,3).level,10u);
+        EXPECT_EQ(p.voice_state(k,4).level,64u);
+        for (unsigned i : {3u,4u})
+            EXPECT_FALSE(p.voice_state(k,i).valid_fields & VGM_VOICE_FREQUENCY);
+        auto peak = p.voice_peak(k,4);
+        EXPECT_EQ(peak.state,VGM_PEAK_VALID);
+        EXPECT_EQ(peak.end,9600u);
+        EXPECT_EQ(peak.valid_mask,1u);
+        EXPECT_FLOAT_EQ(peak.peak[0],64.f/127);
+        EXPECT_EQ(p.voice_peak(k,4).peak[0],peak.peak[0]);
+        p.clear_peaks(k);
+        EXPECT_EQ(p.voice_peak(k,4).state,VGM_PEAK_EMPTY);
+        p.voice_control(k,4,VGM_PLAYER_SOLO,true);
+        p.voice_control(k,4,VGM_PLAYER_MUTE,true);
+        p.seek(0);
+        ASSERT_EQ(p.pull(pcm),4800u);
+        EXPECT_TRUE(std::ranges::all_of(pcm,[](float x){return x==0;}));
+        EXPECT_EQ(p.voice_state(k,4).level,64u);
+        for (unsigned i=0;i<5;++i)
+            EXPECT_EQ(p.voice_peak(k,i).peak[0],0.f);
+        p.voice_control(k,4,VGM_PLAYER_MUTE,false);
+        p.voice_control(k,4,VGM_PLAYER_SOLO,false);
+        p.seek(123);
+        EXPECT_EQ(p.voice_peak(k,4).state,VGM_PEAK_EMPTY);
+        ASSERT_EQ(p.pull(pcm),4677u);
+        EXPECT_TRUE(std::equal(ref.begin()+246,ref.end(),pcm.begin()));
+    }
+}
+#endif
+
+TEST(PlayerApi, NsfSynchronousTrackAndReplay) {
+    Bytes data{'N','E','S','M',26,1,3,2,0,128,0,128,6,128};
+    data.resize(128);
+    // Use selected song as initial DAC, then change it on every PLAY.
+    data.insert(data.end(),{0x8d,0x11,0x40,0x85,0,0x60,
+                            0xe6,0,0xa5,0,0x8d,0x11,0x40,0x60});
+    vgm_player_program_options opt{};
+    opt.fields = VGM_PROGRAM_DURATION | VGM_PROGRAM_FADE;
+    opt.duration_ms = 50;
+    for (auto rate : {44100u,48000u,96000u}) {
+        for (unsigned region : {0u,1u}) {
+            data[122] = uint8_t(region);
+            Player p;
+            p.probe(data);
+            auto o = p.options();
+            o.rate = rate;
+#ifdef TEST_NSF
+            p.open_program(o,opt);
+            auto t = p.track(0);
+            EXPECT_EQ(t.key.chip,VGM_CHIP_NES_APU);
+            EXPECT_EQ(t.channels,1u);
+            EXPECT_EQ(t.rate_num,96000u);
+            EXPECT_EQ(t.rate_den,1u);
+            EXPECT_STREQ(t.core.id,"");
+            EXPECT_STREQ(t.core.version,"");
+            EXPECT_STREQ(t.core.revision,"");
+            EXPECT_STREQ(t.core.license,"");
+            EXPECT_EQ(t.core.capabilities,0u);
+            EXPECT_EQ(t.required_caps,0u);
+            EXPECT_EQ(p.program_info().selected,1u);
+            std::vector<float> pcm(rate/10), split(rate/10);
+            ASSERT_EQ(p.pull(pcm),rate/20);
+            EXPECT_TRUE(std::ranges::any_of(pcm,[](float x){return x!=0;}));
+            p.seek(0);
+            for (size_t i=0; i<pcm.size();) {
+                const size_t size = std::min<size_t>(514,pcm.size()-i);
+                ASSERT_EQ(p.pull(std::span(split).subspan(i,size)),size/2);
+                i+=size;
+            }
+            EXPECT_EQ(pcm,split);
+            p.seek(121);
+            ASSERT_EQ(p.pull(split),rate/20-121);
+            EXPECT_TRUE(std::equal(pcm.begin()+242,pcm.end(),split.begin()));
+#else
+            EXPECT_THROW(p.open_program(o,opt),PlayerError);
+#endif
+        }
+    }
+}
+
+TEST(PlayerApi, HesDdaSongAndSeek) {
+    // Song ID is the first DDA value. Each timer IRQ increments it.
+    Bytes data{'H','E','S','M',0,14,0,0xe1,0xff,0xf8,0,0,0,0,0,0,
+               'D','A','T','A',0,32,0,0,0,0,0,0,0,0,0,0};
+    data.resize(32+8192);
+    Bytes init{0x48,0xa9,255,0x8d,1,8,0x8d,5,8,0xa9,223,0x8d,4,8,
+               0xa9,1,0x8d,1,12,0x68,0x8d,6,8,0x58,0x60};
+    Bytes timer{0x1a,0x8d,6,8,0x9c,3,20,0x40};
+    std::ranges::copy(init,data.begin()+32+256);
+    std::ranges::copy(timer,data.begin()+32+512);
+    data[32+0x1ffb] = 0xe2;
+    Player p;
+    p.add_standard();
+    p.probe(data);
+    vgm_player_program_options opt{};
+    opt.fields = VGM_PROGRAM_DURATION | VGM_PROGRAM_FADE;
+    opt.duration_ms = 50;
+#ifdef TEST_HES_PSG
+    p.open_program(p.options(),opt);
+    EXPECT_EQ(p.program_info().selected,14u);
+    std::vector<float> pcm(4800), split(4800);
+    ASSERT_EQ(p.pull(pcm),2400u);
+    ASSERT_TRUE(std::ranges::any_of(pcm, [](float v) { return v != 0; }));
+    for (unsigned frame : {6,7,8,1000}) {
+        p.seek(frame);
+        ASSERT_EQ(p.pull(split),2400u-frame);
+        EXPECT_TRUE(std::equal(pcm.begin()+frame*2,pcm.end(),split.begin()));
+    }
+    constexpr std::string_view rows = "input.hes,2,Other,0.05,,0";
+    auto list = Playlist::parse({reinterpret_cast<const uint8_t*>(rows.data()),rows.size()},VGM_M3U8);
+    Player other;
+    other.add_standard();
+    other.probe(data);
+    other.open_entry(other.options(),list,0);
+    EXPECT_EQ(other.program_info().selected,1u);
+    ASSERT_EQ(other.pull(split),2400u);
+    EXPECT_NE(pcm,split);
+#else
+    EXPECT_THROW(p.open_program(p.options(),opt),PlayerError);
+#endif
+}
+#ifdef TEST_HES_PSG
+TEST(PlayerApi, HesResidentLimitAndUnmappedBios) {
+    // Only E100..E102 is supplied. BRA -2 never returns, JSR E000 needs absent code.
+    for (bool bios : {false,true}) {
+        Bytes data{'H','E','S','M',0,0,0,0xe1,0xff,0xf8,0,0,0,0,0,0,
+                   'D','A','T','A',3,0,0,0,0,1,0,0,0,0,0,0,0x80,0xfe,0};
+        if (bios) {
+            data[32] = 0x20;
+            data[33] = 0;
+            data[34] = 0xe0;
+        }
+        Player p;
+        p.add_standard();
+        p.probe(data);
+        vgm_player_program_options opt{};
+        opt.fields = VGM_PROGRAM_DURATION | VGM_PROGRAM_FADE;
+        opt.duration_ms = 10;
+        p.open_program(p.options(),opt);
+        std::vector<float> pcm(1024);
+        if (bios) {
+            EXPECT_THROW((void)p.pull(pcm),PlayerError);
+        } else {
+            EXPECT_EQ(p.pull(pcm),480u);
+            EXPECT_EQ(p.pull(pcm),0u);
+        }
+    }
+}
+#endif
+TEST(PlayerApi, KssProbeAndExecution) {
+    // The selected song becomes the channel A level via WRTPSG.
+    std::vector<uint8_t> data{'K','S','S','X',0,64,18,0,0,64,17,64,0,0,16,4};
+    data.resize(32);
+    data[26] = 15;
+    data[28] = 1;
+    data.insert(data.end(), {0x5f,0x3e,8,0xcd,0x93,0,0x3e,0,0xd3,0xa0,0x3e,125,0xd3,0xa1,0,0,0xc9,0xc9});
+    for (unsigned minor = 0; minor < 6; ++minor) {
+        auto api = vgm_get_player_api(1, minor);
+        ASSERT_NE(api, nullptr);
+        vgm_player* p{};
+        ASSERT_EQ(VGM_OK, api->create(&p));
+        EXPECT_NE(VGM_OK, api->probe(p, {data.data(), data.size()}, VGM_PLAYER_COMPAT, nullptr));
+        api->destroy(p);
+    }
+    Player p;
+    p.add_standard();
+    p.probe(data);
+    EXPECT_EQ(VGM_PLAYER_FORMAT_KSS, p.format_info().format);
+    EXPECT_EQ(16u, p.program_info().count);
+    EXPECT_EQ(1789773u, p.chip(0).clock_hz);
+    auto v = p.volume(0);
+    EXPECT_EQ(0u, v.raw_modifier);
+    EXPECT_EQ(VGM_VOLUME_ABSOLUTE, v.main_mode);
+    EXPECT_DOUBLE_EQ(std::exp2(1./16), v.main);
+    EXPECT_EQ(v.main, v.effective_main);
+    EXPECT_THROW(p.open(), PlayerError);
+    vgm_player_program_options opt{};
+    opt.fields = VGM_PROGRAM_SONG | VGM_PROGRAM_DURATION | VGM_PROGRAM_FADE;
+    opt.duration_ms = 50;
+    opt.song = 16;
+    EXPECT_THROW(p.open_program(p.options(), opt), PlayerError);
+    opt.song = 15;
+#ifdef TEST_KSS_AY
+    p.open_program(p.options(), opt);
+    EXPECT_EQ(15u, p.program_info().selected);
+    std::vector<float> pcm(4800), split(4800);
+    ASSERT_EQ(2400u, p.pull(pcm));
+    ASSERT_TRUE(std::ranges::any_of(pcm, [](float x) { return x != 0; }));
+    p.seek(1000);
+    ASSERT_EQ(1400u, p.pull(split));
+    EXPECT_TRUE(std::equal(pcm.begin()+2000, pcm.end(), split.begin()));
+    constexpr std::string_view row = "tone.kss,15,Test,0.01,,0";
+    auto list = Playlist::parse({reinterpret_cast<const uint8_t*>(row.data()), row.size()}, VGM_M3U8);
+    Player stream;
+    stream.add_standard();
+    stream.probe(data);
+    auto options = stream.options();
+    options.loop_mode = VGM_PLAYER_UNBOUNDED;
+    EXPECT_THROW(stream.open_entry(options, list, 0, opt), PlayerError);
+    stream.open_entry(options, list, 0);
+    auto times = stream.program_info();
+    EXPECT_TRUE(times.unbounded);
+    EXPECT_EQ(times.duration_source, VGM_TIME_ABSENT);
+    EXPECT_EQ(times.fade_source, VGM_TIME_ABSENT);
+    // A finite SRC tail is zero-padded. Compare against direct playback with the same unbounded horizon.
+    Player direct;
+    direct.add_standard();
+    direct.probe(data);
+    vgm_player_program_options selector{};
+    selector.fields = VGM_PROGRAM_SONG;
+    selector.song = 15;
+    direct.open_program(options, selector);
+    std::vector<float> reference(4800);
+    ASSERT_EQ(2400u, direct.pull(reference));
+    ASSERT_EQ(2400u, stream.pull(split));
+    EXPECT_EQ(reference, split);
+    stream.seek(1000);
+    ASSERT_EQ(1400u, stream.pull(std::span(split).first(2800)));
+    EXPECT_TRUE(std::equal(reference.begin()+2000, reference.end(), split.begin()));
+
+    data[28] = 0;
+    Player other;
+    other.add_standard();
+    other.probe(data);
+    other.open_program(other.options(), opt);
+    ASSERT_EQ(20u, other.pull(std::span(split).first(40)));
+    ASSERT_EQ(2380u, other.pull(std::span(split).subspan(40)));
+    for (size_t i = 0; i < pcm.size(); ++i)
+        ASSERT_NEAR(split[i] * v.main, pcm[i], 1e-7);
+#else
+    try {
+        p.open_program(p.options(), opt);
+        FAIL() << "Missing CPU or AY core";
+    } catch (const PlayerError& e) {
+        EXPECT_EQ(VGM_UNSUPPORTED, e.diagnostic().status);
+    }
+#endif
+}
+#ifdef TEST_KSS_SCC
+TEST(PlayerApi, KssSccWaveSharingAndGain) {
+    auto play = [](unsigned wave, int gain) {
+        std::vector<uint8_t> data{'K','S','S','X',0,64,0,0,0,64,0,64,0,0,16,0};
+        data.resize(32);
+        data[29] = uint8_t(gain);
+        auto write = [&](unsigned a, uint8_t v) {
+            data.insert(data.end(), {0x3e,v,0x32,uint8_t(a),uint8_t(a >> 8)});
+        };
+        for (unsigned i = 0; i < 32; ++i)
+            write(wave+i, i < 16 ? 156 : 100);
+        const unsigned base = wave < 0xb800 ? 0x9880 : 0xb8a0;
+        write(base+8,125);
+        write(base+9,0);
+        write(base+14,15);
+        write(base+15,16);
+        data[10] = uint8_t(data.size()-32);
+        data.insert(data.end(), {0xc9,0xc9});
+        data[6] = uint8_t(data.size()-32);
+        Player p;
+        p.add_standard();
+        p.probe(data);
+        constexpr vgm_player_key key{VGM_CHIP_SCC,0};
+        EXPECT_EQ(p.chip(1).key.chip, key.chip);
+        EXPECT_EQ(p.volume(0).main, 1.);
+        EXPECT_EQ(p.volume(1).main, std::exp2(gain/16.));
+        vgm_player_program_options opt{};
+        opt.fields = VGM_PROGRAM_DURATION | VGM_PROGRAM_FADE;
+        opt.duration_ms = 50;
+        p.open_program(p.options(), opt);
+        EXPECT_EQ(p.voice_count(key), 5u);
+        p.enable_peaks(key, true);
+        std::vector<float> pcm(4800);
+        EXPECT_EQ(p.pull(pcm), 2400u);
+        EXPECT_EQ(p.voice_peak(key,4).peak[0] > 0, wave != 0xb860);
+        return pcm;
+    };
+    auto shared = play(0x9860,0);
+    EXPECT_TRUE(std::ranges::any_of(shared, [](float x){ return x != 0; }));
+    EXPECT_EQ(shared, play(0xb880,0));
+    EXPECT_EQ(play(0xb860,0), std::vector<float>(4800));
+    auto half = play(0xb880,-16);
+    for (size_t i = 0; i < shared.size(); ++i)
+        ASSERT_EQ(half[i], shared[i] * .5f);
+}
+#endif
+#if defined(TEST_KSS_AY) && defined(ORIGINAL_OPLL_DIR)
+TEST(PlayerApi, KssFmpacMelodyAndRhythm) {
+    std::ifstream file(ORIGINAL_OPLL_DIR "/ym2413.bin", std::ios::binary);
+    Bytes bank(std::istreambuf_iterator<char>(file), {});
+    ASSERT_EQ(bank.size(), 144u);
+    for (auto id : {"emu2413", "ymfm.opll"}) {
+        for (bool rhythm : {false,true}) {
+            Bytes data{'K','S','S','X',0,64,0,0,0,64,0,64,0,0,16,5};
+            data.resize(32);
+            data[30] = 0xf0;
+            auto reg = [&](uint8_t a, uint8_t v) {
+                data.insert(data.end(), {0x3e,a,0xd3,0x7c,0x3e,v,0xd3,0x7d});
+            };
+            if (rhythm) {
+                reg(0x16,89);
+                reg(0x26,9);
+                reg(0x0e,0x30);
+            } else {
+                reg(0x30,16);
+                reg(0x10,89);
+                reg(0x20,0x19);
+            }
+            data[10] = uint8_t(data.size()-32);
+            data.insert(data.end(), {0xc9,0xc9});
+            data[6] = uint8_t(data.size()-32);
+            std::vector<float> pcm(4800), other(4800);
+            for (bool external : {false,true}) {
+                Player p;
+                p.add_standard();
+                p.probe(data);
+                p.choose({VGM_CHIP_YM2413,0}, id);
+                EXPECT_EQ(p.required_bank(), VGM_PLAYER_YM2413);
+                EXPECT_EQ(p.volume(1).main, .5);
+                vgm_player_program_options opt{};
+                opt.fields = VGM_PROGRAM_DURATION | VGM_PROGRAM_FADE;
+                opt.duration_ms = 50;
+                auto o = p.options();
+                o.opll_bank = {bank.data(),143};
+                EXPECT_THROW(p.open_program(o,opt), PlayerError);
+                o.opll_bank = {bank.data(),144};
+                o.opll_rhythm = {bank.data()+120,24};
+                EXPECT_THROW(p.open_program(o,opt), PlayerError);
+                o.opll_rhythm = {};
+                p.open_program(external ? o : p.options(), opt);
+                EXPECT_EQ(p.pull(external ? other : pcm), 2400u);
+            }
+            EXPECT_TRUE(std::ranges::any_of(pcm, [](float x){ return x != 0; }));
+            EXPECT_EQ(pcm,other);
+        }
+    }
+}
+#endif
 TEST(PlayerApi, PcmIdentity) {
     const auto* api = vgm_get_player_api(1, 2);
     ASSERT_NE(nullptr, api);
@@ -26,7 +1386,7 @@ TEST(PlayerApi, PcmIdentity) {
     ASSERT_NE(current, nullptr);
     ASSERT_NE(current->open_with_opl4_rom, nullptr);
     ASSERT_NE(nullptr, current);
-    ASSERT_EQ(sizeof(*current), current->struct_size);
+    ASSERT_EQ(offsetof(vgm_player_api_v1, format_info), current->struct_size);
     ASSERT_NE(nullptr, current->peaks);
     EXPECT_NE(nullptr, current->peaks(1, 0));
     EXPECT_EQ(nullptr, current->peaks(1, 1));
@@ -267,9 +1627,63 @@ TEST(PlayerApi, RelativePcmPitch) {
     EXPECT_EQ(VGM_INVALID_ARGUMENT, a->relative(&k, 1, nullptr, 1, &out));
     EXPECT_EQ(VGM_INVALID_ARGUMENT, a->relative(&k, 1, &k, 1, nullptr));
 }
+TEST(PlayerApi, S98FormatAndOldProbeContracts) {
+    Bytes input(32);
+    put(input, 0, 0x33383953);
+    put(input, 20, 32);
+    input.insert(input.end(), {0xff, 0xfd});
+    for (unsigned minor = 0; minor <= VGM_PLAYER_MINOR; ++minor) {
+        const auto* api = vgm_get_player_api(1, minor);
+        ASSERT_NE(nullptr, api);
+        vgm_player* p{};
+        ASSERT_EQ(VGM_OK, api->create(&p));
+        std::unique_ptr<vgm_player, decltype(api->destroy)> owner(p, api->destroy);
+        vgm_player_format_info f{sizeof(f), 0, 0, 0};
+        if (minor >= 5) {
+            ASSERT_EQ(minor == 5 ? offsetof(vgm_player_api_v1, program_info) : sizeof(*api), api->struct_size);
+            ASSERT_NE(nullptr, api->format_info);
+            EXPECT_EQ(VGM_INVALID_ARGUMENT, api->format_info(p, &f));
+        }
+        auto rc = api->probe(p, {input.data(), input.size()}, VGM_PLAYER_STRICT, nullptr);
+        if (minor < 5) {
+            EXPECT_NE(VGM_OK, rc);
+            EXPECT_EQ(VGM_OK, api->probe(p, {gzip.data(), gzip.size()}, VGM_PLAYER_STRICT, nullptr));
+            continue;
+        }
+#ifdef VGM_DISABLE_S98
+        EXPECT_NE(VGM_OK, rc);
+        EXPECT_EQ(VGM_OK, api->probe(p, {gzip.data(), gzip.size()}, VGM_PLAYER_STRICT, nullptr));
+#else
+        ASSERT_EQ(VGM_OK, rc);
+        EXPECT_EQ(VGM_INVALID_ARGUMENT, api->format_info(p, nullptr));
+        --f.struct_size;
+        EXPECT_EQ(VGM_INVALID_ARGUMENT, api->format_info(p, &f));
+        f.struct_size = sizeof(f);
+        ASSERT_EQ(VGM_OK, api->format_info(p, &f));
+        EXPECT_EQ(VGM_PLAYER_FORMAT_S98, f.format);
+        EXPECT_EQ(3u, f.format_version);
+        EXPECT_EQ(0u, f.reserved);
+#endif
+    }
+#ifndef VGM_DISABLE_S98
+    Player s98;
+    s98.probe(input);
+    EXPECT_EQ(0u, s98.info().version);
+    EXPECT_EQ(441u, s98.info().ticks);
+    EXPECT_EQ(VGM_PLAYER_FORMAT_S98, s98.format_info().format);
+    input[3] = '1';
+    Player original;
+    original.probe(input);
+    EXPECT_EQ(1u, original.format_info().format_version);
+#endif
+    Player vgz;
+    vgz.probe(gzip);
+    EXPECT_EQ(VGM_PLAYER_FORMAT_VGM, vgz.format_info().format);
+    EXPECT_EQ(0x150u, vgz.format_info().format_version);
+}
 TEST(PlayerApi, NegotiationAndShortBuffers) {
     EXPECT_EQ(nullptr, vgm_get_player_api(2, 0));
-    for (unsigned minor : {5u, 99u})
+    for (unsigned minor : {VGM_PLAYER_MINOR + 1u, 99u})
         EXPECT_EQ(nullptr, vgm_get_player_api(1, minor));
     auto* api = vgm_get_player_api(1, 0);
     ASSERT_NE(nullptr, api);
@@ -668,6 +2082,36 @@ TEST(PlayerApi, Opn2Fm6AndDacShareOneSlot) {
     }
 }
 
+TEST(PlayerApi, NesTrianglePeakIsIndependentOfLevel) {
+    auto bytes = file({0xb4,0x15,4, 0xb4,8,0xff, 0xb4,10,99, 0xb4,11,0,
+                       0x61,0x22,0x56,0x66}, 0x171, 256);
+    put(bytes, 0x84, 1789773);
+    put(bytes, 24, 22050);
+    Player p;
+    p.add_standard();
+    p.probe(bytes);
+    p.open();
+    const auto k = p.track(0).key;
+    std::vector<float> pcm(8192), reference(8192);
+    ASSERT_EQ(p.pull(reference), 4096u);
+    p.enable_peaks(k, true);
+    EXPECT_EQ(p.voice_peak(k, 2).state, VGM_PEAK_EMPTY);
+    ASSERT_EQ(p.pull(pcm), 4096u);
+    const auto s = p.voice_state(k, 2);
+    EXPECT_TRUE(s.valid_fields & VGM_VOICE_FREQUENCY);
+    EXPECT_FALSE(s.valid_fields & VGM_VOICE_LEVEL);
+    EXPECT_EQ(p.voice_peak(k, 2).peak[0], 255.f / 256);
+    p.voice_control(k, 2, VGM_PLAYER_MUTE, true);
+    p.clear_peaks(k);
+    ASSERT_EQ(p.pull(pcm), 4096u);
+    EXPECT_EQ(p.voice_peak(k, 2).peak[0], 0.f);
+    p.voice_control(k, 2, VGM_PLAYER_MUTE, false);
+    p.seek(0);
+    ASSERT_EQ(p.pull(pcm), 4096u);
+    EXPECT_EQ(pcm, reference);
+    EXPECT_EQ(p.voice_peak(k, 2).peak[0], 255.f / 256);
+}
+
 TEST(PlayerApi, NativePeakWindows) {
     const auto* api = vgm_get_player_api(1, 3);
     ASSERT_NE(api, nullptr);
@@ -718,14 +2162,18 @@ TEST(PlayerApi, NativePeakWindows) {
         ASSERT_EQ(api->defaults(nullptr, &opts), VGM_OK);
         ASSERT_EQ(api->open(p, &opts), VGM_OK);
         uint32_t n{};
-        for (auto id : {VGM_CHIP_PWM, VGM_CHIP_NES_APU}) {
-            EXPECT_EQ(peaks->count(p, {uint32_t(id), 0}, &n), VGM_UNSUPPORTED);
-            vgm_player_diagnostic d{};
-            d.struct_size = sizeof(d);
-            ASSERT_EQ(api->last_error(p, &d), VGM_OK);
-            EXPECT_EQ(d.status, VGM_UNSUPPORTED);
-            EXPECT_STREQ(d.message, "unsupported player operation");
-        }
+        constexpr vgm_player_key nes{VGM_CHIP_NES_APU, 0};
+        ASSERT_EQ(peaks->count(p, nes, &n), VGM_OK);
+        EXPECT_EQ(n, 5u);
+        vgm_peak_info_v1 info{};
+        info.struct_size = sizeof(info);
+        EXPECT_EQ(peaks->info(p, nes, 5, &info), VGM_INVALID_ARGUMENT);
+        EXPECT_EQ(peaks->count(p, {VGM_CHIP_PWM, 0}, &n), VGM_UNSUPPORTED);
+        vgm_player_diagnostic d{};
+        d.struct_size = sizeof(d);
+        ASSERT_EQ(api->last_error(p, &d), VGM_OK);
+        EXPECT_EQ(d.status, VGM_UNSUPPORTED);
+        EXPECT_STREQ(d.message, "unsupported player operation");
     }
     for (unsigned rate : {44100, 48000, 96000}) {
         for (unsigned block : {1, 127, 512}) {
