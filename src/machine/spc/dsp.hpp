@@ -19,7 +19,19 @@ public:
     explicit Dsp(const SpcState& snapshot);
     // Called after each accepted CPU register strobe, including repeated values.
     void written(SpcState& state, uint8_t address);
-    std::array<int16_t,2> sample(SpcState& state);
+    struct Source {
+        SampleRange range;
+        int16_t last{}, previous{};
+        bool pending{};
+    };
+    std::array<Source,8> sources{};
+    using Dry = std::array<std::array<int,2>,8>;
+    std::array<int16_t,2> sample(SpcState& state, uint32_t muted = 0, Dry* contributions = nullptr);
+    struct Status { bool keyed, active; unsigned gain; };
+    Status status(unsigned i) const {
+        const auto& v = voices[i];
+        return {v.started && v.mode != Mode::release, v.started && !v.delay && v.gain > 0, unsigned(v.gain)};
+    }
 
 private:
     enum class Mode { attack, decay, sustain, release };

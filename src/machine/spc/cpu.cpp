@@ -75,7 +75,7 @@ uint8_t Cpu::read(uint16_t addr, bool discard) {
 }
 
 void Cpu::write(uint16_t addr, uint8_t value) {
-    state.ram[addr]=value;
+    state.store(addr,value);
     if (addr<0xf0 || addr>=0x100) return;
     if (addr==0xf0 && value!=0x0a)
         error=Diagnostic{ErrorCode::unsupported,"SPC700 TEST setting "+std::to_string(value)+

@@ -390,7 +390,7 @@ scope = "runtime-hes"
 runtime_link = true
 license_expression = "MIT"
 upstream_modifications = true
-system_dependencies = []
+system_dependencies = ["C++ standard library"]
 third_party_dependencies = []
 files = ["src/machine/hes_cpu.cpp","src/machine/hes_cpu.hpp","third_party/cpu-huc6280/LICENSE"]
 
@@ -402,7 +402,7 @@ scope = "runtime-nsf-cpu"
 runtime_link = true
 license_expression = "MIT"
 upstream_modifications = false
-system_dependencies = []
+system_dependencies = ["C standard library"]
 third_party_dependencies = []
 files = ["third_party/qe6502/cpu/include/qe6502/qe6502_version.h","third_party/qe6502/cpu/include/qe6502/qe6502.h","third_party/qe6502/cpu/src/control_store/nes_block.inc","third_party/qe6502/cpu/src/control_store/nmos_block.inc","third_party/qe6502/cpu/src/control_store/rw_block.inc","third_party/qe6502/cpu/src/control_store/st_block.inc","third_party/qe6502/cpu/src/control_store/wdc_block.inc","third_party/qe6502/cpu/src/qe6502.c","third_party/qe6502/LICENSE"]
 
@@ -414,7 +414,7 @@ scope = "runtime-spc"
 runtime_link = true
 license_expression = "BSD-3-Clause"
 upstream_modifications = true
-system_dependencies = []
+system_dependencies = ["C++ standard library"]
 third_party_dependencies = []
 files = ["src/machine/spc/cpu.cpp","src/machine/spc/cpu.hpp","third_party/mame/COPYING","third_party/mame/docs/legal/BSD-3-Clause"]
 
@@ -426,7 +426,7 @@ scope = "runtime-spc"
 runtime_link = true
 license_expression = "MIT"
 upstream_modifications = true
-system_dependencies = []
+system_dependencies = ["C++ standard library"]
 third_party_dependencies = []
 files = ["src/machine/spc/dsp.cpp","src/machine/spc/dsp.hpp","third_party/lakesnes/LICENSE.txt"]
 
@@ -437,8 +437,8 @@ commit = "f34f02505e32c1993c6a782b6814232cbfc74e36"
 scope = "runtime-psf1"
 runtime_link = true
 license_expression = "BSD-3-Clause"
-upstream_modifications = false
-system_dependencies = []
+upstream_modifications = true
+system_dependencies = ["C++ standard library"]
 third_party_dependencies = []
 files = ["src/machine/psx/cpu.cpp","third_party/mame/COPYING","third_party/mame/docs/legal/BSD-3-Clause","third_party/mame/src/devices/cpu/psx/psxdefs.h"]
 
@@ -450,6 +450,6 @@ scope = "runtime-psf1"
 runtime_link = true
 license_expression = "BSD-3-Clause"
 upstream_modifications = true
-system_dependencies = []
+system_dependencies = ["C++ standard library"]
 third_party_dependencies = []
 files = ["src/machine/psx/adpcm.cpp","src/machine/psx/envelope.cpp","src/machine/psx/sound.cpp","src/machine/psx/spu.h","third_party/tetorica/cores/mame-ps1-spu/LICENSE"]

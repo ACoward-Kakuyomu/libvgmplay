@@ -2,7 +2,7 @@
 
 [日本語](distribution.md)
 
-For applications using [Player 1.6](player-reference.en.md). The package includes original MIT presets and excludes external reference melodies. Version 1.2.0-rc.1 has no distribution signature or notarization.
+For applications using [Player 1.6](player-reference.en.md). The package includes original MIT presets and excludes external reference melodies. Version 1.2.0-rc.2 has no distribution signature or notarization.
 
 ## Runtime layout
 
@@ -23,7 +23,8 @@ For development keep `include/vgm`, `lib/cmake/libvgmplay`, the associated libra
 |---|---|
 | MIT and two- or three-clause BSD | Include MIT copyright and permission notices, and BSD copyright, conditions and disclaimer. Observe BSD-3-Clause restrictions on endorsement and promotion. |
 | Zlib | Represent origin accurately, mark altered sources and retain the original notice in source distributions. |
-| tetorica-nes | Check full Apache-2.0 terms and attribution for JSNES, change notices on modified files and MIT notices for FDS. The generated nes_core.cpp also describes changes at the top. |
+| tetorica-nes | Check full Apache-2.0 terms and attribution for JSNES, change notices on modified files and MIT notices for FDS. The generated nes_core.cpp also describes changes at the top. Includes NSF adaptation in nsf_apu.cpp and NsfApu.cmake. |
+| ICU 79.1 (Unicode-3.0) | Keep the copyright and permission notices for the conversion data in both Shared and Static distributions. Do not use copyright holders’ names for promotion without prior written authorization. |
 | CLI and converter | Both players use miniaudio (MIT-0). vgm-rhythm-rom uses ace88 (MIT and BSD-3-Clause). Player itself links neither. |
 
 ### GPL-2.0-only applications
@@ -31,6 +32,8 @@ For development keep `include/vgm`, `lib/cmake/libvgmplay`, the associated libra
 The [Apache Software Foundation](https://www.apache.org/licenses/GPL-compatibility.html) describes Apache-2.0 as incompatible with GPLv2. Consider excluding NES APU and FDS before distributing a combined work under GPL-2.0-only. Dynamic linking alone may not resolve this. Review remaining code, assets and distribution arrangements separately. Disabling NES does not guarantee GPL compatibility.
 
 ### Build without NES
+
+Disabling the NES core also disables NSF execution. NSF metadata remains readable.
 
 Run from the source root.
 
@@ -57,4 +60,4 @@ The sources and terms for NES remain in the source package. Verify the actual li
 
 ### Upstream ace88 notices
 
-The [original notices](../third_party/ace88/THIRD_PARTY_NOTICES.md) cover the full emulator. Both language versions link to `third_party/chips/LICENSE` for Z80. That file is absent because the converter does not use Z80. See [this product's notices](../THIRD_PARTY_NOTICES.md) for the applicable terms.
+The [original notices](../third_party/ace88/THIRD_PARTY_NOTICES.md) cover the full emulator. The converter does not use Z80, so the referenced `third_party/ace88/third_party/chips/LICENSE` is absent. KSS uses Z80 separately and includes `third_party/chips/LICENSE`. See [this product's notices](../THIRD_PARTY_NOTICES.md) for the applicable terms.

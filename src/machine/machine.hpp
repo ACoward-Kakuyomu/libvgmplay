@@ -36,7 +36,11 @@ struct SynchronousVoices {
     virtual vgm_voice_state_v1 state(uint32_t id) const = 0;
     virtual void mute(uint32_t id, bool value) = 0;
     virtual void clear(bool enabled) = 0;
-    virtual float peak(uint32_t id) const = 0;
+    virtual vgm_status pcm_state(uint32_t, vgm_pcm_voice_state_v1&) { return VGM_UNSUPPORTED; }
+    virtual vgm_status copy_samples(uint32_t, uint64_t, std::span<int16_t>) { return VGM_UNSUPPORTED; }
+    virtual uint32_t peak_path() const { return VGM_PEAK_DIRECT; }
+    virtual bool skipped_first() const { return false; }
+    virtual float peak(uint32_t id, unsigned bus = 0) const = 0;
 protected:
     ~SynchronousVoices() = default;
 };

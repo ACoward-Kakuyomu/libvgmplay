@@ -417,7 +417,7 @@ int main(int argc, char** argv) try {
     auto usage = [] {
         std::cerr
             << "usage: vgmplay --version\n"
-               "       vgmplay info <file> [--songs] [--json] [--strict]\n"
+               "       vgmplay info <file> [--songs] [--json] [--strict] [--resource name file]\n"
                "  Compatibility mode is the default. Use --strict for strict mode.\n"
                "  cores [--chip name] [--json] [--plugin absolute-path]\n"
                "  plugin inspect <trusted-absolute-path> [--json] (executes native code)\n"
@@ -653,7 +653,7 @@ int main(int argc, char** argv) try {
             rows.emplace(Playlist::parse(data, encoding));
             if (info) {
                 if (!resources.empty())
-                    return usage();
+                    return error(1, "--resource requires a program file, not a playlist listing");
                 show_playlist(*rows, json);
                 return 0;
             }
@@ -692,7 +692,11 @@ int main(int argc, char** argv) try {
         program = kind != VGM_PLAYER_FORMAT_VGM && kind != VGM_PLAYER_FORMAT_S98;
         if (!program && (selection.fields || !resources.empty()))
             return error(2, "program options require program input");
+        if (program && (!opl4_path.empty() || opl4_crc))
+            return error(2, "OPL4 ROM requires an input with YMF278B");
         if (program && fade) {
+            if (options.fade_seconds < 0)
+                return error(2, "negative fade");
             if (!milliseconds(*fade, selection.fade_ms))
                 return usage();
             selection.fields |= VGM_PROGRAM_FADE;
@@ -701,6 +705,8 @@ int main(int argc, char** argv) try {
         auto remaining = player.limits().input - data.size();
         for (const auto& [name, path] : resources) {
             std::ifstream file(path, std::ios::binary | std::ios::ate);
+            if (!file)
+                return error(4, "cannot open resource");
             const std::streamoff size = file.tellg();
             if (size < 0)
                 return error(4, "cannot measure resource");
@@ -732,8 +738,9 @@ int main(int argc, char** argv) try {
     const auto fm = player.required_bank();
     const bool vrc7 = fm == VGM_PLAYER_VRC7;
     if (program && ((!vrc7_melody.empty() && !vrc7) || (!melody.empty() && fm != VGM_PLAYER_YM2413)))
-        return error(2, vrc7 ? "program melody requires VRC7 and a VRC7 option"
-                             : "program melody requires YM2413 and an OPLL option");
+        return error(2, vrc7 || (fm == VGM_PLAYER_NO_BANK && !vrc7_melody.empty())
+                            ? "program melody requires VRC7 and a VRC7 option"
+                            : "program melody requires YM2413 and an OPLL option");
     if (custom && custom != fm)
         return error(2, "custom melody does not match the requested chip");
     std::vector<uint8_t> bytes, rom_bytes;
@@ -823,8 +830,6 @@ int main(int argc, char** argv) try {
     };
     try {
         if (program) {
-            if (!opl4_bytes.empty())
-                return usage();
             if (rows)
                 player.open_entry(options, *rows, index, selection);
             else

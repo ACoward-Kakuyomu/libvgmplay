@@ -14,6 +14,7 @@
 
 using namespace vgm;
 
+bool identifiable_pcm_format(uint32_t format) noexcept;
 vgm_status VGM_CALL identify_copy(uint32_t, const int16_t*, uint64_t, vgm_player_sample_key*) noexcept;
 
 struct vgm_player {
@@ -805,7 +806,7 @@ vgm_status VGM_CALL control(vgm_player* p, vgm_player_key k, uint32_t field, dou
     });
 }
 vgm_status snapshot(vgm_player& p, vgm_player_key k, uint32_t id, vgm_player_pcm_state& out) {
-    if (!p.renderer || !valid(k))
+    if (!p.renderer || !valid_track(p,k))
         return VGM_INVALID_ARGUMENT;
     out = {sizeof(out), 0, k, &p, p.renderer->playback_generation(), {}};
     return p.renderer->pcm_state(key(k), id, out.state);
@@ -967,6 +968,9 @@ vgm_status VGM_CALL observe_pcm(vgm_player* p, vgm_player_pcm_observer fn, void*
         decltype(p->monitored) watched;
         if (fn) {
             for (auto& track : p->renderer->tracks()) {
+                // Synchronous samples can be polled, but have no operation events.
+                if (track.chip.id == ChipId(VGM_PLAYER_S_DSP) || track.chip.id == ChipId(VGM_PLAYER_SPU))
+                    continue;
                 auto result = p->renderer->voices(track.chip);
                 auto list = std::get_if<std::span<const VoiceInfo>>(&result);
                 if (!list)
@@ -995,7 +999,7 @@ vgm_status VGM_CALL observe_pcm(vgm_player* p, vgm_player_pcm_observer fn, void*
 }
 bool valid_key(const vgm_player_sample_key* k) {
     return fits(k) && k->schema == 1 && k->decoder_version == 1 && k->sample_count &&
-           k->format >= VGM_PCM_SIGNED_8 && k->format <= VGM_PCM_MULTIPCM_12;
+           identifiable_pcm_format(k->format);
 }
 bool same_sample(const vgm_player_sample_key& a, const vgm_player_sample_key& b) {
     return a.format == b.format && a.sample_count == b.sample_count && std::ranges::equal(a.sha256, b.sha256);
@@ -1127,7 +1131,7 @@ const vgm_player_pcm_api_v1* VGM_CALL player_pcm_api(uint32_t major, uint32_t mi
 }
 vgm_status VGM_CALL voice_count(vgm_player* p, vgm_player_key k, uint32_t* count) {
     return call(p, [&]() -> vgm_status {
-        if (!p->renderer || !valid(k) || !count)
+        if (!p->renderer || !valid_track(*p,k) || !count)
             return VGM_INVALID_ARGUMENT;
         auto list = p->renderer->voices(key(k));
         if (auto* d = std::get_if<Diagnostic>(&list))
@@ -1138,7 +1142,7 @@ vgm_status VGM_CALL voice_count(vgm_player* p, vgm_player_key k, uint32_t* count
 }
 vgm_status VGM_CALL voice(vgm_player* p, vgm_player_key k, uint32_t i, vgm_player_voice* out) {
     return call(p, [&]() -> vgm_status {
-        if (!p->renderer || !valid(k) || !fits(out))
+        if (!p->renderer || !valid_track(*p,k) || !fits(out))
             return VGM_INVALID_ARGUMENT;
         auto list = p->renderer->voices(key(k));
         if (auto* d = std::get_if<Diagnostic>(&list))
@@ -1153,7 +1157,7 @@ vgm_status VGM_CALL voice(vgm_player* p, vgm_player_key k, uint32_t i, vgm_playe
 }
 vgm_status VGM_CALL voice_state(vgm_player* p, vgm_player_key k, uint32_t id, vgm_voice_state_v1* out) {
     return call(p, [&]() -> vgm_status {
-        if (!p->renderer || !valid(k) || !fits(out))
+        if (!p->renderer || !valid_track(*p,k) || !fits(out))
             return VGM_INVALID_ARGUMENT;
         auto s = p->renderer->voice_state(key(k), id);
         if (auto* d = std::get_if<Diagnostic>(&s))
@@ -1164,7 +1168,7 @@ vgm_status VGM_CALL voice_state(vgm_player* p, vgm_player_key k, uint32_t id, vg
 }
 vgm_status VGM_CALL voice_control(vgm_player* p, vgm_player_key k, uint32_t id, uint32_t field, uint32_t x) {
     return call(p, [&]() -> vgm_status {
-        if (!p->renderer || !valid(k) || x > 1)
+        if (!p->renderer || !valid_track(*p,k) || x > 1)
             return VGM_INVALID_ARGUMENT;
         if (field == VGM_PLAYER_MUTE)
             return result(*p, p->renderer->set_voice_mute(key(k), id, x != 0));
@@ -1211,7 +1215,7 @@ vgm_status VGM_CALL wav(vgm_player* p, uint32_t format, vgm_player_sink fn, void
 }
 vgm_status VGM_CALL peak_count(vgm_player* p, vgm_player_key k, uint32_t* n) {
     return call(p, [&]() -> vgm_status {
-        if (!p->renderer || !valid(k) || !n)
+        if (!p->renderer || !valid_track(*p,k) || !n)
             return VGM_INVALID_ARGUMENT;
         std::span<const vgm_peak_info_v1> list;
         auto rc = p->renderer->peak_info(key(k), list);
@@ -1222,7 +1226,7 @@ vgm_status VGM_CALL peak_count(vgm_player* p, vgm_player_key k, uint32_t* n) {
 }
 vgm_status VGM_CALL peak_info(vgm_player* p, vgm_player_key k, uint32_t index, vgm_peak_info_v1* out) {
     return call(p, [&]() -> vgm_status {
-        if (!p->renderer || !valid(k) || !fits(out))
+        if (!p->renderer || !valid_track(*p,k) || !fits(out))
             return VGM_INVALID_ARGUMENT;
         std::span<const vgm_peak_info_v1> list;
         auto rc = p->renderer->peak_info(key(k), list);
@@ -1236,16 +1240,16 @@ vgm_status VGM_CALL peak_info(vgm_player* p, vgm_player_key k, uint32_t index, v
 }
 vgm_status VGM_CALL enable_peaks(vgm_player* p, vgm_player_key k, uint32_t on) {
     return call(p, [&] {
-        return p->renderer && valid(k) && on <= 1 ? p->renderer->enable_peaks(key(k), on != 0) : VGM_INVALID_ARGUMENT;
+        return p->renderer && valid_track(*p,k) && on <= 1 ? p->renderer->enable_peaks(key(k), on != 0) : VGM_INVALID_ARGUMENT;
     });
 }
 vgm_status VGM_CALL voice_peak(vgm_player* p, vgm_player_key k, uint32_t id, vgm_voice_peak_v1* out) {
     return call(p, [&] {
-        return p->renderer && valid(k) && fits(out) ? p->renderer->voice_peak(key(k), id, *out) : VGM_INVALID_ARGUMENT;
+        return p->renderer && valid_track(*p,k) && fits(out) ? p->renderer->voice_peak(key(k), id, *out) : VGM_INVALID_ARGUMENT;
     });
 }
 vgm_status VGM_CALL clear_peaks(vgm_player* p, vgm_player_key k) {
-    return call(p, [&] { return p->renderer && valid(k) ? p->renderer->clear_peaks(key(k)) : VGM_INVALID_ARGUMENT; });
+    return call(p, [&] { return p->renderer && valid_track(*p,k) ? p->renderer->clear_peaks(key(k)) : VGM_INVALID_ARGUMENT; });
 }
 const vgm_player_peak_api_v1* VGM_CALL peak_api(uint32_t major, uint32_t minor) {
     static constexpr vgm_player_peak_api_v1 table{

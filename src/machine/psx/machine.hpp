@@ -3,7 +3,7 @@
 #include "../../format/psf.hpp"
 #include "sound.hpp"
 #include <optional>
-#include "../machine.hpp"
+#include "../stereo_voices.hpp"
 
 namespace vgm::psx {
 struct Timer {
@@ -40,6 +40,10 @@ struct Bus {
     bool dma_active() const;
     void dma_cycle();
     uint16_t& sound_word(uint32_t index);
+    void store_sound(uint32_t index, uint16_t value) {
+        sound_word(index) = value;
+        spu.writes.mark((index & 0x3ffff) * 2);
+    }
     void clock();
     uint32_t frame{}, line{}, refresh;
     uint64_t cycles{};
@@ -86,7 +90,11 @@ struct Cpu {
   private:
     void trap(unsigned code);
 };
-struct Console final : Machine {
+struct Console final : Machine, StereoVoices<24,257> {
+    SynchronousVoices* monitor() override { return this; }
+    vgm_voice_state_v1 state(uint32_t id) const override;
+    vgm_status pcm_state(uint32_t id, vgm_pcm_voice_state_v1& out) override;
+    vgm_status copy_samples(uint32_t id, uint64_t offset, std::span<int16_t> dst) override;
     const PsfImage& image;
     Cpu cpu{};
     Bus bus;

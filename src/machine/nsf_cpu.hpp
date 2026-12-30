@@ -71,7 +71,7 @@ class NsfMachine final : public Machine {
         vgm_voice_state_v1 state(uint32_t id) const override;
         void mute(uint32_t id, bool value) override;
         void clear(bool on) override { enabled = on; maximum = {}; }
-        float peak(uint32_t id) const override;
+        float peak(uint32_t id, unsigned) const override;
     };
     Monitor voices;
     SynchronousVoices* monitor() override { return &voices; }

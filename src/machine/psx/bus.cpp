@@ -33,11 +33,12 @@ uint16_t& Bus::sound_word(uint32_t index) {
 uint16_t Bus::transfer(bool store, uint16_t v) {
     if (!transfer_control)
         unsupported(0x1f801da8, cycles);
-    auto& cell = sound_word(cursor);
     if (store)
-        cell = v;
+        store_sound(cursor, v);
+    else
+        v = sound_word(cursor);
     cursor = (cursor + 1) & 0x3ffff;
-    return cell;
+    return v;
 }
 uint32_t Bus::read(uint32_t addr, unsigned w) {
     auto a = map(addr, w, cycles);
@@ -358,16 +359,85 @@ void Bus::clock() {
         stat |= 64;
 }
 Console::Console(const PsfImage& s, size_t limit)
-    : Machine(33868800, 1, {VGM_PLAYER_FORMAT_PSF1, 0, limit, false}), image(s), bus(s) {
+    : Machine(33868800, 1, {VGM_PLAYER_FORMAT_PSF1, 0, limit, false}),
+      StereoVoices({"SPU 1", "SPU 2", "SPU 3", "SPU 4", "SPU 5", "SPU 6", "SPU 7", "SPU 8",
+                    "SPU 9", "SPU 10", "SPU 11", "SPU 12", "SPU 13", "SPU 14", "SPU 15", "SPU 16",
+                    "SPU 17", "SPU 18", "SPU 19", "SPU 20", "SPU 21", "SPU 22", "SPU 23", "SPU 24"}),
+      image(s), bus(s) {
     cpu.pc = s.pc;
     cpu.next = s.pc + 4;
     cpu.r[29] = s.sp;
+}
+vgm_voice_state_v1 Console::state(uint32_t id) const {
+    const auto now = *cycle_time(bus.cycles, 33868800, 1);
+    const auto& v = bus.spu.voices[id];
+    const auto& r = bus.spu.reg;
+    vgm_voice_state_v1 s{};
+    s.struct_size = sizeof(s);
+    s.time = {now.tick, now.frac, 0};
+    s.valid_fields = VGM_VOICE_KEY_ON | VGM_VOICE_ACTIVE | VGM_VOICE_PAN;
+    s.kind = (r[0xca + id / 16] & (1u << (id % 16))) ? VGM_VOICE_NOISE : VGM_VOICE_PCM;
+    s.key_on = v.stage != Voice::release;
+    s.active = v.level != 0;
+    if (v.level >= 0) {
+        s.valid_fields |= VGM_VOICE_LEVEL;
+        s.level = uint32_t(v.level * 32767.f);
+    }
+    s.pan_mask = (r[id * 8] ? 1u : 0u) | (r[id * 8 + 1] ? 2u : 0u);
+    return s;
+}
+vgm_status Console::pcm_state(uint32_t id, vgm_pcm_voice_state_v1& out) {
+    auto& spu = bus.spu;
+    if (id >= spu.sources.size())
+        return VGM_INVALID_ARGUMENT;
+    auto& range = spu.sources[id];
+    out = {};
+    out.struct_size = sizeof(out);
+    out.voice_id = id;
+    out.voice = state(id);
+    out.format = VGM_PLAYER_PCM_PSX_ADPCM;
+    out.trigger = range.trigger;
+    out.material = range.material;
+    if (!range.trigger || out.voice.kind == VGM_VOICE_NOISE)
+        return VGM_OK;
+    if (!id || !(spu.reg[0xc8 + id / 16] & (1u << (id % 16)))) {
+        out.speed = 44100. * pitch_step(spu.reg[id * 8 + 2], false, 0) / 4096.;
+        out.valid_fields = VGM_PCM_SPEED;
+    }
+    // Inspect storage directly. A guest sound_word read could raise an IRQ.
+    out.length = range.inspect<16,28>(spu.writes, [&](unsigned pos) { return bus.sound[pos / 2] >> 8; });
+    out.material = range.material;
+    if (out.length) {
+        out.end = out.length;
+        out.valid_fields |= VGM_PCM_START | VGM_PCM_END | VGM_PCM_RANGE | VGM_PCM_COMPLETE;
+    }
+    return VGM_OK;
+}
+vgm_status Console::copy_samples(uint32_t id, uint64_t offset, std::span<int16_t> dst) {
+    vgm_pcm_voice_state_v1 current{};
+    auto rc = pcm_state(id, current);
+    if (rc != VGM_OK)
+        return rc;
+    if (!current.length)
+        return VGM_UNSUPPORTED;
+    if (offset > current.length || dst.size() > current.length - offset)
+        return VGM_INVALID_ARGUMENT;
+    Adpcm decoder{};
+    const unsigned first = bus.spu.sources[id].address / 2;
+    for (unsigned i = 0; i < offset + dst.size(); ++i) {
+        const unsigned pos = first + i / 28 * 8;
+        const auto value = decoder.decode(uint8_t(bus.sound[pos]), bus.sound[pos + 1 + i % 28 / 4], i % 28);
+        if (i >= offset)
+            dst[i - offset] = value;
+    }
+    return VGM_OK;
 }
 size_t Console::drain(std::span<float> out) {
     if (out.size() > count)
         return 0;
     std::copy_n(pending.begin(), out.size(), out.begin());
     count -= out.size();
+    consume(out.size() / 2, count / 2);
     if (count && !out.empty())
         std::move(pending.begin() + out.size(), pending.begin() + out.size() + count, pending.begin());
     return out.size();
@@ -379,6 +449,7 @@ Status Console::reset() {
     cpu.next = image.pc + 4;
     cpu.r[29] = image.sp;
     bus = Bus(image);
+    reset_frames();
     count = 0;
     return {};
 }
@@ -394,7 +465,7 @@ bool Console::cycle(bool sample) {
     if (sample) {
         if (count + 2 > pending.size())
             throw Diagnostic{ErrorCode::overflow, "SPU queue full", {}, {}};
-        for (auto x : bus.spu.sample(bus))
+        for (auto x : bus.spu.sample(bus, muted, next_frame()))
             pending[count++] = x;
     }
     return instruction;

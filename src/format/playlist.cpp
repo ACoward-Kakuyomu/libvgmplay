@@ -31,6 +31,8 @@ uint64_t number(View s, int base = 10) {
         throw Error{"empty number"};
     uint64_t n{};
     auto result = std::from_chars(s.data(),s.data()+s.size(),n,base);
+    if (result.ec == std::errc::result_out_of_range && result.ptr == s.data()+s.size())
+        throw Error{"number overflow",VGM_OVERFLOW};
     if (result.ec != std::errc{} || result.ptr != s.data()+s.size())
         throw Error{"invalid number"};
     return n;

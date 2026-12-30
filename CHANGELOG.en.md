@@ -4,6 +4,15 @@
 
 Changes appear newest first. See the [README](README.en.md) for installation and upgrades.
 
+## 1.2.0-rc.2
+
+Changes since the first candidate. Player ABI 1.6 and Plugin ABI 1.0 are unchanged.
+
+- **Voice monitoring and control** – Inspect activity, read dry stereo peaks and mute individual voices on SPC (8 voices) and PSF1 or MiniPSF (24 voices). Shared effect tails may remain audible. Stable BRR and ADPCM samples can be used for [PCM pitch analysis](docs/player-api.en.md). Some sounds have no reliable pitch estimate.
+- **PSF1** – Compatibility mode now handles a specific null call during interrupt dispatch. Strict mode reports its origin. Fixed simultaneous VBlank, DMA4 and timer 2 interrupts and isolated timer 2 requests with notifications disabled. Corrected SPU addressing in eight-byte units, noise phase and signed ADSR volume handling.
+- **HES and SPC** – Corrected indirect zero-page wrapping in HES, BRR decoding and SPC tag parsing. More tracks with missing duration can use xid6 loop timing. Some files may sound different or play for a different length of time.
+- **Input and reporting** – Improved peak reporting near the end of KSS playback, playlist and other input checks, CLI information and C++ Song API errors. Updated the [README](README.en.md) and distribution guide.
+
 ## 1.2.0-rc.1
 
 This candidate adds six formats alongside VGM and VGZ. See the [Player API](docs/player-api.en.md) for supported subsets and limits.

@@ -70,12 +70,10 @@ void Sound::write(unsigned offset, uint16_t value) {
     if (offset < 0x180) {
         auto& v = voices[offset / 16];
         auto slot = offset & 15;
-        if ((slot == 6 || slot == 14) && (value & 1))
-            reject("unaligned SPU block");
         if (slot == 14)
             v.reader.repeat = value;
         if (slot == 12)
-            v.level = (value & 32767) / 32767.f;
+            v.level = int16_t(value) / (value & 0x8000 ? 32768.f : 32767.f);
     }
     if (offset >= 0x188 && offset < 0x190) {
         unsigned base = (offset & 2) ? 16 : 0;
@@ -89,6 +87,7 @@ void Sound::write(unsigned offset, uint16_t value) {
                 v = {};
                 v.stage = Voice::attack;
                 v.reader.block = reg[8 * i + 3];
+                sources[i].begin(8u * v.reader.block, writes.generation);
                 v.reader.repeat = reg[8 * i + 7];
                 reg[8 * i + 6] = 1;
                 reg[0xce + i / 16] &= uint16_t(~(1u << (i % 16)));
@@ -100,7 +99,7 @@ void Sound::write(unsigned offset, uint16_t value) {
         reverb.set_base(value);
     reg[offset / 2] = value;
 }
-std::array<float, 2> Sound::sample(Bus& bus) {
+std::array<float, 2> Sound::sample(Bus& bus, uint32_t muted, Dry* contributions) {
     std::array<int64_t, 2> dry{}, send{};
     int16_t previous = 0;
     std::array<int16_t, 4> captured{};
@@ -114,12 +113,14 @@ std::array<float, 2> Sound::sample(Bus& bus) {
         auto step = pitch_step(reg[i * 8 + 2], mod, previous);
         auto source = r.sample(bus);
         reg[i * 8 + 7] = r.repeat;
-        previous = int16_t((noisy ? noise : source) * v.level);
+        previous = int16_t(std::clamp((noisy ? noise : source) * v.level, -32768.f, 32767.f));
         if (i == 1 || i == 3)
             captured[i == 1 ? 2 : 3] = previous;
         for (unsigned ch = 0; ch < 2; ++ch) {
             int gain = int16_t(reg[i * 8 + ch] * 2);
-            auto contribution = (int64_t(previous) * gain) >> 15;
+            const int contribution = (muted & (1u << i)) ? 0 : int((int64_t(previous) * gain) >> 15);
+            if (contributions)
+                (*contributions)[i][ch] = contribution;
             dry[ch] += contribution;
             if (reg[0xcc + bank] & bit)
                 send[ch] += contribution;
@@ -136,14 +137,15 @@ std::array<float, 2> Sound::sample(Bus& bus) {
     if (reg[0xca] || reg[0xcb]) {
         unsigned rate = 65536 / (64 - ((bus.control >> 8) & 63));
         noise_phase += rate * 3 / 2;
-        if (noise_phase > 65535) {
+        // At maximum rate a sample can cross two steps of the noise generator.
+        while (noise_phase > 65535) {
             noise_phase -= 65535;
             seed = (seed >> 1) | (((seed ^ (seed >> 1) ^ 1) & 1) << 14);
             noise = int16_t(seed << 1);
         }
     }
     for (unsigned i = 0; i < 4; ++i)
-        bus.sound_word(i * 512 + capture) = uint16_t(captured[i]);
+        bus.store_sound(i * 512 + capture, uint16_t(captured[i]));
     capture = (capture + 1) & 511;
     auto clip = [](int64_t x) { return int16_t(std::clamp<int64_t>(x, -32768, 32767)); };
     auto wet = reverb.process(bus, std::span(reg).last<32>(), {clip(send[0]), clip(send[1])});

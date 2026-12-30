@@ -23,6 +23,29 @@ void Cpu::trap(unsigned code) {
     slot = false;
     kernel_entry = pc == 0x80000080;
 }
+static bool ram_word(uint32_t a) {
+    return !(a & 3) && (a < 0x800000 || a - 0x80000000u < 0x800000 || a - 0xa0000000u < 0x800000);
+}
+
+// An IRQ handler dispatches controller data through an empty table entry.
+// Inspect only ordinary RAM. A real routine at address zero must still run.
+static bool empty_dispatch(const Cpu& cpu, const Bus& bus) {
+    const auto pos = cpu.pc & 0x1fffff;
+    if (!cpu.interrupted || cpu.slot || cpu.next != cpu.pc + 4 || cpu.r[3] != 75 * 4 || cpu.r[6] != 24 ||
+        !ram_word(cpu.pc) || pos < 20 || pos > 0x200000 - 8)
+        return false;
+    const auto* call = bus.ram.data() + pos;
+    // sll v1,2 / lui v0 / addu v0,v1 / lw v0 / sll a3,16 / jalr v0 / or a3,t3,a3
+    const auto high = Bus::word_at(call - 16), load = Bus::word_at(call - 8);
+    if (Bus::word_at(call - 20) != 0x00031880 || (high >> 16) != 0x3c02 ||
+        Bus::word_at(call - 12) != 0x00431021 || (load >> 16) != 0x8c42 ||
+        Bus::word_at(call - 4) != 0x00073c00 || Bus::word_at(call + 4) != 0x01673825)
+        return false;
+    const auto entry = (high << 16) + cpu.r[3] + uint32_t(int16_t(load));
+    return ram_word(entry) && !Bus::word_at(bus.ram.data() + (entry & 0x1fffff)) &&
+           std::all_of(bus.ram.begin(), bus.ram.begin() + 0xa0, [](uint8_t x) { return x == 0; });
+}
+
 static bool empty_vector(const Bus& bus) {
     return std::all_of(bus.ram.begin() + 0x80, bus.ram.begin() + 0xa0, [](uint8_t x) { return x == 0; });
 }
@@ -123,8 +146,11 @@ bool Cpu::issue(Bus& bus, Mode mode, Status& warning) {
         requires_auto_ack = vblank_auto_ack && (sources & 1) && (sr & 0x400);
         const bool dma4 = (bus.dicr & 0xff008000u) == 0x90000000u;
         const bool external = (sr & cause & 0x300) == 0;
-        timer_requested = external && timer_enabled &&
-                          (sources == 0x40 || (sources == 0x48 && dma4 && interrupt_hook && !timer_manual_ack));
+        // After timer acknowledgement, re-evaluate DMA4 and any guest-acknowledged VBlank.
+        const bool timer_dma = sources == 0x48 || (sources == 0x49 && !requires_auto_ack);
+        const bool isolated_timer = sources == 0x40 && (timer_enabled || (timer_handler && !timer_manual_ack));
+        timer_requested = external && (isolated_timer ||
+                                       (timer_enabled && timer_dma && dma4 && interrupt_hook && !timer_manual_ack));
         hook_irq_supported = external && (sources == 1 || sources == 0x40 || ((sources == 8 || sources == 9) && dma4));
         trap(0);
         return false;
@@ -135,9 +161,6 @@ bool Cpu::issue(Bus& bus, Mode mode, Status& warning) {
         trap(4);
         return false;
     }
-    auto ram_word = [](uint32_t a) {
-        return !(a & 3) && (a < 0x800000 || a - 0x80000000u < 0x800000 || a - 0xa0000000u < 0x800000);
-    };
     auto restore_status = [&] { sr = (sr & ~15u) | ((sr >> 2) & 15); };
     if (kernel_entry) {
         // Eight NOPs would fall through to the BIOS dispatcher with a stale t1.
@@ -145,6 +168,15 @@ bool Cpu::issue(Bus& bus, Mode mode, Status& warning) {
             if ((cause & 0x7c) == 0) {
                 if (timer_requested) {
                     timer_requested = false;
+                    if (!timer_enabled) {
+                        // DisableEvent suppresses notification, not the isolated timer acknowledgement.
+                        bus.stat &= ~0x40u;
+                        sr = irq_status;
+                        pc = epc;
+                        next = pc + 4;
+                        kernel_entry = false;
+                        return false;
+                    }
                     interrupted = Interrupted{r, hi, lo, irq_status, epc, (cause >> 31) != 0};
                     callback = Callback::running;
                     pc = timer_handler;
@@ -486,8 +518,17 @@ bool Cpu::issue(Bus& bus, Mode mode, Status& warning) {
             jump(a);
             break;
         case FUNCT_JALR:
+            if (!a && ins == 0x0040f809 && !previous && empty_dispatch(*this, bus)) {
+                const auto message = "PSF null indirect call at " + std::to_string(pc) +
+                                     " index 75 cycle " + std::to_string(bus.cycles);
+                if (mode == Mode::strict)
+                    throw Diagnostic{ErrorCode::unsupported, message, {}, {}};
+                warning = Diagnostic{ErrorCode::unsupported, message + " skipped", {}, {}};
+                jump(pc + 8); // Keep the link and execute the delay slot once.
+            } else {
+                jump(a);
+            }
             set(rd, pc + 8);
-            jump(a);
             break;
         case FUNCT_SYSCALL:
             trap(8);

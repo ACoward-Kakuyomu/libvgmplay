@@ -19,6 +19,7 @@ struct KssImage {
     size_t body;
     std::vector<Diagnostic> warnings;
     std::map<uint32_t, KssSong> songs{};
+    size_t title_bytes{};
 };
 Result<KssImage> probe_kss(std::span<const uint8_t>, Mode = Mode::strict, const Limits& = {});
 }

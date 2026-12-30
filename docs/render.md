@@ -97,7 +97,7 @@ info / play / render は互換モードが既定。厳密な処理には `--stri
 
 ## 実行型入力専用の指定
 
-KSS は `vgmplay info input.kss --json` で既定曲と 音源別倍率（psg_gain、候補の場合は scc_candidate=true と scc_gain、宣言時は fmpac_gain。候補は使用実績を示さない）を調べ、`vgmplay render input.kss --song 2 --duration 30 --fade 2 -o out.wav` で API の曲番号1を変換できる。CLI は API の番号に1を加える。先頭番号が0でない KSSX では default_song を確認する。VGM・VGZ・S98 では曲番号、本編時間、仮想資源の指定は使えない。
+KSS は `vgmplay info input.kss --json` で既定曲と音源別倍率（psg_gain、候補の場合は scc_candidate=true と scc_gain、宣言時は fmpac_gain。候補は使用実績を示さない）を調べ、`vgmplay render input.kss --song 2 --duration 30 --fade 2 -o out.wav` で API の曲番号1を変換できる。CLI は API の番号に1を加える。先頭番号が0でない KSSX では default_song を確認する。VGM・VGZ・S98 では曲番号、本編時間、仮想資源の指定は使えない。
 
 - info は既定曲、曲数（不明なら JSON の null）、時間の由来と不足資源を返す。info、play、render は `--resource 仮想名 ファイル` を資源ごとに受け付ける。自動探索はしない。
 - KSS 単体の play と render の `--song 1` は API の曲番号0。例として `--duration 1 --fade 0.5` は本編1秒とフェード0.5秒。秒は小数3桁まで。省略した項目は選択行、曲のタグ、次に既定の180秒と5秒を使う。
@@ -115,11 +115,11 @@ vgmplay play set.m3u8 --song 1
 ```
 
 - info は参照先を開きません。内部一覧の index と外部一覧の playlist_index は0始まり。count の null は総数不明。number が原表記、song_id が選択値です。外部一覧の --song はコメントと空行を除いた1始まりの位置で、選択した1行だけを再生します。参照先は一覧の親配下の相対ファイルに限定し、URL・再帰一覧は使えません。
-- NSF の VRC7 には `--vrc7-melody`、KSS の FMPAC には `--opll-melody` を使います。KSS・HES・NSF では一覧経由でも選択先の音源に合わない旋律指定を拒否します。
+- NSF の VRC7 には `--vrc7-melody`、KSS の FMPAC には `--opll-melody` を使います。KSS・HES・NSF・SPC・PSF1 では一覧経由でも選択先の音源に合わない旋律指定を拒否します。
 - `vgmplay info input.nsf` は宣言した拡張音源、合成先と基準倍率を表示します。`--json` の nsf_mix.expansion_gain は宣言した音源だけを名前で列挙します。[倍率の基準](player-api.md) は機種ごとに異なります。
 - `vgmplay info input.nsf --songs --json` は曲数と0始まりの初期曲 ID を示します。`vgmplay render input.nsf --song 1 --duration 30 --fade 2 -o out.wav` は ID 0 を選択します。
 - `vgmplay info input.hes --songs --json` は HESM v0 の初期曲を0始まりの initial で示します。通常の info の default は1始まりです。`vgmplay render input.hes --song 1 --duration 30 --fade 2 -o out.wav` は曲番号0を変換します。`vgmplay play set.m3u --song 1` では一覧の最初の有効行を再生します。
-- M3U8 は UTF-8、M3U は Shift_JIS 系（UTF-8 BOM 付きなら UTF-8）。LF・CRLF に対応。# 行は EXTINF を含め無視します。順にファイル名::形式、番号、題名、本編、ループ、フェード、回数。形式省略時は拡張子を使います。ファイル名のカンマと引用構文は非対応。題名では `\,` と `\\` が使えます。後続欄は省略でき、空欄はカンマで区切ります。番号省略時は初期曲。10進は KSS でそのまま、HES・NSF・SPC で1を引きます。16進はそのままで、SPC の単曲は `$00` です。
+- M3U8 は UTF-8、M3U は Shift_JIS 系（UTF-8 BOM 付きなら UTF-8）。LF・CRLF に対応。# 行は EXTINF を含め無視します。順にファイル名::形式、番号、題名、本編、ループ、フェード、回数。形式省略時は拡張子を使います。ファイル名のカンマと引用構文は非対応。題名では `\,` と `\\` が使えます。後続欄は省略でき、空欄はカンマで区切ります。番号省略時は初期曲。10進は KSS でそのまま、HES・NSF・SPC・PSF で1を引きます。16進はそのままで、SPC・PSF の単曲は `$00` です。
 - 時間は秒、分:秒、時:分:秒で小数は最大3桁。ループは長さ、- で本編全体、T- で導入 T を除いた残り。後二者には本編が必要です。ループと回数は表示専用。入力4 MiB、65536行、1行64 KiB、復号総量16 MiB、各文字列4096 UTF-8 バイトまで。不正行があると一覧全体を拒否します。
 
 ## 単体 SPC v0.30
@@ -127,3 +127,12 @@ vgmplay play set.m3u8 --song 1
 `vgmplay info song.spc --json` で機器と時間、`--songs` を追加して曲情報を確認します。`vgmplay play song.spc` で再生し、`vgmplay render song.spc --duration 30 --fade 2 -o out.wav` で本編30秒とフェード2秒を書き出せます。曲番号は1だけです。時間は項目ごとに明示値、一覧、xid6、ID666、既定値（180秒と5秒）の順です。
 
 SPC700 の32周期ごとに左右1組を生成します。未保存のタイマー位相やエコー履歴は近似し、DSP 内部の標本内動作までは再現しません。RSN・外部転送は対象外で、IPL ROM が必要な読出しはエラーになります。
+
+## PSF1 / MiniPSF
+
+単体ファイルは `vgmplay play song.psf` で再生します。MiniPSF は各ライブラリを仮想名、ローカルファイルの順で明示します。一覧で .minipsf を使う場合は `::PSF` を明記します。
+
+```sh
+vgmplay info song.minipsf --json
+vgmplay render song.minipsf --resource lib/base.psflib base.psflib -o song.wav
+```

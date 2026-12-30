@@ -70,8 +70,15 @@ class Playlist {
     explicit Playlist(const vgm_player_song_api_v1* api) : api_(api) {}
     static const vgm_player_song_api_v1* table(const vgm_player_api_v1* player) {
         auto* a = player && player->struct_size >= sizeof(*player) && player->songs ? player->songs(1,0) : nullptr;
-        if (!a || a->major != 1 || a->struct_size < sizeof(*a))
-            throw std::runtime_error("incompatible song API");
+        if (!a || a->struct_size < sizeof(*a) || a->major != 1 || a->minor ||
+            !a->catalog || !a->song_at || !a->song_info || !a->parse_playlist || !a->destroy_playlist ||
+            !a->playlist_count || !a->playlist_entry || !a->resolve || !a->open_entry) {
+            vgm_player_diagnostic d{};
+            d.struct_size = sizeof(d);
+            d.status = VGM_UNSUPPORTED;
+            d.message = "Song API unavailable";
+            throw PlayerError(d);
+        }
         return a;
     }
   public:

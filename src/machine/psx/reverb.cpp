@@ -67,9 +67,10 @@ Stereo Reverb::process(Bus& bus, std::span<const uint16_t, 32> r, Stereo input) 
     };
     auto store = [&](unsigned n, int16_t value) {
         // With writes disabled the same slot is still a RAM read for IRQ purposes.
-        auto& word = bus.sound_word(address(n));
         if (bus.control & 128)
-            word = uint16_t(value);
+            bus.store_sound(address(n), uint16_t(value));
+        else
+            bus.sound_word(address(n));
     };
     const int64_t in = mul(pair[side], gain(30 + side));
     auto reflection = [&](int64_t delayed, int64_t previous) {

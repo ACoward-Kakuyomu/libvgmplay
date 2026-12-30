@@ -38,6 +38,8 @@ SpcTags id666(ByteReader r, std::vector<Diagnostic>& warnings) {
     auto decimal = [](std::span<const uint8_t> field, std::optional<uint64_t>& value) {
         bool padding = false;
         for (auto b : field) {
+            if (b == ' ' && !value)
+                continue;
             if (!b || b == ' ')
                 padding = true;
             else if (padding || b < '0' || b > '9')
@@ -131,9 +133,10 @@ void xid6(ByteReader r, SpcImage& s) {
         }
         p += 4 + padded;
     }
-    if (intro && (!loop.value_or(0) || t.repeat)) {
+    const bool fill_missing = !intro && !t.duration && loop.value_or(0) > 0 && t.repeat.value_or(0) > 0;
+    if (fill_missing || (intro && (!loop.value_or(0) || t.repeat))) {
         // Each term is bounded by 383999999 ticks and repeat by 255.
-        const auto total = *intro + loop.value_or(0) * t.repeat.value_or(0) + end;
+        const auto total = intro.value_or(0) + loop.value_or(0) * t.repeat.value_or(0) + end;
         if (total < 0)
             fail(base_size, "negative xid6 duration");
         t.duration = ms(total);

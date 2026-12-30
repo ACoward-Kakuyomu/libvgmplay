@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 #pragma once
 #include "adpcm.hpp"
+#include "../../format/sample_ram.hpp"
 #include "reverb.hpp"
 #include "spu.h"
 #include <vgm/format.hpp>
@@ -14,6 +15,8 @@ struct Voice {
 };
 struct Sound {
     Sound();
+    SampleRamWrites<524288> writes{};
+    std::array<SampleRange, 24> sources{};
     std::array<Voice, 24> voices{};
     std::array<uint16_t, 256> reg{};
     spu_device rates;
@@ -22,6 +25,7 @@ struct Sound {
     int16_t noise{32767};
     uint16_t read(unsigned offset) const;
     void write(unsigned offset, uint16_t value);
-    std::array<float, 2> sample(Bus&);
+    using Dry = std::array<std::array<int, 2>, 24>;
+    std::array<float, 2> sample(Bus&, uint32_t muted = 0, Dry* contributions = nullptr);
 };
 }

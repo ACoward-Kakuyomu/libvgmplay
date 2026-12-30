@@ -98,11 +98,11 @@ vgmplay play set.m3u8 --song 1
 ```
 
 - info never opens referenced files. Internal index and external playlist_index start at zero. A null count means unknown. number preserves the spelling and song_id is the selector. On a playlist --song selects one entry by one-based position, excluding blank lines and comments. Use relative files under the playlist directory. URLs and nested playlists are rejected.
-- Use `--vrc7-melody` for VRC7 in NSF and `--opll-melody` for FMPAC in KSS. KSS, HES and NSF reject melody options for the wrong chip, including through playlists.
+- Use `--vrc7-melody` for VRC7 in NSF and `--opll-melody` for FMPAC in KSS. KSS, HES, NSF, SPC and PSF1 reject melody options for the wrong chip, including through playlists.
 - `vgmplay info input.nsf` lists declared expansions, routing and base gains. With `--json`, nsf_mix.expansion_gain lists only declared devices by name. [Calibration](player-api.en.md) varies by device.
 - `vgmplay info input.nsf --songs --json` reports the count and zero-based initial ID. `vgmplay render input.nsf --song 1 --duration 30 --fade 2 -o out.wav` selects ID 0.
 - `vgmplay info input.hes --songs --json` reports the zero-based initial ID for HESM v0. Plain info displays a one-based default. `vgmplay render input.hes --song 1 --duration 30 --fade 2 -o out.wav` renders ID 0. `vgmplay play set.m3u --song 1` plays the first valid entry.
-- M3U8 uses UTF-8. M3U uses Shift_JIS variants unless a UTF-8 BOM is present. Use LF or CRLF. Lines beginning with # including EXTINF are ignored. Fields are file::format, number, title, duration, loop, fade and repeat count. The extension supplies a missing format. File names cannot contain commas. Quoting is unsupported. Titles allow `\,` and `\\`. Omit trailing fields or leave empty slots between commas. An absent number selects the initial song. Decimal KSS numbers are direct. HES, NSF and SPC subtract one. Hexadecimal selectors are direct. Use `$00` for the single SPC song.
+- M3U8 uses UTF-8. M3U uses Shift_JIS variants unless a UTF-8 BOM is present. Use LF or CRLF. Lines beginning with # including EXTINF are ignored. Fields are file::format, number, title, duration, loop, fade and repeat count. The extension supplies a missing format. File names cannot contain commas. Quoting is unsupported. Titles allow `\,` and `\\`. Omit trailing fields or leave empty slots between commas. An absent number selects the initial song. Decimal KSS numbers are direct. HES, NSF, SPC and PSF subtract one. Hexadecimal selectors are direct. Use `$00` for the single SPC or PSF song.
 - Use seconds, minutes:seconds or hours:minutes:seconds with up to three fractional digits. Loop accepts a length, - for the entire duration or T- for the remainder after intro T. The latter two require duration. Loop and repeat are informational. Limits are 4 MiB input, 65536 lines, 64 KiB per line, 16 MiB decoded and 4096 UTF-8 bytes per string. One invalid row rejects the whole list.
 
 ## Standalone SPC v0.30
@@ -110,3 +110,12 @@ vgmplay play set.m3u8 --song 1
 Use `vgmplay info song.spc --json` for device and timing, or add `--songs` for song metadata. Play with `vgmplay play song.spc`. To write 30 seconds plus a two-second fade, run `vgmplay render song.spc --duration 30 --fade 2 -o out.wav`. Only song 1 is available. Duration and fade each follow explicit options, playlist, xid6, ID666, then defaults (180 and 5 seconds).
 
 Each 32 SPC700 cycles produce a stereo frame. Missing timer phases and echo history are approximated. DSP operations within a sample are not cycle accurate. RSN archives and external transfers are unsupported. Reads requiring the IPL ROM fail.
+
+## PSF1 / MiniPSF
+
+Use `vgmplay play song.psf` for a standalone file. For MiniPSF, supply each library explicitly by virtual name and local file. Use `::PSF` in playlists for .minipsf files.
+
+```sh
+vgmplay info song.minipsf --json
+vgmplay render song.minipsf --resource lib/base.psflib base.psflib -o song.wav
+```

@@ -4,7 +4,7 @@ Original libvgmplay code is licensed under the MIT License in `LICENSE`.
 
 The runtime notices below apply to both shared and static Player distributions. Retain the notices and accompanying licenses when redistributing the linked code. miniaudio is used by the two command-line players. The ace88 encoder is used by vgm-rhythm-rom. External melody files retain their separate attribution and terms.
 
-## ICU 79.1 (S98, KSSX and playlist Japanese text conversion)
+## ICU 79.1 (Japanese text conversion for S98, KSSX, SPC, PSF1 and playlists)
 
 https://github.com/unicode-org/icu/blob/ddc6b66926bfac6036144ca9902992a0d6d50af9/icu4c/source/data/mappings/ibm-943_P15A-2003.ucm
 
@@ -86,7 +86,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ~~~~
 
-## zlib v1.3.2 (VGZ decoding)
+## zlib v1.3.2 (VGZ and PSF1 decompression)
 
 ~~~~text
 Copyright notice:
@@ -471,6 +471,7 @@ Adapted ADPCM, interpolation, voice mixing and envelope processing.
 The hardware coefficient table and preset reverb implementation are excluded
 from playback. libvgmplay uses generated filters and its own reverb circuit.
 
+~~~~text
 BSD 3-Clause License
 
 Copyright (c) pSXAuthor, R. Belmont
@@ -502,6 +503,7 @@ INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN
 CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE)
 ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE
 POSSIBILITY OF SUCH DAMAGE.
+~~~~
 
 ## Tetorica 32X PWM (BSD-3-Clause)
 
@@ -1056,6 +1058,7 @@ https://github.com/floooh/chips/tree/7ef8776f637a6424ac615da64de6b968b06de791
 chips/z80.h (unmodified), Copyright (c) 2021 Andre Weissflog.
 The following terms cover the header and repository.
 
+~~~~text
 zlib/libpng license
 
 Copyright (c) 2018 Andre Weissflog
@@ -1073,6 +1076,7 @@ freely, subject to the following restrictions:
     be misrepresented as being the original software.
     3. This notice may not be removed or altered from any source
     distribution.
+~~~~
 
 ## HuC6280 CPU (HES)
 
@@ -1083,6 +1087,7 @@ The instruction tables and execution logic were adapted for a resumable bus.
 Changes include timing, mapping, interrupt handling and decimal arithmetic.
 The original platform, file and debug code is excluded.
 
+~~~~text
 MIT License
 
 Copyright (c) 2022 Kunihiro Ando
@@ -1104,12 +1109,14 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
+~~~~
 
 ## qe6502 (NSF CPU)
 
 https://github.com/nnqe/qe6502 at 7af43cec306de72459e0b71d6587066876afaa3a
 Version header: Copyright (c) 2026 Nikolay Nedelchev
 
+~~~~text
 MIT License
 
 Copyright (c) 2025 Nikolay Nedelchev
@@ -1131,6 +1138,7 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
+~~~~
 
 The accompanying NSF APU adapts the Tetorica NES oscillators and mixer with synchronous bus, frame and DMC control, and per-voice monitoring before nonlinear mixing. The Tetorica NES notices and terms above apply.
 
@@ -1141,6 +1149,7 @@ Adapted for shared RAM, snapshot startup and standalone 32 kHz output.
 The upstream interpolation table, state handler and resampler are excluded.
 Coefficients are independently generated from the Ryphecha/nocash formula
 with reference to Near's description (see gaussian.cpp).
+~~~~text
 MIT License
 
 Copyright (c) 2021-2023 angelo_wf and contributors
@@ -1162,3 +1171,4 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
+~~~~

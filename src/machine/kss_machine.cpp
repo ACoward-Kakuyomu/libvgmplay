@@ -155,7 +155,7 @@ public:
 }
 
 Result<std::unique_ptr<Machine>> start_kss(const KssImage& k, uint32_t song, const Limits& limits) {
-    const auto used = k.image.bytes().size() + k.image.ram_bytes();
+    const auto used = k.image.bytes().size() + k.image.ram_bytes() + k.title_bytes;
     if (used > limits.memory || sizeof(KssMachine) + kss_z80_size() > limits.memory - used)
         return Diagnostic{ErrorCode::overflow, "KSS machine memory limit", {}, {}};
     auto state = KssMemory::start(k, song);

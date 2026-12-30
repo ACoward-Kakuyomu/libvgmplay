@@ -28,6 +28,9 @@ extern "C" {
 #define VGM_PLAYER_SPU UINT32_C(0xf1)
 /* Player 1.6 SPC track only, instance 0. Not a plugin chip ID. */
 #define VGM_PLAYER_S_DSP UINT32_C(0xf0)
+/* Player-only PCM formats for synchronous tracks. Not plugin format IDs. */
+#define VGM_PLAYER_PCM_SPC_BRR UINT32_C(6)
+#define VGM_PLAYER_PCM_PSX_ADPCM UINT32_C(7)
 typedef struct vgm_player_format_info {
     uint32_t struct_size, format, format_version, reserved;
 } vgm_player_format_info;

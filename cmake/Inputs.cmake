@@ -56,7 +56,7 @@ install(FILES third_party/mame/docs/legal/BSD-3-Clause DESTINATION third_party/m
 check_input(third_party/mame/src/devices/cpu/psx/psxdefs.h 4f6867877147249ee606c69b2ade6d550204804914ddffa115a47ccfa5150e8c)
 check_input(third_party/mame0219/LICENSE.md 0ee8d4f043f9f79522c6811c987580101d5972d89aa68ccd21d4b4edf45e7aa3)
 install(FILES third_party/mame0219/LICENSE.md DESTINATION third_party/mame0219)
-check_input(third_party/manifest.toml 67cc9e8b4904ba5db7713999501b82025e74243bdbac8db4f231ef580ca76f65)
+check_input(third_party/manifest.toml f9f228c725219db2cc11bfd59e322c9f44cadbabb4f73d57f2b4e7bbb4fefba4)
 check_input(third_party/miniaudio/LICENSE cf00884e3bae1ec7b49e96bc014079f5b4c803987586b894ac431779927c67b3)
 install(FILES third_party/miniaudio/LICENSE DESTINATION third_party/miniaudio)
 check_input(third_party/miniaudio/miniaudio.c c604ede9d3b35873f8bf785213e899ad21d9658043c31465421261c2413a7f65)

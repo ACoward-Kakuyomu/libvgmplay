@@ -476,7 +476,10 @@ struct Track {
         vgm_time_v1 time{t.tick, t.frac, 0};
         bool ok = core.factory.api->advance_to(core.instance.get(), &time, emit, this) == VGM_OK && !bad &&
                   received == expected;
-        expected -= extra;
+        // Only intermediate sub-tick writes need the integer baseline for the next advance.
+        // At a fractional program endpoint keep the actual count for peak queries and resets.
+        if (!tenths)
+            expected -= extra;
         return ok;
     }
     void mix(double* sum, uint32_t rate) {
@@ -994,6 +997,8 @@ Result<Renderer> Renderer::open_impl(const Song& song, const Registry& registry,
                 return Diagnostic{ErrorCode::invalid_input, "invalid chip gain", {}, key};
             const auto level = program->file_gains.find(key);
             const double file_gain = level == program->file_gains.end() ? 1. : level->second;
+            if (!std::isfinite(gain * file_gain))
+                return Diagnostic{ErrorCode::overflow, "non-finite synchronous gain", {}, key};
             auto& track = r.state->tracks.emplace(key, Track{Core{}, file_gain, 1., {gain}, gain, gain, num, den})
                               .first->second;
             track.core.format = f;
@@ -1002,7 +1007,8 @@ Result<Renderer> Renderer::open_impl(const Song& song, const Registry& registry,
                 for (const auto& v : track.monitor->info()) {
                     track.voices.push_back({v.voice_id,v.kind,v.group,v.capabilities,v.name});
                     track.peak_list.push_back({sizeof(vgm_peak_info_v1),v.voice_id,
-                                               VGM_PEAK_DIRECT,1,{VGM_OUTPUT_MONO},v.name});
+                                               track.monitor->peak_path(),(1u << f.channels)-1,
+                                               {roles[0],f.channels == 2 ? roles[1] : 0u},v.name});
                 }
             }
             r.state->info.push_back({key, req.variant, {}, {}, {}, {}, Selection::automatic, false,
@@ -1099,7 +1105,8 @@ Result<Renderer> Renderer::open_impl(const Song& song, const Registry& registry,
                 request.required_caps &= ~VGM_CAP_STEREO_MASK;
                 selection = registry.create(request, o.choices, config);
                 pan = 0;
-                r.state->warnings.push_back({ErrorCode::unsupported, "ignored unsupported S98 PSG PAN", {}, key});
+                if (!std::holds_alternative<Diagnostic>(selection))
+                    r.state->warnings.push_back({ErrorCode::unsupported, "ignored unsupported S98 PSG PAN", {}, key});
             }
         }
         if (auto* d = std::get_if<Diagnostic>(&selection)) {
@@ -1442,12 +1449,15 @@ vgm_status Renderer::voice_peak(ChipKey key, uint32_t id, vgm_voice_peak_v1& out
     p.struct_size = sizeof(p);
     if (t.monitor) {
         p.end = t.expected;
-        p.begin = t.measuring ? t.peak_begin : p.end;
+        if (t.measuring && t.monitor->skipped_first())
+            p.flags = VGM_PEAK_SKIPPED_FIRST;
+        p.begin = t.measuring ? t.peak_begin + p.flags : p.end;
         p.state = !t.measuring ? VGM_PEAK_DISABLED :
                   p.begin == p.end ? VGM_PEAK_EMPTY : VGM_PEAK_VALID;
         if (p.state == VGM_PEAK_VALID) {
-            p.valid_mask = 1;
-            p.peak[0] = t.monitor->peak(id);
+            p.valid_mask = info->bus_mask;
+            for (unsigned bus = 0; bus < t.core.format.channels; ++bus)
+                p.peak[bus] = t.monitor->peak(id,bus);
         }
     } else
         rc = t.peak_api->read(t.core.instance.get(), id, &p);
@@ -1476,8 +1486,11 @@ vgm_status Renderer::pcm_state(ChipKey key, uint32_t id, vgm_pcm_voice_state_v1&
     if (it == state->tracks.end())
         return VGM_INVALID_ARGUMENT;
     auto& t = it->second;
-    if (state->synchronous == key)
-        return VGM_UNSUPPORTED;
+    if (state->synchronous == key) {
+        if (!t.monitor)
+            return VGM_UNSUPPORTED;
+        return t.monitor->pcm_state(id, out);
+    }
     if (!t.pcm_api) {
         const void* table{};
         auto rc = t.core.query_extension(VGM_EXT_PCM_VOICE, 1, 0, &table);
@@ -1515,10 +1528,12 @@ vgm_status Renderer::pcm_state(ChipKey key, uint32_t id, vgm_pcm_voice_state_v1&
 vgm_status Renderer::copy_samples(ChipKey key, uint32_t id, uint64_t offset, uint64_t count, int16_t* out) {
     auto it = state->tracks.find(key);
     if (!out || !count || count > PTRDIFF_MAX / sizeof(*out) || offset > UINT64_MAX - count ||
-        it == state->tracks.end() || !it->second.pcm_api ||
+        it == state->tracks.end() || (!it->second.pcm_api && !it->second.monitor) ||
         std::ranges::find(it->second.voices, id, &VoiceInfo::id) == it->second.voices.end())
         return VGM_INVALID_ARGUMENT;
     auto& t = it->second;
+    if (t.monitor)
+        return t.monitor->copy_samples(id, offset, {out, size_t(count)});
     return t.pcm_api->copy(t.core.instance.get(), id, offset, count, out);
 }
 Status Renderer::set_voice_mute(ChipKey key, uint32_t id, bool value) {

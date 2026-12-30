@@ -238,7 +238,7 @@ void NsfMachine::Monitor::mute(uint32_t id, bool value) {
     mask = value ? mask | bit : mask & ~bit;
 }
 
-float NsfMachine::Monitor::peak(uint32_t id) const {
+float NsfMachine::Monitor::peak(uint32_t id, unsigned) const {
     return maximum[id];
 }
 

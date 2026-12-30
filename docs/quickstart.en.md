@@ -2,7 +2,7 @@
 
 [日本語](quickstart.md)
 
-Follow the [build instructions](../README.en.md) to install into `runtime`. Work from its parent directory. This example generates a one-second SN76489 tune. Turn down your device volume before starting.
+Extract the [prebuilt package](https://github.com/ACoward-Kakuyomu/libvgmplay/releases) for your OS and CPU, or follow the [build instructions](../README.en.md) to install from source. Work from the parent directory of `runtime`. Building the example requires CMake 3.24 or later, a C++20 compiler, and Ninja or Visual Studio. The example generates one second of SN76489 audio, so you do not need a music file. Turn down your device volume before starting.
 
 ## 1. Check the installation
 

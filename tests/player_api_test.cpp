@@ -231,10 +231,33 @@ TEST(PlayerApi, PsfSingleSongTagsAndPlaylist) {
     EXPECT_EQ(mini.position().total_frames,p.position().total_frames);
     EXPECT_EQ(p.position().total_frames,5716800u);
     EXPECT_EQ(p.track(0).key.chip,VGM_PLAYER_SPU);
+    EXPECT_EQ(mini.voice_count({VGM_PLAYER_SPU,0}),24u);
+    EXPECT_EQ(mini.peak_count({VGM_PLAYER_SPU,0}),24u);
 #else
     EXPECT_THROW(p.open_program(p.options()),PlayerError);
 #endif
 }
+
+#if defined(TEST_PSF1) || defined(TEST_SPC)
+static void check_stereo_voices(Player& p, vgm_player_key key, unsigned count) {
+    ASSERT_EQ(p.voice_count(key),count);
+    ASSERT_EQ(p.peak_count(key),count);
+    for (unsigned i=0;i<count;++i) {
+        EXPECT_EQ(p.voice(key,i).id,i);
+        auto info=p.peak_info(key,i);
+        EXPECT_EQ(info.voice_id,i);
+        EXPECT_EQ(info.bus_mask,3u);
+        EXPECT_EQ(info.path,VGM_PEAK_DRY_ONLY);
+        EXPECT_EQ(info.channel_roles[0],VGM_OUTPUT_LEFT);
+        EXPECT_EQ(info.channel_roles[1],VGM_OUTPUT_RIGHT);
+        EXPECT_EQ(p.voice_peak(key,i).state,VGM_PEAK_DISABLED);
+        EXPECT_FALSE(p.voice_state(key,i).valid_fields & VGM_VOICE_FREQUENCY);
+    }
+    EXPECT_THROW(p.voice_state(key,count),PlayerError);
+    EXPECT_THROW(p.voice_peak(key,count),PlayerError);
+    EXPECT_THROW(p.voice_control(key,count,VGM_PLAYER_MUTE,true),PlayerError);
+}
+#endif
 
 #ifdef TEST_PSF1
 // Synthetic EXE: upload looping ADPCM (0700, seven 4444 words) to 0x2000,
@@ -263,6 +286,10 @@ TEST(PlayerApi, PsfRatesSeekAndControls) {
         o.rate=rate;
         p.open_program(o);
         EXPECT_EQ(p.track(0).rate_num,44100u);
+        check_stereo_voices(p,key,24);
+        EXPECT_FALSE(p.pcm_state(key,1).state.valid_fields);
+        EXPECT_THROW(p.pcm_state(key,24),PlayerError);
+        EXPECT_THROW(p.observe_pcm([](void*,const vgm_player_pcm_state*,vgm_player_pcm_read){}),PlayerError);
         EXPECT_EQ(p.track(0).channels,2u);
         unsigned count=rate*60/1000;
         std::vector<float> all(count*2),tap(count*2);
@@ -271,6 +298,34 @@ TEST(PlayerApi, PsfRatesSeekAndControls) {
         EXPECT_EQ(all,tap);
         EXPECT_NEAR(all[1000],0.498,0.002);
         EXPECT_NEAR(all[1001],0.249,0.002);
+        const auto looped=p.pcm_state(key,1);
+        EXPECT_EQ(looped.state.format,7u);
+        EXPECT_EQ(looped.state.speed,44100.);
+        EXPECT_FALSE(looped.state.valid_fields & VGM_PCM_RANGE);
+        EXPECT_THROW(p.identify(looped),PlayerError);
+        const auto v=p.voice_state(key,1);
+        EXPECT_EQ(v.kind,VGM_VOICE_PCM);
+        EXPECT_EQ(v.pan_mask,3u);
+        EXPECT_TRUE(v.valid_fields & VGM_VOICE_LEVEL);
+        EXPECT_EQ(v.active,1u);
+        EXPECT_EQ(v.key_on,1u);
+        p.enable_peaks(key,true);
+        p.seek(0);
+        EXPECT_EQ(p.voice_peak(key,1).state,VGM_PEAK_EMPTY);
+        ASSERT_EQ(p.pull(tap),count);
+        EXPECT_EQ(tap,all);
+        const auto peak=p.voice_peak(key,1);
+        EXPECT_EQ(peak.valid_mask,3u);
+        EXPECT_GT(peak.peak[0],0.f);
+        EXPECT_NEAR(peak.peak[0],peak.peak[1]*2,0.001);
+        EXPECT_EQ(p.voice_peak(key,1).peak[0],peak.peak[0]);
+        p.voice_control(key,23,VGM_PLAYER_SOLO,true);
+        p.seek(0);
+        ASSERT_EQ(p.pull(tap),count);
+        EXPECT_TRUE(std::ranges::all_of(tap,[](float x){return x==0;}));
+        EXPECT_EQ(p.voice_peak(key,1).peak[0],0.f);
+        EXPECT_EQ(p.voice_state(key,1).active,1u);
+        p.voice_control(key,23,VGM_PLAYER_SOLO,false);
         for(unsigned n:{2047u,2048u,2049u}){
             p.seek(257);
             std::vector<float> chunk(n*2);
@@ -355,7 +410,47 @@ TEST(PlayerApi, SpcSingleSongTagsAndPlaylist) {
 }
 
 #ifdef TEST_SPC
+static void spc_sample_copy() {
+    Bytes data(0x10200);
+    constexpr std::string_view magic="SNES-SPC700 Sound File Data v0.30\x1a\x1a\x1b\x1e";
+    std::ranges::copy(magic,data.begin());
+    data[0x26]=8;
+    data[0x900]=0x2f; data[0x901]=0xfe;
+    auto* r=data.data()+0x10100;
+    r[0x4c]=1; r[0x5d]=2; r[0x6c]=32;
+    r[3]=16; r[7]=64;
+    data[0x301]=3;
+    data[0x400]=0x80;
+    data[0x409]=0x81;
+    std::fill_n(data.begin()+0x401,8,0x12);
+    std::fill_n(data.begin()+0x40a,8,0xfe);
+    Player p;
+    constexpr vgm_player_key key{VGM_PLAYER_S_DSP,0};
+    p.probe(data);
+    p.open_program(p.options());
+    std::array<float,512> out{};
+    ASSERT_EQ(p.pull(out),256u);
+    const auto t=p.pcm_state(key,0);
+    EXPECT_EQ(t.state.format,6u);
+    EXPECT_EQ(t.state.speed,32000.);
+    ASSERT_EQ(t.state.length,32u);
+    std::array<int16_t,32> samples{};
+    p.copy_samples(t,0,std::span(samples).first(17));
+    p.copy_samples(t,17,std::span(samples).subspan(17));
+    for (unsigned i=0;i<32;++i)
+        EXPECT_EQ(samples[i], (i<16 ? 1 : -1)*(i%2 ? 512 : 256));
+    EXPECT_THROW(p.copy_samples(t,1,samples),PlayerError);
+    const auto k=p.identify(t);
+    const auto d=p.define_reference(k,t.state,440.,32000.);
+    EXPECT_FALSE(p.analyze_pcm(t.state,samples).has_pitch);
+    p.seek(0);
+    EXPECT_THROW(p.identify(t),PlayerError);
+    ASSERT_EQ(p.pull(out),256u);
+    const auto again=p.pcm_state(key,0);
+    EXPECT_DOUBLE_EQ(p.resolve_pcm(p.identify(again),again.state,d).frequency_hz,440.);
+}
 TEST(PlayerApi, SpcRatesSeekAndControls) {
+    spc_sample_copy();
     Bytes data(0x10200);
     constexpr std::string_view magic="SNES-SPC700 Sound File Data v0.30\x1a\x1a\x1b\x1e";
     std::ranges::copy(magic,data.begin());
@@ -388,6 +483,9 @@ TEST(PlayerApi, SpcRatesSeekAndControls) {
         const auto track=p.track(0);
         EXPECT_EQ(track.key.chip,key.chip);
         EXPECT_EQ(track.rate_num,32000u);
+        check_stereo_voices(p,key,8);
+        EXPECT_THROW(p.pcm_state(key,8),PlayerError);
+        EXPECT_THROW(p.observe_pcm([](void*,const vgm_player_pcm_state*,vgm_player_pcm_read){}),PlayerError);
         EXPECT_EQ(track.channels,2u);
         EXPECT_EQ(track.gain,0.5);
         std::vector<float> all(rate*2), tap(rate*2);
@@ -398,6 +496,32 @@ TEST(PlayerApi, SpcRatesSeekAndControls) {
         bool stereo=false;
         for (size_t i=0;i<all.size();i+=2) stereo |= all[i]!=all[i+1];
         EXPECT_TRUE(stereo);
+        auto state=p.voice_state(key,0);
+        EXPECT_EQ(state.kind,VGM_VOICE_NOISE);
+        EXPECT_FALSE(p.pcm_state(key,0).state.valid_fields);
+        EXPECT_EQ(state.level,64u);
+        EXPECT_EQ(state.active,1u);
+        EXPECT_EQ(state.key_on,1u);
+        p.enable_peaks(key,true);
+        p.seek(0);
+        EXPECT_EQ(p.voice_peak(key,0).state,VGM_PEAK_EMPTY);
+        ASSERT_EQ(p.pull(tap),rate);
+        EXPECT_EQ(tap,all);
+        auto peak=p.voice_peak(key,0);
+        EXPECT_EQ(peak.valid_mask,3u);
+        EXPECT_EQ(peak.end,32000u);
+        EXPECT_GT(peak.peak[0],0.f);
+        EXPECT_GT(peak.peak[1],0.f);
+        EXPECT_EQ(p.voice_peak(key,1).peak[1],0.f);
+        p.clear_peaks(key);
+        EXPECT_EQ(p.voice_peak(key,0).state,VGM_PEAK_EMPTY);
+        p.voice_control(key,0,VGM_PLAYER_MUTE,true);
+        p.seek(0);
+        ASSERT_EQ(p.pull(tap),rate);
+        EXPECT_TRUE(std::ranges::all_of(tap,[](float x){return x==0;}));
+        EXPECT_EQ(p.voice_peak(key,0).peak[1],0.f);
+        EXPECT_EQ(p.voice_state(key,0).active,1u);
+        p.voice_control(key,0,VGM_PLAYER_MUTE,false);
         for (unsigned n : {1023u,1024u,1025u}) {
             std::vector<float> block(2*n);
             p.seek(1234);
@@ -1409,6 +1533,9 @@ TEST(PlayerApi, PcmIdentity) {
     EXPECT_EQ(VGM_INVALID_ARGUMENT, pcm->identify_copy(format, nullptr, 5, &key));
     EXPECT_EQ(VGM_INVALID_ARGUMENT, pcm->identify_copy(format, data, 0, &key));
     EXPECT_EQ(VGM_INVALID_ARGUMENT, pcm->identify_copy(0, data, 5, &key));
+    EXPECT_EQ(VGM_INVALID_ARGUMENT, pcm->identify_copy(VGM_PCM_RF_SIGN_MAGNITUDE, data, 5, &key));
+    for (unsigned f : {1u,2u,3u,4u,6u,7u})
+        EXPECT_EQ(VGM_OK, pcm->identify_copy(f, data, 5, &key));
     EXPECT_EQ(VGM_INVALID_ARGUMENT, pcm->identify_copy(format, data, 5, nullptr));
     EXPECT_EQ(VGM_OVERFLOW, pcm->identify_copy(format, data, UINT64_MAX, &key));
     ASSERT_EQ(VGM_OK, pcm->identify_copy(format, data, 5, &key));

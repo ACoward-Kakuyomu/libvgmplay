@@ -26,7 +26,7 @@ bool RateCounter::due(unsigned rate) const {
 int16_t brr_sample(uint8_t header, unsigned nibble, int16_t last, int16_t previous) {
     const int shift=header>>4;
     const int signed_value=int(nibble^8)-8;
-    int v=shift<=12 ? (signed_value*(1<<shift))>>1 : (signed_value<0 ? -4096 : 0);
+    int v=shift<=12 ? (signed_value*(1<<shift))>>1 : (signed_value<0 ? -2048 : 0);
     const int a=last>>1, b=previous>>1;
     switch ((header>>2)&3) {
     case 1: v+=a+(-a>>4); break;
@@ -74,6 +74,7 @@ void Dsp::Voice::envelope(const RateCounter& clock, uint8_t a, uint8_t b, uint8_
 
 int Dsp::voice(SpcState& s, unsigned index, int previous) {
     auto& v=voices[index];
+    auto& source=sources[index];
     auto& r=s.dsp;
     const unsigned base=index*16, mask=1u<<index;
     // No BRR pointer exists for voices not keyed on since restoration.
@@ -81,6 +82,7 @@ int Dsp::voice(SpcState& s, unsigned index, int previous) {
         if (even && (pending&mask)) {
             v.started=true;
             v.delay=5;
+            source.pending=true;
             v.mode=Mode::attack;
         }
         r[base+8]=r[base+9]=0;
@@ -95,6 +97,10 @@ int Dsp::voice(SpcState& s, unsigned index, int previous) {
             v.block=word(s,entry);
             v.offset=1;
             v.cursor=0;
+            source.range.begin(v.block,s.writes.generation);
+            source.pending=false;
+            source.last=v.history[11];
+            source.previous=v.history[10];
             header=0;
             r[0x7c]&=uint8_t(~mask);
         }
@@ -116,6 +122,7 @@ int Dsp::voice(SpcState& s, unsigned index, int previous) {
         if (r[0x5c]&mask) v.mode=Mode::release;
         if (pending&mask) {
             v.delay=5;
+            source.pending=true;
             v.mode=Mode::attack;
         }
     }
@@ -143,14 +150,15 @@ int Dsp::voice(SpcState& s, unsigned index, int previous) {
     return out;
 }
 
-std::array<int16_t,2> Dsp::sample(SpcState& s) {
+std::array<int16_t,2> Dsp::sample(SpcState& s, uint32_t muted, Dry* contributions) {
     const auto& r=s.dsp;
     std::array<int,2> main{}, send{};
     int previous=0;
     for (unsigned i=0;i<8;++i) {
         previous=voice(s,i,previous);
         for (unsigned side=0;side<2;++side) {
-            const int level=(previous*int8_t(r[i*16+side]))>>7;
+            const int level=(muted & (1u<<i)) ? 0 : (previous*int8_t(r[i*16+side]))>>7;
+            if (contributions) (*contributions)[i][side]=level;
             main[side]=saturate(main[side]+level);
             if (r[0x4d]&(1u<<i)) send[side]=saturate(send[side]+level);
         }
@@ -172,8 +180,8 @@ std::array<int16_t,2> Dsp::sample(SpcState& s) {
         if (!(r[0x6c]&32)) {
             const int feedback=int16_t((sum*int8_t(r[0x0d]))>>7);
             const int value=saturate(send[side]+feedback)&~1;
-            s.ram[uint16_t(address)]=uint8_t(value);
-            s.ram[uint16_t(address+1)]=uint8_t(value>>8);
+            s.store(uint16_t(address),uint8_t(value));
+            s.store(uint16_t(address+1),uint8_t(value>>8));
         }
     }
     fir_index=(fir_index+1)%8;

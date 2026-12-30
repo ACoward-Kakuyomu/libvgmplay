@@ -122,7 +122,7 @@ unsigned Cpu::complete(uint8_t input) {
         break;
     case indirect_low:
         low = input;
-        ++addr;
+        addr = op == 0x6c || op == 0x7c ? uint16_t(addr + 1) : uint16_t(0x2000 | uint8_t(addr + 1));
         phase = indirect_high;
         break;
     case indirect_high:

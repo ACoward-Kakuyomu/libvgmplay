@@ -6,11 +6,11 @@
 
 namespace vgm {
 namespace {
-void read_info(ByteReader r, size_t end, KssImage& k) try {
+void read_info(ByteReader r, size_t end, KssImage& k, size_t budget) try {
     auto offset = r.u32(16);
     if (!offset || offset == r.data.size() - k.body) {
         if (end != r.data.size())
-            fail(end, "ignoring trailing KSS data");
+            k.warnings.push_back({ErrorCode::invalid_input, "ignoring trailing KSS data", FilePosition{end,0,0}, {}});
         return;
     }
     if (offset < end - k.body || offset > r.data.size() - k.body)
@@ -46,6 +46,9 @@ void read_info(ByteReader r, size_t end, KssImage& k) try {
             text.remove_prefix(3);
         if (!decode_text(text,utf8,song.title) || song.title.size() > 4096)
             fail(at, "invalid or oversized KSSX title");
+        if (song.title.size() > budget - k.title_bytes)
+            fail(at, "KSSX title limit", ErrorCode::overflow);
+        k.title_bytes += song.title.size();
         at += n+1;
     }
     if (start != end || at != r.data.size())
@@ -53,6 +56,7 @@ void read_info(ByteReader r, size_t end, KssImage& k) try {
                               FilePosition{start != end ? end : at,0,0}, {}});
 } catch (Diagnostic& d) {
     k.songs.clear();
+    k.title_bytes = 0;
     d.message = "ignored KSSX INFO: " + d.message;
     k.warnings.push_back(std::move(d));
 }
@@ -116,7 +120,8 @@ Result<KssImage> probe_kss(std::span<const uint8_t> bytes, Mode mode, const Limi
     KssImage k{std::get<ProgramImage>(std::move(image)), load, length, init, play, first, banks,
                small, bool(flags & 4), bool(flags & 1), flags & 64 ? 50u : 60u, std::move(gains), body, {}};
     if (extra) {
-        read_info(r,end,k);
+        // ProgramImage::probe has already reserved the guest RAM and the input.
+        read_info(r,end,k,std::min(limits.gd3, limits.memory - spec.ram - bytes.size()));
     } else if (bytes.size() != end) {
         bool short_file = bytes.size() < end;
         k.warnings.push_back({ErrorCode::invalid_input,

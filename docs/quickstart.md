@@ -2,7 +2,7 @@
 
 [English](quickstart.en.md)
 
-[ビルド手順](../README.md) で runtime にインストールし、その親で実行する。合成した1秒の SN76489 を使う。最初は機器の音量を下げておく。
+OS・CPU に合う[ビルド済みパッケージ](https://github.com/ACoward-Kakuyomu/libvgmplay/releases)を展開するか、[ビルド手順](../README.md)に従ってソースからインストールします。以下は `runtime` の親ディレクトリで実行します。サンプルのビルドには CMake 3.24 以上、C++20 コンパイラ、Ninja または Visual Studio が必要です。1秒の SN76489 の音を合成するため、曲の準備は不要です。最初は機器の音量を下げてください。
 
 ## 1　配置を確認する
 

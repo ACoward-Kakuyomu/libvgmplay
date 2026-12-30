@@ -16,3 +16,9 @@ The `files` arrays in the [component manifest](../third_party/manifest.toml) lis
 - `cmake/Nes.cmake` processes pinned NES inputs and adds change notices. The ace88 converter uses a different CLI display name. Check each package for OS and configuration details.
 
 For MSVC distribution checks, `-DVGM_DISTRIBUTION=ON` enables experimental deterministic build options and path mapping in Release mode. It defaults to OFF. Inspect paths in the results before distributing them.
+
+## Reusing release artifacts
+
+Pushes to main and manual CI runs retain five files for 14 days. These are the source ZIP, Windows ZIP, Linux and macOS tar.gz archives, and SHA256SUMS from one commit. Pushing a tag that matches the product version creates a GitHub Release using verified artifacts from that commit. Missing run history or expired artifacts trigger a rebuild.
+
+Missing or duplicate artifacts within the retention period and mixed run attempts block publication. Rerun all jobs on the same commit to obtain a complete set. Existing releases are never overwritten.

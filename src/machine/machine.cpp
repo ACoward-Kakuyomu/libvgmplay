@@ -17,6 +17,7 @@ std::optional<Time> cycle_time(uint64_t cycle, uint32_t hz_num, uint32_t hz_den)
 
 Status Machine::restart() {
     pc.reset();
+    pending_warning.reset();
     initializing_ = config_.require_return;
     used_ = {};
     due_ = 0;

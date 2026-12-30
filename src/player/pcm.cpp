@@ -6,10 +6,24 @@
 #include <new>
 #include <span>
 
+bool identifiable_pcm_format(uint32_t format) noexcept {
+    switch (format) {
+    case VGM_PCM_SIGNED_8:
+    case VGM_PCM_C140_COMPRESSED:
+    case VGM_PCM_ASIC219_MULAW:
+    case VGM_PCM_MULTIPCM_12:
+    case VGM_PLAYER_PCM_SPC_BRR:
+    case VGM_PLAYER_PCM_PSX_ADPCM:
+        return true;
+    default:
+        return false;
+    }
+}
+
 vgm_status VGM_CALL identify_copy(uint32_t format, const int16_t* samples, uint64_t count,
                                   vgm_player_sample_key* out) noexcept {
     if (!out || out->struct_size < sizeof(*out) || !samples || !count ||
-        format < VGM_PCM_SIGNED_8 || format > VGM_PCM_MULTIPCM_12)
+        !identifiable_pcm_format(format))
         return VGM_INVALID_ARGUMENT;
     if (count > PTRDIFF_MAX / sizeof(int16_t))
         return VGM_OVERFLOW;
