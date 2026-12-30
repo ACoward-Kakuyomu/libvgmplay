@@ -653,7 +653,7 @@ int main(int argc, char** argv) try {
             rows.emplace(Playlist::parse(data, encoding));
             if (info) {
                 if (!resources.empty())
-                    return error(1, "--resource requires a program file, not a playlist listing");
+                    return error(2, "--resource requires a program file, not a playlist listing");
                 show_playlist(*rows, json);
                 return 0;
             }
@@ -697,7 +697,10 @@ int main(int argc, char** argv) try {
         if (program && fade) {
             if (options.fade_seconds < 0)
                 return error(2, "negative fade");
-            if (!milliseconds(*fade, selection.fade_ms))
+            auto seconds = std::string_view(*fade);
+            if (options.fade_seconds == 0 && seconds.starts_with('-'))
+                seconds.remove_prefix(1);
+            if (!milliseconds(seconds, selection.fade_ms))
                 return usage();
             selection.fields |= VGM_PROGRAM_FADE;
             options.fade_seconds = 0;

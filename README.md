@@ -45,7 +45,7 @@ find_package(libvgmplay CONFIG REQUIRED)
 target_link_libraries(my_player PRIVATE libvgmplay::shared)
 ```
 
-`my_player` はアプリのターゲット名に置き換えます。静的リンクには `libvgmplay::static` と C++ リンカーを使います。候補版は版番号を指定した検索では選べません。`runtime/VERSION.txt` が `1.2.0-rc.2` であることを確認してください。
+`my_player` はアプリのターゲット名に置き換えます。静的リンクには `libvgmplay::static` と C++ リンカーを使います。`runtime/VERSION.txt` が `1.2.0` であることを確認してください。
 
 ### CLI で試す
 
@@ -116,7 +116,7 @@ macOS で同じ下限を指定して再ビルドするには、初回の CMake �
 
 全件を照合する場合は、同じ版の4アーカイブと `SHA256SUMS` を同じディレクトリに置きます。Linux では `sha256sum -c SHA256SUMS`、macOS では `shasum -a 256 -c SHA256SUMS` で照合します。Windows では `Get-FileHash -Algorithm SHA256 <ファイル名>` の結果を対応する行と比較します。
 
-1.2.0-rc.2 は配布用のコード署名・公証を行っていません。OS が警告を表示したり実行を制限したりすることがあります。同じ配布先のチェックサムだけでは配布者の本人性は確認できません。
+1.2.0 は配布用のコード署名・公証を行っていません。OS が警告を表示したり実行を制限したりすることがあります。同じ配布先のチェックサムだけでは配布者の本人性は確認できません。
 
 ## ライセンス
 

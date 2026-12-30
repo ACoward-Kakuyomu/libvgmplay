@@ -70,7 +70,7 @@ After open succeeds, count one left/right sample pair as one frame for positions
 |---|---|---|
 | `position(p, &pos)` | `vgm_player_position` | Generated position. Track device consumption separately. |
 | `pull(p, stereo, capacity_frames, &frames, taps, tap_count)` | `pull(span<float>, span<const vgm_player_tap> = {}) → size_t` | Positive capacity. Provide twice that many interleaved floats. C++ counts floats in the span. Frames returned never exceed capacity. Success with zero frames means end. NULL taps allowed with zero tap_count. |
-| `seek(p, frame)` | `void` | Synchronously replay from the start without cancellation. Up to the end and at most INT64_MAX. Out-of-range requests preserve position. Controls persist. |
+| `seek(p, frame)` | `void` | Synchronously replay from the start without cancellation. Up to the end and at most INT64_MAX. KSS, HES, NSF, SPC and PSF1 also limit the target to 600 seconds from the start. Replay can be slow, especially for PSF1. Avoid seeking on the audio callback or UI thread. Out-of-range requests preserve position. Controls persist. |
 | `seek_seconds(p, seconds)` | `void` | Seek to floor(seconds × rate). Seconds must be finite and nonnegative. |
 | `track(p, index, &track)` | `vgm_player_track` | index < position.track_count. Only selected tracks appear. |
 | `control(p, key, field, value)` | `void` | Finite nonnegative VGM_PLAYER_GAIN, or 0/1 for VGM_PLAYER_MUTE and VGM_PLAYER_SOLO. Unknown tracks fail. Multiple solos allowed. Mute wins. |

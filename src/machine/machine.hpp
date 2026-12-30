@@ -47,6 +47,7 @@ protected:
 
 class Machine {
 public:
+    static constexpr uint64_t max_seek_seconds = 600;
     virtual ~Machine() = default;
     virtual SynchronousVoices* monitor() { return nullptr; }
     // Returns the next write before end, or an empty step at end.
@@ -66,7 +67,10 @@ public:
 
 protected:
     Machine(uint32_t num, uint32_t den, ExecutionConfig config = {})
-        : num_(num), den_(den), config_(config), initializing_(config.require_return) {}
+        : num_(num), den_(den), config_(config), initializing_(config.require_return),
+          // Allow one extra second for render windows and SRC lookahead.
+          seek_limit_(den ? std::max<uint64_t>(500000000, ((max_seek_seconds + 1) * num + den - 1) / den)
+                          : 0) {}
     // Set by the machine before executing the action, independent of file offset.
     std::optional<uint32_t> pc;
     Status pending_warning;
@@ -80,10 +84,11 @@ private:
     bool initializing_;
 
 protected:
+    uint64_t seek_limit_;
     virtual Result<Step> advance(uint64_t end, unsigned tenths, bool replay);
     struct Counters {
-        uint64_t tick{};
-        uint32_t init{}, second{}, io{}, seek{};
+        uint64_t tick{}, seek{};
+        uint32_t init{}, second{}, io{};
 
         void begin_tick(uint64_t now) {
             if (tick != now) {
@@ -93,12 +98,13 @@ protected:
                 io = 0;
             }
         }
-        const char* charge(uint32_t instructions, uint64_t operations, bool replay, size_t max_io) {
+        const char* charge(uint32_t instructions, uint64_t operations, bool replay, size_t max_io,
+                           uint64_t seek_limit) {
             if (instructions > 50000000 - second)
                 return "instructions per second limit";
             second += instructions;
             if (replay) {
-                if (instructions > 500000000 - seek)
+                if (instructions > seek_limit - seek)
                     return "seek instruction limit";
                 seek += instructions;
             }

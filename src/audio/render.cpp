@@ -772,7 +772,7 @@ Status Renderer::seek(uint64_t frame) {
     auto& s = *state;
     if (frame > s.frames || frame > INT64_MAX)
         return Diagnostic{ErrorCode::invalid_input, "seek past end", {}, {}};
-    if (s.machine && frame > 600ull * s.rate)
+    if (s.machine && frame > Machine::max_seek_seconds * s.rate)
         return Diagnostic{ErrorCode::overflow, "program seek time limit", {}, {}};
     ++s.generation;
     if (s.observer)

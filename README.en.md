@@ -45,7 +45,7 @@ find_package(libvgmplay CONFIG REQUIRED)
 target_link_libraries(my_player PRIVATE libvgmplay::shared)
 ```
 
-Replace `my_player` with your target name. For static linking, use `libvgmplay::static` and a C++ linker. Versioned searches exclude release candidates. Check that `runtime/VERSION.txt` reads `1.2.0-rc.2`.
+Replace `my_player` with your target name. For static linking, use `libvgmplay::static` and a C++ linker. Check that `runtime/VERSION.txt` reads `1.2.0`.
 
 ### Try the CLI
 
@@ -116,7 +116,7 @@ To target the same minimum version when rebuilding on macOS, add `-DCMAKE_OSX_DE
 
 To verify the full set, place all four archives and `SHA256SUMS` from the same release in one directory. Use `sha256sum -c SHA256SUMS` on Linux or `shasum -a 256 -c SHA256SUMS` on macOS. On Windows, compare `Get-FileHash -Algorithm SHA256 <filename>` with the corresponding entry.
 
-Version 1.2.0-rc.2 has no distribution signature or notarization. Your OS may warn you or restrict execution. Checksums from the same source cannot establish the publisher’s identity.
+Version 1.2.0 has no distribution signature or notarization. Your OS may warn you or restrict execution. Checksums from the same source cannot establish the publisher’s identity.
 
 ## License
 

@@ -19,6 +19,9 @@ struct SampleRange {
 
     void begin(unsigned addr, uint64_t current) {
         ++trigger;
+        capture(addr,current);
+    }
+    void capture(unsigned addr, uint64_t current) {
         generation = current;
         address = addr;
         length = 0;

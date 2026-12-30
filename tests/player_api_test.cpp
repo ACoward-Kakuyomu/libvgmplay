@@ -103,6 +103,10 @@ TEST(PlayerApi, PlaylistDialectAndLimits) {
     EXPECT_EQ(api->parse_playlist({broken.data(),broken.size()},VGM_M3U8,&pl,&d),VGM_INVALID_ARGUMENT);
     EXPECT_EQ(d.line,2u);
     EXPECT_EQ(d.offset,6u);
+    for (std::string line : {"a.kss,1,,307445734561825860:16", "a.kss,1,,18446744073709552"}) {
+        Bytes big(line.begin(),line.end());
+        EXPECT_EQ(api->parse_playlist({big.data(),big.size()},VGM_M3U8,&pl,&d),VGM_OVERFLOW);
+    }
     EXPECT_EQ(pl,nullptr);
 }
 TEST(PlayerApi, SongCatalogAndNegotiation) {
@@ -299,7 +303,7 @@ TEST(PlayerApi, PsfRatesSeekAndControls) {
         EXPECT_NEAR(all[1000],0.498,0.002);
         EXPECT_NEAR(all[1001],0.249,0.002);
         const auto looped=p.pcm_state(key,1);
-        EXPECT_EQ(looped.state.format,7u);
+        EXPECT_EQ(looped.state.format,VGM_PLAYER_PCM_PSX_ADPCM);
         EXPECT_EQ(looped.state.speed,44100.);
         EXPECT_FALSE(looped.state.valid_fields & VGM_PCM_RANGE);
         EXPECT_THROW(p.identify(looped),PlayerError);
@@ -431,7 +435,7 @@ static void spc_sample_copy() {
     std::array<float,512> out{};
     ASSERT_EQ(p.pull(out),256u);
     const auto t=p.pcm_state(key,0);
-    EXPECT_EQ(t.state.format,6u);
+    EXPECT_EQ(t.state.format,VGM_PLAYER_PCM_SPC_BRR);
     EXPECT_EQ(t.state.speed,32000.);
     ASSERT_EQ(t.state.length,32u);
     std::array<int16_t,32> samples{};
@@ -1534,7 +1538,7 @@ TEST(PlayerApi, PcmIdentity) {
     EXPECT_EQ(VGM_INVALID_ARGUMENT, pcm->identify_copy(format, data, 0, &key));
     EXPECT_EQ(VGM_INVALID_ARGUMENT, pcm->identify_copy(0, data, 5, &key));
     EXPECT_EQ(VGM_INVALID_ARGUMENT, pcm->identify_copy(VGM_PCM_RF_SIGN_MAGNITUDE, data, 5, &key));
-    for (unsigned f : {1u,2u,3u,4u,6u,7u})
+    for (unsigned f : {1u,2u,3u,4u,VGM_PLAYER_PCM_SPC_BRR,VGM_PLAYER_PCM_PSX_ADPCM})
         EXPECT_EQ(VGM_OK, pcm->identify_copy(f, data, 5, &key));
     EXPECT_EQ(VGM_INVALID_ARGUMENT, pcm->identify_copy(format, data, 5, nullptr));
     EXPECT_EQ(VGM_OVERFLOW, pcm->identify_copy(format, data, UINT64_MAX, &key));

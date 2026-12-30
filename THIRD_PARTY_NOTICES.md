@@ -1149,6 +1149,7 @@ Adapted for shared RAM, snapshot startup and standalone 32 kHz output.
 The upstream interpolation table, state handler and resampler are excluded.
 Coefficients are independently generated from the Ryphecha/nocash formula
 with reference to Near's description (see gaussian.cpp).
+
 ~~~~text
 MIT License
 

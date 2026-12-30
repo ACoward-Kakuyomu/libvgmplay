@@ -102,6 +102,12 @@ static bool startup_loop(const Cpu& c, const Bus& bus) {
 }
 
 bool Cpu::issue(Bus& bus, Mode mode, Status& warning) {
+    auto warn = [&](const std::string& message) {
+        if (warning)
+            warning->message += "; " + message;
+        else
+            warning = Diagnostic{ErrorCode::unsupported, message, {}, {}};
+    };
     if (wait) {
         --wait;
         return false;
@@ -147,11 +153,16 @@ bool Cpu::issue(Bus& bus, Mode mode, Status& warning) {
         const bool dma4 = (bus.dicr & 0xff008000u) == 0x90000000u;
         const bool external = (sr & cause & 0x300) == 0;
         // After timer acknowledgement, re-evaluate DMA4 and any guest-acknowledged VBlank.
-        const bool timer_dma = sources == 0x48 || (sources == 0x49 && !requires_auto_ack);
+        const bool timer_dma = dma4 && (sources == 0x48 || (sources == 0x49 && !requires_auto_ack));
+        const bool timer_vblank = sources == 0x41 && !requires_auto_ack && timer_handler;
         const bool isolated_timer = sources == 0x40 && (timer_enabled || (timer_handler && !timer_manual_ack));
-        timer_requested = external && (isolated_timer ||
-                                       (timer_enabled && timer_dma && dma4 && interrupt_hook && !timer_manual_ack));
-        hook_irq_supported = external && (sources == 1 || sources == 0x40 || ((sources == 8 || sources == 9) && dma4));
+        const bool timer_first = timer_enabled && interrupt_hook && !timer_manual_ack && (timer_dma || timer_vblank);
+        timer_requested = external && (isolated_timer || timer_first);
+        // With both acknowledgements delegated to the guest, leave both requests pending for one hook.
+        const bool guest_pair = sources == 0x41 && timer_manual_ack && !timer_handler && !timer_enabled &&
+                                !vblank_auto_ack;
+        hook_irq_supported = external && (sources == 1 || sources == 0x40 || guest_pair ||
+                                          ((sources == 8 || sources == 9) && dma4));
         trap(0);
         return false;
     }
@@ -519,11 +530,14 @@ bool Cpu::issue(Bus& bus, Mode mode, Status& warning) {
             break;
         case FUNCT_JALR:
             if (!a && ins == 0x0040f809 && !previous && empty_dispatch(*this, bus)) {
-                const auto message = "PSF null indirect call at " + std::to_string(pc) +
-                                     " index 75 cycle " + std::to_string(bus.cycles);
-                if (mode == Mode::strict)
-                    throw Diagnostic{ErrorCode::unsupported, message, {}, {}};
-                warning = Diagnostic{ErrorCode::unsupported, message + " skipped", {}, {}};
+                if (mode == Mode::strict || !warned_null_call) {
+                    const auto message = "PSF null indirect call at " + std::to_string(pc) +
+                                         " index 75 cycle " + std::to_string(bus.cycles);
+                    if (mode == Mode::strict)
+                        throw Diagnostic{ErrorCode::unsupported, message, {}, {}};
+                    warn(message + " skipped");
+                    warned_null_call = true;
+                }
                 jump(pc + 8); // Keep the link and execute the delay slot once.
             } else {
                 jump(a);
@@ -729,8 +743,7 @@ bool Cpu::issue(Bus& bus, Mode mode, Status& warning) {
                 volume_stores != VolumeStores::done && !slot && !previous && next == pc + 4 &&
                 !(sr & 0x410000) && !interrupted && volume_readback(*this, bus)) {
                 if (volume_stores == VolumeStores::unused) {
-                    warning = Diagnostic{ErrorCode::unsupported,
-                                         "PSF ignored invalid master volume readback pointer 0x7f", {}, {}};
+                    warn("PSF ignored invalid master volume readback pointer 0x7f");
                     volume_caller = r[31];
                     volume_stores = VolumeStores::left;
                 } else {

@@ -2,7 +2,7 @@
 
 [English](distribution.en.md)
 
-対象は [Player 1.6](player-reference.md) を使うアプリ。配布物には独自 MIT 音色を同梱する。既知の外部旋律は含まれない。1.2.0-rc.2 には配布用の署名・公証がない。
+対象は [Player 1.6](player-reference.md) を使うアプリ。配布物には独自 MIT 音色を同梱する。既知の外部旋律は含まれない。1.2.0 には配布用の署名・公証がない。
 
 ## 実行用の配置
 

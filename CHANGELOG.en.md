@@ -4,6 +4,15 @@
 
 Changes appear newest first. See the [README](README.en.md) for installation and upgrades.
 
+## 1.2.0
+
+Highlights since 1.1.0. See the [Player API guide](docs/player-api.en.md) for format limitations and migration details.
+
+- **Playback and song selection** — Added S98, KSS, HES, NSF v1, SPC, PSF1 and MiniPSF playback and M3U/M3U8 playlists. NSF supports six expansion chips. PSF1 BIOS support is partial. Register MiniPSF dependencies explicitly.
+- **Voice controls** — Added per-voice monitoring and muting for NSF, SPC and PSF1, muting for PSG, SCC/SCC+ and HuC6280, and peak readings for NES APU and FDS in VGM. Shared effects may remain audible after muting.
+- **Compatibility** — Player ABI 1.6 supports earlier tables. Plugin ABI remains at 1.0. Use the bundled library with the new C++ headers. The CLI accepts custom 120-byte tables via `--opll-melody` and `--vrc7-melody`. It rejects known wrong-chip tables but cannot detect general corruption. The API retains fixed CRC checks in reference mode.
+- **Fixes since the second candidate** — Fixed simultaneous VBlank and timer 2 interrupts in PSF1 (including guest acknowledgement of both sources), stale sample information on SPC retriggers, playlist range checks and diagnostics. The seek instruction budget now accounts for CPU clock speed. Seeking in CPU-driven formats still replays from the start to targets up to 600 seconds and can take time.
+
 ## 1.2.0-rc.2
 
 Changes since the first candidate. Player ABI 1.6 and Plugin ABI 1.0 are unchanged.

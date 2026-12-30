@@ -70,7 +70,7 @@ C 欄では表を指す api-> を省略した。p はハンドル、& は呼出�
 |---|---|---|
 | position(p, &pos) | vgm_player_position | 生成位置を取得。デバイスが消費した位置はアプリで管理 |
 | pull(p, stereo, capacity_frames, &frames, taps, tap_count) | pull(span<float>, span<const vgm_player_tap> = {}) → size_t | 正の容量、左右交互で容量の2倍の float を用意。C++ の span は float 数。実フレーム数は容量以下で、成功かつ0で終了。tap_count が0なら taps は NULL 可 |
-| seek(p, frame) | void | 同期的に先頭から再生成。途中キャンセル不可。終端まで、上限 INT64_MAX。範囲外は位置維持。制御値は保持される |
+| seek(p, frame) | void | 同期的に先頭から再生成。途中キャンセル不可。終端まで、上限 INT64_MAX。KSS・HES・NSF・SPC・PSF1 は先頭から600秒まで。特に PSF1 は再生成に時間がかかるため、音声コールバックや UI スレッドからの呼出しは避ける。範囲外は位置維持。制御値は保持される |
 | seek_seconds(p, seconds) | void | 有限・非負の秒数 × rate の小数部を切り捨てて seek |
 | track(p, index, &track) | vgm_player_track | index は position.track_count 未満。採用したトラックだけを列挙 |
 | control(p, key, field, value) | void | VGM_PLAYER_GAIN は有限・非負、VGM_PLAYER_MUTE と VGM_PLAYER_SOLO は0か1。未知のトラックは失敗。複数ソロ可、ミュート優先 |
@@ -83,7 +83,7 @@ C 欄では表を指す api-> を省略した。p はハンドル、& は呼出�
 
 ## 構造体とコールバック
 
-- vgm_player_key の chip は VGM_CHIP_*、instance は0または1。choose のみ VGM_PLAYER_ALL_INSTANCES を許す。 SPC は VGM_PLAYER_S_DSP、PSF1 は VGM_PLAYER_SPU を使い、ともに instance は0。
+- vgm_player_key の chip は VGM_CHIP_*、instance は0または1。choose のみ VGM_PLAYER_ALL_INSTANCES を許す。SPC は VGM_PLAYER_S_DSP、PSF1 は VGM_PLAYER_SPU を使い、ともに instance は0。
 - vgm_player_bytes の data は先頭、size はバイト数。probe は有効なポインタが必須。任意の音色は size が0なら省略。
 - vgm_player_limits は input と decoded が各256 MiB、gd3 が1 MiB、banks が256 MiB、memory が2 GiB。commands は16000000命令、same_tick は1000000命令、stream_writes は 2^30 回。上限超過は診断される。シークでもストリーム書込みのセッション累計は戻らない。
 - vgm_player_options の rate は既定48000 Hz（8000〜192000、コアと SRC 比にも依存）。quality は VGM_PLAYER_SINC、試験用は VGM_PLAYER_LINEAR。master_gain は open 時に固定（再生中の調整は [GUI の例](player-guide.md) を参照）、既定は1、fade_seconds は0、両方とも有限・非負。フェードは末尾に適用される。

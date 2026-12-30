@@ -82,6 +82,7 @@ int Dsp::voice(SpcState& s, unsigned index, int previous) {
         if (even && (pending&mask)) {
             v.started=true;
             v.delay=5;
+            ++source.range.trigger; // Invalidate the previous ticket before the directory fetch.
             source.pending=true;
             v.mode=Mode::attack;
         }
@@ -97,7 +98,7 @@ int Dsp::voice(SpcState& s, unsigned index, int previous) {
             v.block=word(s,entry);
             v.offset=1;
             v.cursor=0;
-            source.range.begin(v.block,s.writes.generation);
+            source.range.capture(v.block,s.writes.generation);
             source.pending=false;
             source.last=v.history[11];
             source.previous=v.history[10];
@@ -122,6 +123,7 @@ int Dsp::voice(SpcState& s, unsigned index, int previous) {
         if (r[0x5c]&mask) v.mode=Mode::release;
         if (pending&mask) {
             v.delay=5;
+            ++source.range.trigger; // Invalidate the previous ticket before the directory fetch.
             source.pending=true;
             v.mode=Mode::attack;
         }

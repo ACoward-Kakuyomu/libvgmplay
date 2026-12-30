@@ -74,6 +74,7 @@ struct Cpu {
     bool vblank_auto_ack{}, requires_auto_ack{};
     enum class VolumeStores { unused, left, done } volume_stores{};
     uint32_t volume_caller{};
+    bool warned_null_call{};
     unsigned event_count{};
     unsigned timer_slot{16};
     uint32_t timer_handler{};

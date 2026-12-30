@@ -79,7 +79,7 @@ Result<Step> Machine::advance(uint64_t end, unsigned tenths, bool replay) {
             initializing_ = !step.returned;
         }
         const uint64_t io = uint64_t(step.internal_io) + step.write.has_value();
-        if (auto reason = used_.charge(step.instructions, io, replay, io_limit()))
+        if (auto reason = used_.charge(step.instructions, io, replay, io_limit(), seek_limit_))
             return limit(reason);
         if (step.delay) {
             if (*step.delay > UINT64_MAX - *due_)

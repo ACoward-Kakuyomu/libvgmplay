@@ -523,7 +523,7 @@ Result<Step> Console::advance(uint64_t end, unsigned tenths, bool replay) try {
         used_.begin_tick(tick);
         for (; offset < stop; ++offset) {
             const bool retired = cycle(offset + 1 == period);
-            if (auto reason = used_.charge(retired, bus.io, replay, max_io))
+            if (auto reason = used_.charge(retired, bus.io, replay, max_io, seek_limit_))
                 return context({ErrorCode::overflow, reason, {}, {}}, tick);
             if (!bus.cycles)
                 return context({ErrorCode::overflow, "machine cycle overflow", {}, {}}, tick);

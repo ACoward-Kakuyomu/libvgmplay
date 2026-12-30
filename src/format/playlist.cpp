@@ -51,8 +51,10 @@ uint64_t milliseconds(View text) {
     for (int i=0;; ++i) {
         auto sep = text.find(':');
         auto n = number(text.substr(0,sep));
-        if (i > 2 || (i && n >= 60) || seconds > (UINT64_MAX-n)/60)
+        if (i > 2 || (i && n >= 60))
             throw Error{"invalid time"};
+        if (seconds > (UINT64_MAX-n)/60)
+            throw Error{"time overflow",VGM_OVERFLOW};
         seconds = seconds*60+n;
         if (sep == View::npos)
             break;
