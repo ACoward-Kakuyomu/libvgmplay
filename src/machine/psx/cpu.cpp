@@ -27,6 +27,22 @@ static bool ram_word(uint32_t a) {
     return !(a & 3) && (a < 0x800000 || a - 0x80000000u < 0x800000 || a - 0xa0000000u < 0x800000);
 }
 
+bool Cpu::idle_pair(const Bus& bus) const {
+    if (slot || pending || wait || next != pc + 4 || kernel_entry || interrupted ||
+        callback != Callback::idle || startup.expected || compare_ins || (cause & 0x700) ||
+        (bus.stat & bus.mask) || bus.dma_active())
+        return false;
+    // Exclude BIOS vectors (including a vector in the delay slot) and RAM wrap.
+    const auto offset = pc & 0x1fffff;
+    if (!ram_word(pc) || offset < 0x100 || offset > 0x1ffff8)
+        return false;
+    const auto* words = bus.ram.data() + offset;
+    const auto ins = Bus::word_at(words);
+    const bool self = ins == 0x1000ffff ||
+                      (INS_OP(ins) == OP_J && (((pc + 4) & 0xf0000000) | (INS_TARGET(ins) << 2)) == pc);
+    return self && Bus::word_at(words + 4) == 0;
+}
+
 // An IRQ handler dispatches controller data through an empty table entry.
 // Inspect only ordinary RAM. A real routine at address zero must still run.
 static bool empty_dispatch(const Cpu& cpu, const Bus& bus) {

@@ -24,6 +24,7 @@ protected:
                        VGM_VOICE_INFO_MUTE | VGM_VOICE_INFO_STATE, names[i]};
     }
     Frame* next_frame() { return measuring ? &frames[queued++] : nullptr; }
+    bool frames_pending() const { return queued != 0; }
     void reset_frames() { queued = 0; clear(measuring); }
     void consume(size_t count, size_t remaining) {
         if (!measuring || !count)

@@ -45,6 +45,7 @@ struct Bus {
         spu.writes.mark((index & 0x3ffff) * 2);
     }
     void clock();
+    unsigned idle_cycles(unsigned limit);
     uint32_t frame{}, line{}, refresh;
     uint64_t cycles{};
     unsigned io{};
@@ -87,6 +88,7 @@ struct Cpu {
         bool mirrored{};
     } heap{};
     bool issue(Bus&, Mode, Status&);
+    bool idle_pair(const Bus&) const;
 
   private:
     void trap(unsigned code);
@@ -102,11 +104,20 @@ struct Console final : Machine, StereoVoices<24,257> {
     explicit Console(const PsfImage&, size_t same_tick = 4096);
     std::array<float, 514> pending{};
     size_t count{};
+    struct Snapshot {
+        ExecutionState execution;
+        Cpu cpu;
+        Bus bus;
+    };
+    std::unique_ptr<Snapshot> save_for_seek() const;
+    // The caller prepares an independent copy before committing a restore.
+    void restore_for_seek(Snapshot&& point) noexcept;
     size_t drain(std::span<float>) override;
     Status reset() override;
     Result<BusStep> dispatch(uint64_t cycle) override;
 
   private:
+    uint64_t retired_total{};
     bool cycle(bool sample);
     void report_compatibility();
     Result<Step> advance(uint64_t end, unsigned tenths, bool replay) override;

@@ -52,7 +52,7 @@ if ("$os-$arch" -ne $Platform) { throw 'Runner architecture mismatch' }
 $buildPath = (Resolve-Path $Build).Path
 $cache = Get-Content "$buildPath/CMakeCache.txt"
 foreach ($setting in 'CMAKE_BUILD_TYPE:STRING=Release','VGM_DISTRIBUTION:BOOL=ON','VGM_ENABLE_AUDIO:BOOL=ON',
-        'VGM_ENABLE_PSF1:BOOL=ON','VGM_ENABLE_SPC:BOOL=ON','VGM_ENABLE_NSF:BOOL=ON','VGM_ENABLE_HES:BOOL=ON','VGM_ENABLE_KSS:BOOL=ON','VGM_ENABLE_S98:BOOL=ON','VGM_BUILD_CLI:BOOL=ON','VGM_ENABLE_BUILTIN_CORES:BOOL=ON','VGM_ENABLE_PLUGINS:BOOL=ON') {
+        'VGM_ENABLE_ZMD:BOOL=ON','VGM_ENABLE_FMP:BOOL=ON','VGM_ENABLE_MDX:BOOL=ON','VGM_ENABLE_PSF1:BOOL=ON','VGM_ENABLE_SPC:BOOL=ON','VGM_ENABLE_NSF:BOOL=ON','VGM_ENABLE_HES:BOOL=ON','VGM_ENABLE_KSS:BOOL=ON','VGM_ENABLE_S98:BOOL=ON','VGM_BUILD_CLI:BOOL=ON','VGM_ENABLE_BUILTIN_CORES:BOOL=ON','VGM_ENABLE_PLUGINS:BOOL=ON') {
     if ($setting -notin $cache) { throw "Expected $setting" }
 }
 if ($cache -match '^VGM_CORE_.*:BOOL=OFF$') { throw 'Incomplete release core set' }
@@ -117,7 +117,7 @@ foreach ($entry in (Get-Content "$prefix/third_party/manifest.toml" -Raw) -split
             (Get-FileHash $file).Hash -ne (Get-FileHash "$prefix/$file").Hash) { throw "Changed $file" }
     }
 }
-if ($components.Count -ne 37 -or $components.name -notcontains 'mame-psx' -or $components.name -notcontains 'tetorica-ps1-spu' -or $components.name -notcontains 'mame-spc700' -or $components.name -notcontains 'lakesnes-dsp' -or $components.name -notcontains 'qe6502' -or $components.name -notcontains 'cpu-huc6280' -or $components.name -notcontains 'chips-z80' -or $components.name -notcontains 'icu-s98' -or $components.name -notcontains 'picosha2' -or $components.name -contains 'googletest' -or
+if ($components.Count -ne 38 -or $components.name -notcontains '98fmplayer-fmp' -or $components.name -notcontains 'mame-psx' -or $components.name -notcontains 'tetorica-ps1-spu' -or $components.name -notcontains 'mame-spc700' -or $components.name -notcontains 'lakesnes-dsp' -or $components.name -notcontains 'qe6502' -or $components.name -notcontains 'cpu-huc6280' -or $components.name -notcontains 'chips-z80' -or $components.name -notcontains 'icu-s98' -or $components.name -notcontains 'picosha2' -or $components.name -contains 'googletest' -or
     $components.name -contains 'actions/upload-artifact') { throw 'Unexpected product inventory' }
 if ((Get-FileHash assets/original/LICENSE).Hash -ne
     (Get-FileHash "$prefix/share/libvgmplay/instruments/original/LICENSE").Hash) { throw 'Bank license mismatch' }
@@ -168,8 +168,94 @@ try {
         $path = [IO.Path]::GetRelativePath($prefix,$file.FullName)
         if ((Get-FileHash $file.FullName).Hash -ne (Get-FileHash "runtime/$path").Hash) { throw $path }
     }
+    # A single ADPCM note with a one-byte sample in the first PDX slot.
+    [IO.File]::WriteAllBytes("$unpack/single.mdx",[byte[]](88,13,10,26,66,0,0,26,
+        0,20,0,20,0,20,0,20,0,20,0,20,0,20,0,20,0,22,241,0,128,1,241,0))
+    $bank = [byte[]]::new(769)
+    $bank[2] = 3
+    $bank[7] = 1
+    $bank[768] = 0x21
+    [IO.File]::WriteAllBytes("$unpack/B.pdx",$bank)
     foreach ($cli in 'vgmplay','vgmplay-static') {
+        $info = & "./runtime/bin/$cli$ext" info single.mdx --json | ConvertFrom-Json
+        if ($info.format -ne 8 -or $info.missing -ne 1 -or $info.resources[0].name -cne 'B') {
+            throw "Invalid MDX resource report from $cli"
+        }
+        & "./runtime/bin/$cli$ext" render single.mdx --resource B B.pdx --duration 0.01 --fade 0.005 --rate 48000 --format s16 -o "$cli.wav"
+        $pcm = [IO.File]::ReadAllBytes("$unpack/$cli.wav")
+        if ($pcm.Length -ne 2924 -or !($pcm[44..2923] -ne 0)) { throw "Short or silent MDX from $cli" }
         if ((& "./runtime/bin/$cli$ext" --version) -cne "libvgmplay $version") { throw $cli }
+    }
+    if ((Get-FileHash vgmplay.wav).Hash -ne (Get-FileHash vgmplay-static.wav).Hash) {
+        throw 'MDX differs between shared and static builds'
+    }
+    # PCM8 with a 65536-byte sample. P plays left, Q through W play right.
+    [byte[]]$multi = @(13,10,26,66,0,0,51,0,34) + @(0,37)*7 + @(0,39) + @(0,45)*7 +
+        @(232,241,0,241,0,252,1,128,31,241,0,252,2,128,31,241,0)
+    [IO.File]::WriteAllBytes("$unpack/multi.mdx",$multi)
+    $bank = [byte[]]::new(768+65536)
+    $bank[2]=3
+    $bank[5]=1
+    $bank[768]=0x77
+    [IO.File]::WriteAllBytes("$unpack/long.pdx",$bank)
+    foreach ($cli in 'vgmplay','vgmplay-static') {
+        $info = & "./runtime/bin/$cli$ext" info multi.mdx --json | ConvertFrom-Json
+        if ($info.format -ne 8 -or $info.devices[1] -cne 'PCM8') { throw "Missing PCM8 in $cli" }
+        & "./runtime/bin/$cli$ext" render multi.mdx --resource B long.pdx --volume 0.1 --duration 0.01 --fade 0.005 --rate 48000 --format s16 -o "$cli-multi.wav"
+        $pcm = [IO.File]::ReadAllBytes("$unpack/$cli-multi.wav")
+        if ($pcm.Length -ne 2924) { throw "Unexpected PCM8 length from $cli" }
+        $left = $right = 0
+        for ($i=44; $i -lt $pcm.Length; $i+=4) {
+            $left += [Math]::Abs([int][BitConverter]::ToInt16($pcm,$i))
+            $right += [Math]::Abs([int][BitConverter]::ToInt16($pcm,$i+2))
+        }
+        if (!$left -or $right -le $left) { throw "Invalid PCM8 mix from $cli" }
+    }
+    if ((Get-FileHash vgmplay-multi.wav).Hash -ne (Get-FileHash vgmplay-static-multi.wav).Hash) {
+        throw 'PCM8 differs between shared and static builds'
+    }
+    # Single FMP ADPCM part using external slot 0 and two 32-byte blocks.
+    $fmc = [byte[]](@(255)*50 + @(113,128,48,12,116,66,0,0,0,0,0,0,0,255,255,70,77,67,70,84))
+    $fmc[0]=65
+    $fmc[1]=0
+    $fmc[22]=50
+    $fmc[23]=0
+    $fmc[46]=96
+    $fmc[47]=0
+    [IO.File]::WriteAllBytes("$unpack/sample.ovi",$fmc)
+    $pvi = [byte[]](@(80,86,73,50,0,0,0,0,186,73) + @(0)*518 + @(23)*64)
+    $pvi[18]=1
+    [IO.File]::WriteAllBytes("$unpack/sample.pvi",$pvi)
+    foreach ($cli in 'vgmplay','vgmplay-static') {
+        $info = & "./runtime/bin/$cli$ext" info sample.ovi --json | ConvertFrom-Json
+        if ($info.format -ne 10 -or $info.version -ne 70 -or $info.missing -ne 1 -or
+            $info.resources[0].name -cne 'B.PVI' -or $info.devices[0] -cne 'YM2608') {
+            throw "Invalid FMP resource report from $cli"
+        }
+        & "./runtime/bin/$cli$ext" render sample.ovi --resource B.PVI sample.pvi --strict --duration 0.1 --fade 0 --rate 48000 --format s16 -o "$cli-fmp.wav"
+        $pcm = [IO.File]::ReadAllBytes("$unpack/$cli-fmp.wav")
+        if ($pcm.Length -ne 19244 -or !($pcm[44..19243] -ne 0)) { throw "Short or silent FMP from $cli" }
+    }
+    if ((Get-FileHash vgmplay-fmp.wav).Hash -ne (Get-FileHash vgmplay-static-fmp.wav).Hash) {
+        throw 'FMP differs between shared and static builds'
+    }
+    # ZMD Ver.2 with one ADPCM track and a sparse ZPD index.
+    [IO.File]::WriteAllBytes("$unpack/drum.zmd",[byte[]](16,90,109,117,83,105,67,32,99,66,0,255,
+        0,1,0,0,0,2,128,8,24,8,6,255))
+    [IO.File]::WriteAllBytes("$unpack/drum.zpd",[byte[]](@(16,90,109,65,100,112,67,109,
+        0,24,0,0,0,6,0,0,1,0,255,255) + @(179)*256))
+    foreach ($cli in 'vgmplay','vgmplay-static') {
+        $info = & "./runtime/bin/$cli$ext" info drum.zmd --json | ConvertFrom-Json
+        if ($info.format -ne 11 -or $info.version -ne 32 -or $info.missing -ne 1 -or
+            $info.resources[0].name -cne 'B' -or $info.devices[0] -cne 'OKIM6258') {
+            throw "Invalid ZMD resource report from $cli"
+        }
+        & "./runtime/bin/$cli$ext" render drum.zmd --resource B drum.zpd --strict --duration 0.1 --fade 0 --rate 48000 --format s16 -o "$cli-zmd.wav"
+        $pcm = [IO.File]::ReadAllBytes("$unpack/$cli-zmd.wav")
+        if ($pcm.Length -ne 19244 -or !($pcm[44..19243] -ne 0)) { throw "Short or silent ZMD from $cli" }
+    }
+    if ((Get-FileHash vgmplay-zmd.wav).Hash -ne (Get-FileHash vgmplay-static-zmd.wav).Hash) {
+        throw 'ZMD differs between shared and static builds'
     }
     $wav = [byte[]]::new(556)
     foreach ($field in @{0=0x46464952;4=548;8=0x45564157;12=0x20746d66;16=16;20=65537;24=48000;

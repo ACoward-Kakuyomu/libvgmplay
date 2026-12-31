@@ -5,6 +5,10 @@
 #include "../format/nsf.hpp"
 #include "../format/spc.hpp"
 #include "../format/psf.hpp"
+#include "../format/mdx.hpp"
+#include "../format/fmp.hpp"
+#include "../format/zmd.hpp"
+#include "../format/zmd3.hpp"
 #include "../machine/machine.hpp"
 
 namespace vgm {
@@ -14,7 +18,7 @@ struct ProgramSong {
     std::optional<uint32_t> type{};
 };
 struct Program {
-    std::variant<ProgramImage, KssImage, HesImage, NsfImage, SpcImage, PsfImage> source;
+    std::variant<ProgramImage, KssImage, HesImage, NsfImage, SpcImage, PsfImage, MdxImage, FmpImage, ZmdImage, Zmd3Image> source;
     ProgramImage& image() {
         if (auto* k = std::get_if<KssImage>(&source))
             return k->image;
@@ -26,6 +30,14 @@ struct Program {
             return s->image;
         if (auto* p = std::get_if<PsfImage>(&source))
             return p->image;
+        if (auto* m = std::get_if<MdxImage>(&source))
+            return m->image;
+        if (auto* f = std::get_if<FmpImage>(&source))
+            return f->image;
+        if (auto* z = std::get_if<ZmdImage>(&source))
+            return z->image;
+        if (auto* z = std::get_if<Zmd3Image>(&source))
+            return z->image;
         return std::get<ProgramImage>(source);
     }
     ProgramSong (*metadata)(const Program&, uint32_t song);

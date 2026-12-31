@@ -25,6 +25,90 @@ uint32_t long_wait(ByteReader r, size_t& p) {
         fail(p - 1, "S98 wait overflow", ErrorCode::overflow);
     return value + 2;
 }
+// Some loggers split a patch upload and its final attenuation across a 1 ms
+// wait. The previous note can still be audible during release.
+struct OpnaPatch {
+    uint64_t off{};
+    bool active{}, algorithm{}, pan{};
+    unsigned release{};
+    std::array<unsigned, 6> groups{};
+    std::array<Command*, 4> before{};
+    std::array<unsigned, 4> after{};
+
+    void record(Command& cmd, const RegisterWrite& reg, bool same_sync) {
+        const auto address = reg.address & ~3u;
+        if (address == 0xb0)
+            algorithm = true;
+        else if (address == 0xb4)
+            pan = true;
+        else if (address >= 0x30 && address <= 0x8c) {
+            const auto slot = (address >> 2) & 3;
+            groups[(address >> 4) - 3] |= 1u << slot;
+            if (address >= 0x80 && same_sync && reg.value == 0xff)
+                release |= 1u << slot;
+            if ((address >> 4) == 4) {
+                if (!same_sync)
+                    after[slot] = reg.value & 0x7f;
+                else if (release == 15)
+                    before[slot] = &cmd;
+            }
+        }
+    }
+
+    Command* apply() const {
+        if (!algorithm || !pan || std::ranges::find(before, nullptr) != before.end() ||
+            !std::ranges::all_of(groups, [](unsigned mask) { return mask == 15; }))
+            return nullptr;
+        Command* first = nullptr;
+        for (size_t i = 0; i < before.size(); ++i) {
+            auto& value = std::get<Write>(before[i]->payload).reg.value;
+            if ((value & 0x7f) < after[i]) {
+                value = (value & 0x80) | after[i];
+                if (!first || before[i]->source.order < first->source.order)
+                    first = before[i];
+            }
+        }
+        return first;
+    }
+};
+
+void correct_opna_levels(Decoder& decoder) {
+    auto& song = decoder.song;
+    // The command vector is complete. Remember only the last TL per operator.
+    std::array<std::array<OpnaPatch, 8>, 2> patches{};
+    std::array<bool, 2> warned{};
+    uint64_t sync = 0;
+    for (auto& cmd : song.commands) {
+        if (song.loop == cmd.source.order)
+            patches = {};
+        sync += cmd.wait;
+        const auto* write = std::get_if<Write>(&cmd.payload);
+        if (!write || write->chip.id != ChipId::ym2608)
+            continue;
+        const auto instance = write->chip.instance;
+        const auto& reg = write->reg;
+        if (reg.port == 0 && reg.address == 0x28) {
+            auto& patch = patches[instance][reg.value & 7];
+            const auto keys = reg.value >> 4;
+            if (patch.active && keys == 15 && sync == patch.off + 1) {
+                if (auto* first = patch.apply(); first && !warned[instance]) {
+                    decoder.warn(first->source.offset, "compatibility: corrected S98 YM2608 patch TL across 1 ms wait");
+                    auto& warning = song.warnings.back();
+                    warning.source = first->source;
+                    warning.chip = write->chip;
+                    warned[instance] = true;
+                }
+            }
+            patch = {};
+            patch.active = keys == 0;
+            patch.off = sync;
+        } else if ((reg.address & 3) != 3) {
+            auto& patch = patches[instance][reg.port * 4 + (reg.address & 3)];
+            if (patch.active && sync - patch.off <= 1)
+                patch.record(cmd, reg, sync == patch.off);
+        }
+    }
+}
 } // namespace
 
 void Decoder::s98() {
@@ -202,6 +286,9 @@ void Decoder::s98() {
         }
         if (info.tag)
             s98_tags();
+        if (mode == Mode::compatibility && uint64_t(info.numerator) * 1000 == info.denominator &&
+            instances[static_cast<size_t>(ChipId::ym2608)])
+            correct_opna_levels(*this);
         return;
     }
     opcode.reset();

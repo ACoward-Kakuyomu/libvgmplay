@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 #include "native.hpp"
 #include "../src/backend/s98_opna.hpp"
+#include "../src/backend/mdx_opm.hpp"
 #include <vgm/registry.hpp>
 #include <ymfm_opm.h>
 #include "opm_pitch.hpp"
@@ -12,12 +13,19 @@ namespace {
 using namespace ymfm;
 struct ObservedOpm : ym2151 {
     using ym2151::ym2151;
-    bool keys[8]{};
+    uint8_t keys[8]{};
+    bool mdx_retrigger{};
     void observe_output(float* out, float (*peaks)[2]) { opm_observe(m_fm, out, peaks); }
 
     void observe_key(const vgm_write_v1& w) {
-        if (w.address == 8)
-            keys[w.value & 7] = (w.value & 0x78) != 0;
+        if (w.address != 8)
+            return;
+        const unsigned ch = w.value & 7;
+        const auto next = uint8_t((w.value >> 3) & 15);
+        const unsigned released = keys[ch] & ~unsigned(next);
+        if (mdx_retrigger && released)
+            opm_latch_release(m_fm, ch, released);
+        keys[ch] = next;
     }
     unsigned voice_count() const { return 8; }
     vgm_voice_info_v1 voice_info(unsigned id) const {
@@ -27,7 +35,7 @@ struct ObservedOpm : ym2151 {
     void voice_state(unsigned id, unsigned clock, vgm_voice_state_v1& s) {
         const auto& r = m_fm.regs();
         s.valid_fields = VGM_VOICE_ACTIVE | VGM_VOICE_KEY_ON | VGM_VOICE_PAN;
-        s.key_on = keys[id];
+        s.key_on = keys[id] != 0;
         s.active = carrier_active(m_fm.debug_channel(id), r.ch_algorithm(id));
         s.pan_mask = r.ch_output_0(id) | (r.ch_output_1(id) << 1);
         if (id == 7 && r.noise_enable())
@@ -260,7 +268,7 @@ constexpr vgm_core_descriptor_v1 describe(const char* id, const char* name, cons
             "BSD-3-Clause",
             &support};
 }
-template <> const vgm_core_descriptor_v1 Opm::descriptor = describe("ymfm.opm", "ymfm YM2151", "1.2.0", Opm::support);
+template <> const vgm_core_descriptor_v1 Opm::descriptor = describe("ymfm.opm", "ymfm YM2151", "1.2.1", Opm::support);
 template <> const vgm_core_descriptor_v1 Opn::descriptor = describe("ymfm.opn", "ymfm YM2203", "1.2.0", Opn::support);
 template <>
 const vgm_core_descriptor_v1 Opna::descriptor = describe("ymfm.opna", "ymfm YM2608", "1.2.1", Opna::support);
@@ -278,6 +286,11 @@ const vgm_core_descriptor_v1 Opl3::descriptor = describe("ymfm.opl3", "ymfm YMF2
 template <>
 const vgm_core_descriptor_v1 Opl4::descriptor = describe("ymfm.opl4", "ymfm YMF278B", "1.2.0", Opl4::support);
 } // namespace
+void enable_mdx_opm_retrigger(Core& core) {
+    constexpr vgm_host_api_v1 host{sizeof(host), VGM_ABI_MAJOR, VGM_ABI_MINOR, 0};
+    if (!core.factory.module && core.factory.api == Native<Opm>::entry(host.abi_major, host.abi_minor, &host))
+        Native<Opm>::get(core.instance.get())->chip.engine->mdx_retrigger = true;
+}
 void enable_s98_opna_retrigger(Core& core) {
     constexpr vgm_host_api_v1 host{sizeof(host), VGM_ABI_MAJOR, VGM_ABI_MINOR, 0};
     if (!core.factory.module && core.factory.api == Native<Opna>::entry(host.abi_major, host.abi_minor, &host))

@@ -4,6 +4,16 @@
 
 Changes appear newest first. See the [README](README.en.md) for installation and upgrades.
 
+## 1.3.0-rc.1
+
+This release candidate includes the following changes since 1.2.0. Player ABI 1.6 and Plugin ABI 1.0 are unchanged.
+
+- **MDX** now supports X68000 YM2151 playback, single-channel ADPCM and up to eight PCM8 voices. External PDX banks can contain long samples or use LZX 0.42 compression. Per-voice peaks and mute, volume commands and score fades are supported. [Adjust the master gain](docs/render.en.md) if the mix exceeds full scale.
+- **FMP and Z-MUSIC** support PC-98 FMC formats 1–3 with PVI2 and a subset of X68000 ZMD Ver.2 and Ver.3 with internal FM and single-channel ADPCM. Testing of FMC 1 and 3 and ZMD Ver.3 used synthetic inputs only. PMD playback is excluded. See [supported features and limitations](docs/open-issues.en.md).
+- **PSF1 and MiniPSF** process CPU idle loops faster and reuse saved playback states for seeking. Unrendered sections still require execution. Snapshots use up to 64 MiB of additional memory within the existing budget.
+- **S98** compatibility mode corrects temporary volume spikes during YM2608 instrument changes.
+- **Integration** adds identifiers for the new formats and the PCM8 track. The 1.2.0 library uses the same ABI but cannot play these formats. Update both headers and libraries as described in the [Player API guide](docs/player-api.en.md).
+
 ## 1.2.0
 
 Highlights since 1.1.0. See the [Player API guide](docs/player-api.en.md) for format limitations and migration details.

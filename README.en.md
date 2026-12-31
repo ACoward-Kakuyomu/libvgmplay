@@ -4,7 +4,7 @@
 
 [Changelog](CHANGELOG.en.md)
 
-libvgmplay is a cross-platform C++20 library for chiptune playback and stereo PCM rendering. The same Player API handles register logs such as VGM and S98 and formats that require CPU emulation, such as NSF and PSF1.
+libvgmplay is a cross-platform C++20 library for chiptune playback and stereo PCM rendering. The same Player API handles register logs such as VGM and S98, CPU-based formats such as NSF and PSF1, and compiled scores in MDX, FMP and ZMD formats.
 
 Your application uses the C API or C++20 wrapper to retrieve PCM and handles audio device output. The library supports shared and static linking. You can switch chip emulation backends and add your own with the [Plugin SDK](docs/plugin-sdk.en.md).
 
@@ -24,6 +24,9 @@ Available controls and measurements depend on the format, chip backend, and voic
 |---|---|---|
 | VGM / VGZ | Consoles, arcade systems, and PCs | VGM 1.00–1.71, selected 1.72 extensions, and gzip-compressed VGM |
 | S98 | Japanese retro PCs and others | Uncompressed V3 and a subset of uncompressed V1 |
+| FMP | PC-98 | FMC formats 1–3, YM2608 and PVI2. No PPZ8 or PDZF support. |
+| Z-MUSIC (ZMD) | X68000 | Ver.2 and a subset of Ver.3. YM2151 and single-channel ADPCM with ZPD banks. |
+| MDX | X68000 | YM2151 and PDX banks with one ADPCM voice or up to eight via PCM8 |
 | KSS | MSX | PSG, SCC, SCC+, and FMPAC (YM2413) |
 | HES | PC Engine / TurboGrafx-16 | Built-in PSG |
 | NSF | Famicom / NES | NSF v1 with the internal APU and six expansions |
@@ -45,7 +48,7 @@ find_package(libvgmplay CONFIG REQUIRED)
 target_link_libraries(my_player PRIVATE libvgmplay::shared)
 ```
 
-Replace `my_player` with your target name. For static linking, use `libvgmplay::static` and a C++ linker. Check that `runtime/VERSION.txt` reads `1.2.0`.
+Replace `my_player` with your target name. For static linking, use `libvgmplay::static` and a C++ linker. Check that `runtime/VERSION.txt` reads `1.3.0-rc.1`.
 
 ### Try the CLI
 
@@ -67,7 +70,7 @@ The CLI and C++ wrapper default to compatibility mode. Check warnings for correc
 
 - YM2413 and VRC7 use original MIT-licensed instruments by default. You can [supply your own instruments](docs/player-guide.en.md).
 - Supply your own YM2608 rhythm ROM or YMF278B wave ROM when needed. For a YMF278B song without an embedded wave ROM, pass a 2 MiB image with `--opl4-rom wave.rom`. See [Yamaha memory](docs/yamaha.en.md).
-- Your application loads and registers MiniPSF dependencies. In the CLI, use `--resource name file`. See the [Player API](docs/player-api.en.md) for dependency resolution.
+- Your application loads and registers ZPD banks for ZMD, PVI2 banks for FMP, PDX banks for MDX and dependencies for MiniPSF. In the CLI, use `--resource name file`. See the [Player API](docs/player-api.en.md) for dependency resolution.
 
 ## Documentation
 
@@ -116,7 +119,7 @@ To target the same minimum version when rebuilding on macOS, add `-DCMAKE_OSX_DE
 
 To verify the full set, place all four archives and `SHA256SUMS` from the same release in one directory. Use `sha256sum -c SHA256SUMS` on Linux or `shasum -a 256 -c SHA256SUMS` on macOS. On Windows, compare `Get-FileHash -Algorithm SHA256 <filename>` with the corresponding entry.
 
-Version 1.2.0 has no distribution signature or notarization. Your OS may warn you or restrict execution. Checksums from the same source cannot establish the publisher’s identity.
+Version 1.3.0-rc.1 has no distribution signature or notarization. Your OS may warn you or restrict execution. Checksums from the same source cannot establish the publisher’s identity.
 
 ## License
 

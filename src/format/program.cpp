@@ -57,15 +57,26 @@ Result<ProgramImage> ProgramImage::probe(std::span<const uint8_t> bytes, const P
     return image;
 }
 
-Status ProgramImage::add(std::string_view name, std::span<const uint8_t> bytes) {
+Result<ProgramImage::Resource*> ProgramImage::pending(std::string_view name, size_t required) {
     auto it = std::ranges::find(resources_, name, &Resource::name);
     if (it == resources_.end() || it->loaded)
         return Diagnostic{ErrorCode::invalid_input, "unknown or duplicate resource", {}, {}};
-    if (bytes.size() > remaining_)
+    if (required > remaining_)
         return Diagnostic{ErrorCode::overflow, "program resource limit", {}, {}};
-    it->data.assign(bytes.begin(), bytes.end());
-    remaining_ -= bytes.size();
-    it->loaded = true;
+    return &*it;
+}
+
+void ProgramImage::finish(Resource& entry) {
+    remaining_ -= entry.data.size();
+    entry.loaded = true;
+}
+
+Status ProgramImage::add(std::string_view name, std::span<const uint8_t> bytes) {
+    auto slot = pending(name,bytes.size());
+    if (auto* d = std::get_if<Diagnostic>(&slot)) return *d;
+    auto& entry = *std::get<Resource*>(slot);
+    entry.data.assign(bytes.begin(), bytes.end());
+    finish(entry);
     return {};
 }
 

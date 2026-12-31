@@ -52,7 +52,7 @@ In the default compatibility mode, automatic selection can silence unsupported c
 
 ## Seeking
 
-`seek(frame)` uses absolute output frames. `seek_seconds(s)` uses floor(seconds × Hz). Seeking to the end is valid. Negative seconds, nonfinite values and out-of-range positions leave the current position intact. Replaying from the beginning and discarding frames up to the target costs time proportional to the destination. Discard the player if reconstruction fails. `position().play_tick` is cumulative integer time. `position().file_tick` wraps at loops and reaches file end on natural completion.
+`seek(frame)` uses absolute output frames. `seek_seconds(s)` uses floor(seconds × Hz). Seeking to the end is valid. Negative seconds, nonfinite values and out-of-range positions leave the current position intact. Replay starts at the beginning. For PSF1 and MiniPSF it can resume from the nearest available snapshot at or before the target, saved at four-second intervals within the same playback. Discard the player if reconstruction fails. `position().play_tick` is cumulative integer time. `position().file_tick` wraps at loops and reaches file end on natural completion.
 
 ## Device playback
 
@@ -104,6 +104,39 @@ vgmplay play set.m3u8 --song 1
 - `vgmplay info input.hes --songs --json` reports the zero-based initial ID for HESM v0. Plain info displays a one-based default. `vgmplay render input.hes --song 1 --duration 30 --fade 2 -o out.wav` renders ID 0. `vgmplay play set.m3u --song 1` plays the first valid entry.
 - M3U8 uses UTF-8. M3U uses Shift_JIS variants unless a UTF-8 BOM is present. Use LF or CRLF. Lines beginning with # including EXTINF are ignored. Fields are file::format, number, title, duration, loop, fade and repeat count. The extension supplies a missing format. File names cannot contain commas. Quoting is unsupported. Titles allow `\,` and `\\`. Omit trailing fields or leave empty slots between commas. An absent number selects the initial song. Decimal KSS numbers are direct. HES, NSF, SPC and PSF subtract one. Hexadecimal selectors are direct. Use `$00` for the single SPC or PSF song.
 - Use seconds, minutes:seconds or hours:minutes:seconds with up to three fractional digits. Loop accepts a length, - for the entire duration or T- for the remainder after intro T. The latter two require duration. Loop and repeat are informational. Limits are 4 MiB input, 65536 lines, 64 KiB per line, 16 MiB decoded and 4096 UTF-8 bytes per string. One invalid row rejects the whole list.
+
+## PC-98 FMP / PVI2
+
+Check the resources listed by info first. This example assumes the virtual name B.PVI. Supply a separate rhythm ROM if the song uses rhythm channels.
+
+```sh
+vgmplay info song.ovi --json
+vgmplay play song.ovi --resource B.PVI bank.pvi --opna-rhythm rhythm.bin
+vgmplay render song.ovi --resource B.PVI bank.pvi --opna-rhythm rhythm.bin --duration 180 --fade 5 -o song.wav
+```
+
+## Z-MUSIC / ZMD
+
+Use info to check the version, devices and required bank. In this example the declared name is BANK.ZPD. Supply it exactly, followed by the local path. Omit --resource for FM-only songs without a declared bank and for embedded banks.
+
+```sh
+vgmplay info input.zmd --json
+vgmplay play input.zmd --resource BANK.ZPD samples.zpd
+vgmplay render input.zmd --resource BANK.ZPD samples.zpd --duration 180 --fade 5 -o output.wav
+```
+
+## MDX / PDX
+
+PCM8 mixes up to eight voices at unity gain unless the score sets their volume. The sum with FM can exceed full scale. If needed, lower the master gain, for example with `vgmplay play song.mdx --resource B B.pdx --volume 0.4`.
+
+A score fade (E7 01) does not change playback duration. To hear the first four minutes without an additional player fade, use `--duration 240 --fade 0`.
+
+Open the MDX file directly. The CLI song number is 1. In this example, info reports B as the bank name. Pass the declared name and local path separately. Omit --resource for songs without a bank.
+
+```sh
+vgmplay info song.mdx --json
+vgmplay render song.mdx --resource B B.pdx --duration 180 --fade 5 -o song.wav
+```
 
 ## Standalone SPC v0.30
 

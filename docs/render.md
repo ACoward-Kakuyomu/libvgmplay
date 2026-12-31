@@ -69,7 +69,7 @@ CLI の play ではこの pull をレンダリング側だけで実行する。
 
 ## シーク
 
-`seek(frame)` は絶対出力フレーム、`seek_seconds(s)` は秒×Hz の床で指定する。末尾は有効。負の秒、非有限、範囲外は位置を変えず拒否する。先頭から状態を復元し指定フレームの直前まで捨てるため、所要時間は位置に比例する。復元失敗時は破棄する。再生位置 position() に対応する整数 tick は position().play_tick、ループを折り返したファイル位置は position().file_tick。自然終端ではファイル末尾を返す。
+`seek(frame)` は絶対出力フレーム、`seek_seconds(s)` は秒×Hz の床で指定する。末尾は有効。負の秒、非有限、範囲外は位置を変えず拒否する。先頭から指定位置まで再実行する。PSF1・MiniPSF では同じ再生中に4秒ごとに保存した状態があれば、指定位置以前の最寄りの点から再実行する。シーク中の実行エラーで復元できなければプレーヤーを破棄する。再生位置 position() に対応する整数 tick は position().play_tick、ループを折り返したファイル位置は position().file_tick。自然終端ではファイル末尾を返す。
 
 ## デバイス再生
 
@@ -121,6 +121,39 @@ vgmplay play set.m3u8 --song 1
 - `vgmplay info input.hes --songs --json` は HESM v0 の初期曲を0始まりの initial で示します。通常の info の default は1始まりです。`vgmplay render input.hes --song 1 --duration 30 --fade 2 -o out.wav` は曲番号0を変換します。`vgmplay play set.m3u --song 1` では一覧の最初の有効行を再生します。
 - M3U8 は UTF-8、M3U は Shift_JIS 系（UTF-8 BOM 付きなら UTF-8）。LF・CRLF に対応。# 行は EXTINF を含め無視します。順にファイル名::形式、番号、題名、本編、ループ、フェード、回数。形式省略時は拡張子を使います。ファイル名のカンマと引用構文は非対応。題名では `\,` と `\\` が使えます。後続欄は省略でき、空欄はカンマで区切ります。番号省略時は初期曲。10進は KSS でそのまま、HES・NSF・SPC・PSF で1を引きます。16進はそのままで、SPC・PSF の単曲は `$00` です。
 - 時間は秒、分:秒、時:分:秒で小数は最大3桁。ループは長さ、- で本編全体、T- で導入 T を除いた残り。後二者には本編が必要です。ループと回数は表示専用。入力4 MiB、65536行、1行64 KiB、復号総量16 MiB、各文字列4096 UTF-8 バイトまで。不正行があると一覧全体を拒否します。
+
+## PC-98 FMP / PVI2
+
+まず info の resources で必要な仮想名を確認します。次は仮想名が B.PVI の例です。リズム ROM は PVI2 とは別に用意し、リズムを使用する場合に指定します。
+
+```sh
+vgmplay info song.ovi --json
+vgmplay play song.ovi --resource B.PVI bank.pvi --opna-rhythm rhythm.bin
+vgmplay render song.ovi --resource B.PVI bank.pvi --opna-rhythm rhythm.bin --duration 180 --fade 5 -o song.wav
+```
+
+## Z-MUSIC / ZMD
+
+info で版・音源・必要な波形名を確認します。次は宣言名が BANK.ZPD の例です。大文字・小文字を含めて表示どおりの名前と、実際のファイルパスを順に指定します。波形指定のない FM 曲や埋込み波形の場合は --resource を省略します。
+
+```sh
+vgmplay info input.zmd --json
+vgmplay play input.zmd --resource BANK.ZPD samples.zpd
+vgmplay render input.zmd --resource BANK.ZPD samples.zpd --duration 180 --fade 5 -o output.wav
+```
+
+## MDX / PDX
+
+PCM8 は譜面で音量指定がない場合、最大8声を等倍で加算します。FM との合計がフルスケールを超える場合は `vgmplay play song.mdx --resource B B.pdx --volume 0.4` のように全体の音量を下げてください。
+
+譜面のフェードアウト（E7 01）は再生時間を変更しません。例えば曲の開始から4分間を、プレーヤー側で末尾を減衰させずに確認するには `--duration 240 --fade 0` を指定します。
+
+MDX ファイルを直接指定します。CLI の曲番号は1です。次は宣言名が B の場合の例です。info が表示した名前と実際のパスを分けて渡します。PDX のない曲では --resource を省略します。
+
+```sh
+vgmplay info song.mdx --json
+vgmplay render song.mdx --resource B B.pdx --duration 180 --fade 5 -o song.wav
+```
 
 ## 単体 SPC v0.30
 

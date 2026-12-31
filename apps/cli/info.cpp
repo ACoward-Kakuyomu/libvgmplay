@@ -172,6 +172,9 @@ void show(const Player& player, bool json) {
             cout << (kss ? "KSS" : format.format == VGM_PLAYER_FORMAT_HES ? "HES v0" :
                      format.format == VGM_PLAYER_FORMAT_NSF ? "NSF v1" :
                      format.format == VGM_PLAYER_FORMAT_PSF1 ? "PSF1" :
+                     format.format == VGM_PLAYER_FORMAT_ZMD ? (format.format_version==0x20 ? "ZMD Ver.2" : "ZMD Ver.3") :
+                     format.format == VGM_PLAYER_FORMAT_FMP ? "FMP" :
+                     format.format == VGM_PLAYER_FORMAT_MDX ? "MDX" :
                      format.format == VGM_PLAYER_FORMAT_SPC ? "SPC v0.30" : "Program " + std::to_string(format.format) + " v" +
                                       std::to_string(format.format_version)) << ", songs " << count
                  << ", default " << uint64_t(p.initial) + 1 << "\nduration " << p.duration_ms << " ms ("
@@ -189,6 +192,32 @@ void show(const Player& player, bool json) {
         }
         if (json)
             cout << "]";
+        if (format.format == VGM_PLAYER_FORMAT_ZMD) {
+            if (json) cout << ",\"devices\":[";
+            for (uint64_t i=0;i<m.chip_count;++i) {
+                if (i) cout << (json ? "," : ", ");
+                auto name=names[player.chip(i).key.chip];
+                if (json) quoted_text(name);
+                else cout << name << " #0";
+            }
+            cout << (json ? "]" : "\n");
+        }
+        if (format.format == VGM_PLAYER_FORMAT_FMP) {
+            cout << (json ? ",\"devices\":[\"YM2608\"],\"title\":" : "YM2608 #0\nTitle: ");
+            quoted_text(player.song_info(0).title);
+            if (!json) cout << '\n';
+        }
+        if (format.format == VGM_PLAYER_FORMAT_MDX) {
+            if (json) cout << ",\"title\":";
+            else cout << "Title: ";
+            quoted_text(player.song_info(0).title);
+            cout << (json ? ",\"devices\":[\"YM2151\"" : "\nYM2151 #0");
+            if (m.chip_count > 1) {
+                auto name = player.chip(1).key.chip == VGM_PLAYER_PCM8 ? "PCM8" : "OKIM6258";
+                cout << (json ? ",\"" : ", ") << name << (json ? "\"" : " #0");
+            }
+            cout << (json ? "]" : "\n");
+        }
         if (format.format == VGM_PLAYER_FORMAT_PSF1)
             cout << (json ? ",\"device\":\"SPU\",\"volume\":" : "SPU #0, volume ")
                  << std::setprecision(17) << player.volume(0).effective_main << (json ? "" : "\n");
@@ -375,7 +404,8 @@ bool milliseconds(std::string_view text, uint64_t& out) {
 int fail(vgm_player_diagnostic d) {
     std::cerr << d.message;
     if (d.has_chip)
-        std::cerr << " " << (d.key.chip == VGM_PLAYER_S_DSP ? "S-DSP" : d.key.chip == VGM_PLAYER_SPU ? "SPU" : names[d.key.chip]) << ":" << d.key.instance;
+        std::cerr << " " << (d.key.chip == VGM_PLAYER_S_DSP ? "S-DSP" : d.key.chip == VGM_PLAYER_SPU ? "SPU" :
+                             d.key.chip == VGM_PLAYER_PCM8 ? "PCM8" : names[d.key.chip]) << ":" << d.key.instance;
     if (d.has_source)
         std::cerr << " at " << d.offset;
     std::cerr << '\n';

@@ -8,6 +8,14 @@
 #include <ymfm_fm.ipp>
 
 namespace vgm {
+// Commit falling edges before another write at the same time can cancel
+// them. Do not advance the envelope clock, timers, feedback or PCM.
+void opm_latch_release(ymfm::ym2151::fm_engine& fm, unsigned channel, unsigned released) {
+    for (unsigned i = 0; i < 4; ++i)
+        if (released & (1u << i))
+            fm.debug_channel(channel)->debug_operator(i)->prepare();
+}
+
 // Disjoint masks visit each channel exactly once, including its feedback update.
 void opm_observe(ymfm::ym2151::fm_engine& fm, float* out, float (*peaks)[2]) {
     ymfm::ym2151::output_data sum{};

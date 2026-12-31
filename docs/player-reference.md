@@ -42,8 +42,8 @@ C 欄では表を指す api-> を省略した。p はハンドル、& は呼出�
 | load(p, path) | void | open 前に信頼する絶対パスからネイティブモジュールを実行。無効な版・記述子・重複 ID、ロード無効構成で失敗し得る |
 | core_count(p) | uint64_t | 登録した対応組の総数。NULL は0 |
 | core(p, index, &core) | vgm_player_core | index は core_count 未満。1コアが複数行を持つ |
-| probe(p, bytes, mode, limits) | probe(span<const uint8_t>, mode = VGM_PLAYER_COMPAT, limits = nullptr) | VGM/VGZ と 1.5 以降の非圧縮 S98 V3・限定 V1 をメモリから検証。1.6 から KSS・HES・NSF v1・SPC・PSF1（MiniPSF 含む）にも対応。成功は1回。C では VGM_PLAYER_STRICT または VGM_PLAYER_COMPAT を明示。limits が NULL なら既定。入力は復帰後解放可 |
-| format_info(p, &out) | format_info() | 1.5 追加。probe 成功後に vgm_player_format_info をコピー。struct_size を設定。未解析・NULL・短い出力は VGM_INVALID_ARGUMENT。format は VGM_PLAYER_FORMAT_VGM（1、VGZ 含む）または VGM_PLAYER_FORMAT_S98（2）。Player 1.6 から VGM_PLAYER_FORMAT_KSS（3）、VGM_PLAYER_FORMAT_HES（4）、VGM_PLAYER_FORMAT_NSF（5）、VGM_PLAYER_FORMAT_SPC（6）、VGM_PLAYER_FORMAT_PSF1（7、単体・MiniPSF、BIOS 代替は InitHeap・setjmp・HookEntryInt の一部、ChangeClearPAD(0)、ChangeClearPAD(1)、ChangeClearRCnt(2,0)、ChangeClearRCnt(3,0)、ChangeClearRCnt(3,1)、CD 未初期化時の A0/72、空の通常例外入口での SYS(01h/02h)、SPU 完了イベントの登録・有効化など。互換モードの限定的な起動補正は [Player API](player-api.md) 参照）にも対応。format_version は VGM の BCD 値、S98 の整数版、KSS・HES は0、NSF v1 と PSF1 は1、SPC v0.30 は30。NSF の内部番号は0始まり。NSF の拡張フラグは下位6ビットの全組合せに対応し、上位2ビットの指定は probe で拒否する。実行無効時も情報取得と一覧の照合は可能。reserved は0。借用データなし |
+| probe(p, bytes, mode, limits) | probe(span<const uint8_t>, mode = VGM_PLAYER_COMPAT, limits = nullptr) | VGM/VGZ と 1.5 以降の非圧縮 S98 V3・限定 V1 をメモリから検証。1.6 から KSS・HES・NSF v1・SPC・PSF1（MiniPSF 含む）・MDX・FMP・ZMD にも対応。成功は1回。C では VGM_PLAYER_STRICT または VGM_PLAYER_COMPAT を明示。limits が NULL なら既定。入力は復帰後解放可 |
+| format_info(p, &out) | format_info() | 1.5 追加。probe 成功後に vgm_player_format_info をコピー。struct_size を設定。未解析・NULL・短い出力は VGM_INVALID_ARGUMENT。format は VGM_PLAYER_FORMAT_VGM（1、VGZ 含む）または VGM_PLAYER_FORMAT_S98（2）。Player 1.6 から VGM_PLAYER_FORMAT_KSS（3）、VGM_PLAYER_FORMAT_HES（4）、VGM_PLAYER_FORMAT_NSF（5）、VGM_PLAYER_FORMAT_SPC（6）、VGM_PLAYER_FORMAT_PSF1（7、単体・MiniPSF、BIOS 代替は InitHeap・setjmp・HookEntryInt の一部、ChangeClearPAD(0)、ChangeClearPAD(1)、ChangeClearRCnt(2,0)、ChangeClearRCnt(3,0)、ChangeClearRCnt(3,1)、CD 未初期化時の A0/72、空の通常例外入口での SYS(01h/02h)、SPU 完了イベントの登録・有効化など。互換モードの限定的な起動補正は [Player API](player-api.md) 参照）、VGM_PLAYER_FORMAT_MDX（8）、VGM_PLAYER_FORMAT_FMP（10）、VGM_PLAYER_FORMAT_ZMD（11）にも対応。ZMD の版は 0x20 または 0x30。FMP の版は FMC 直後の生値。format_version は VGM の BCD 値、S98 の整数版、KSS・HES・MDX は0、NSF v1 と PSF1 は1、SPC v0.30 は30。NSF の内部番号は0始まり。NSF の拡張フラグは下位6ビットの全組合せに対応し、上位2ビットの指定は probe で拒否する。実行無効時も情報取得と一覧の照合は可能。reserved は0。借用データなし |
 | info(p, &info) | vgm_player_info | probe 成功後。再生可否は open で判定 |
 | chip(p, index, &chip) | vgm_player_chip | index は info.chip_count 未満。コア不要 |
 | volume(p, index, &volume) | volume(index) → vgm_player_volume | 1.1 追加。probe 成功後、chip と同じ添字。コア登録や open は不要。 |
@@ -70,7 +70,7 @@ C 欄では表を指す api-> を省略した。p はハンドル、& は呼出�
 |---|---|---|
 | position(p, &pos) | vgm_player_position | 生成位置を取得。デバイスが消費した位置はアプリで管理 |
 | pull(p, stereo, capacity_frames, &frames, taps, tap_count) | pull(span<float>, span<const vgm_player_tap> = {}) → size_t | 正の容量、左右交互で容量の2倍の float を用意。C++ の span は float 数。実フレーム数は容量以下で、成功かつ0で終了。tap_count が0なら taps は NULL 可 |
-| seek(p, frame) | void | 同期的に先頭から再生成。途中キャンセル不可。終端まで、上限 INT64_MAX。KSS・HES・NSF・SPC・PSF1 は先頭から600秒まで。特に PSF1 は再生成に時間がかかるため、音声コールバックや UI スレッドからの呼出しは避ける。範囲外は位置維持。制御値は保持される |
+| seek(p, frame) | void | 同期的に再生成。PSF1・MiniPSF は利用可能な保存点から再開し、それ以外は先頭から再実行。途中キャンセル不可。終端まで、上限 INT64_MAX。KSS・HES・NSF・SPC・PSF1 は先頭から600秒まで。特に PSF1 は再生成に時間がかかるため、音声コールバックや UI スレッドからの呼出しは避ける。範囲外は位置維持。制御値は保持される |
 | seek_seconds(p, seconds) | void | 有限・非負の秒数 × rate の小数部を切り捨てて seek |
 | track(p, index, &track) | vgm_player_track | index は position.track_count 未満。採用したトラックだけを列挙 |
 | control(p, key, field, value) | void | VGM_PLAYER_GAIN は有限・非負、VGM_PLAYER_MUTE と VGM_PLAYER_SOLO は0か1。未知のトラックは失敗。複数ソロ可、ミュート優先 |
@@ -83,6 +83,7 @@ C 欄では表を指す api-> を省略した。p はハンドル、& は呼出�
 
 ## 構造体とコールバック
 
+- MDX の PCM8 は VGM_PLAYER_PCM8（0xF2）、instance 0 を使用。Player 専用でプラグインのチップ ID やチップ配列の添字には使えません。
 - vgm_player_key の chip は VGM_CHIP_*、instance は0または1。choose のみ VGM_PLAYER_ALL_INSTANCES を許す。SPC は VGM_PLAYER_S_DSP、PSF1 は VGM_PLAYER_SPU を使い、ともに instance は0。
 - vgm_player_bytes の data は先頭、size はバイト数。probe は有効なポインタが必須。任意の音色は size が0なら省略。
 - vgm_player_limits は input と decoded が各256 MiB、gd3 が1 MiB、banks が256 MiB、memory が2 GiB。commands は16000000命令、same_tick は1000000命令、stream_writes は 2^30 回。上限超過は診断される。シークでもストリーム書込みのセッション累計は戻らない。
@@ -281,14 +282,14 @@ PSF1 は VGM_PLAYER_SPU（0xF1）のインスタンス0を使い、44,100 Hz ス
 
 ピークは声別消音後、共通音量と残響処理前の左右の直接音（DRY_ONLY）の絶対値を32768で除した最大値。測定には先読みが含まれる。消音は復号・他声への変調・捕捉を継続して新たな残響入力を止める。既存の残響は残り、共有 RAM への書戻しの変化が他の処理に影響する場合がある。
 
-実行型入力は KSS・HES・NSF v1・SPC・PSF1。KSS の実行には Z80 と AY8910 コア、HES には HuC6280 CPU と PSG コアが必要。以下は対応する入力の probe が成功した場合だけ使える。従来の open は実行型を受け付けない。C の出力構造体は struct_size に sizeof を設定する。誤った形式、短い構造体、範囲外の番号、不正な呼出し順は VGM_INVALID_ARGUMENT。C++ では PlayerError で通知する。
+実行型入力は KSS・HES・NSF v1・SPC・PSF1・MDX・FMP・ZMD。KSS の実行には Z80 と AY8910 コア、HES には HuC6280 CPU と PSG コアが必要。以下は対応する入力の probe が成功した場合だけ使える。従来の open は実行型を受け付けない。C の出力構造体は struct_size に sizeof を設定する。誤った形式、短い構造体、範囲外の番号、不正な呼出し順は VGM_INVALID_ARGUMENT。C++ では PlayerError で通知する。
 
 | C | Player のメソッド | 入出力と寿命 |
 |---|---|---|
 | nsf_mix(p, &out) | nsf_mix() | NSF の probe 後に vgm_player_nsf_mix をコピー。実行・コア登録不要。probe 前、他形式、出力が NULL またはサイズ不足なら VGM_INVALID_ARGUMENT。[宣言と基準倍率](player-api.md) を参照 |
 | program_info(p, &out) | program_info() | vgm_player_program_info をコピー。first〜last は0始まりの指定範囲。initial は既定曲、selected は open 前は既定曲、以後は選択曲。count は has_count のときだけ有効。resources は全資源数、missing は未供給数 |
 | resource_name(p, i, &out) | resource_name(i) | i は0以上 resources 未満。vgm_player_resource の name は破棄まで借用する UTF-8 名、supplied は供給済みフラグ |
-| add_resource(p, name, bytes) | add_resource(name, bytes) | open 前に宣言された名前で一度だけ登録。C は両方 vgm_player_bytes、名前の長さに終端を含めない。完全一致で照合し、内容をコピーする。MiniPSF は登録後に resources と missing を再取得。自動探索なし |
+| add_resource(p, name, bytes) | add_resource(name, bytes) | open 前に宣言された名前で一度だけ登録。C は両方 vgm_player_bytes、名前の長さに終端を含めない。完全一致で照合し、内容をコピーする。ZMD の外部 ZPD、FMP の PVI2 と MDX の単声・PCM8 用 PDX もここで渡す。MiniPSF は登録後に resources と missing を再取得。自動探索なし |
 | open_program(p, options, program) | open_program(options, program = {}) | options は既存の出力設定。C では NULL で既定。program は vgm_player_program_options へのポインタで NULL は全項目省略。準備失敗後は登録内容を保って再試行可能。ゲスト初期化は最初の pull または seek の再実行時。実行失敗時は Player を破棄する |
 
 program はゼロ初期化し、C では struct_size を設定する。reserved は0。fields に VGM_PROGRAM_SONG、VGM_PROGRAM_DURATION、VGM_PROGRAM_FADE を必要な分だけ OR し、対応する song、duration_ms、fade_ms を指定する。明示した0も有効。既存の fade_seconds は0にする。選曲変更には別の Player を使う。

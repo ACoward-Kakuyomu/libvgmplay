@@ -4,7 +4,7 @@ chip_id,name,core_id,provided_caps,upstream_commit,default_enabled,limitations,r
 01,YM2413,emu2413,REG8|ROM|TIMING_SAMPLE,cfcf0386c8bc1eba283cd032c5e27e75ee10d94d,true,First for OPLL with built-in MIT defaults and optional drums and sole VRC7 core - standard ROM 0 or explicit custom extension - bank terms separate,docs/plugin-sdk.md,1.2.0
 01,YM2413,ymfm.opll,REG8|ROM|TIMING_SAMPLE,7c14828549bcfc0fde5347aa32518eb25386d68b,true,Second - OPLL only with built-in MIT defaults and optional drums - standard ROM 0 or explicit custom extension - bank terms separate,docs/plugin-sdk.md,1.2.0
 02,YM2612,ymfm.opn2,REG8|PORT|STEREO|TIMING_SAMPLE,7c14828549bcfc0fde5347aa32518eb25386d68b,true,YM2612 and YM3438 - variant specific DAC - FM voice state except DAC - six peaks before DAC bias,docs/plugin-sdk.md,1.2.0
-03,YM2151,ymfm.opm,REG8|STEREO|TIMING_SAMPLE,7c14828549bcfc0fde5347aa32518eb25386d68b,true,YM2151 only - FM voice state,docs/yamaha.md,1.2.0
+03,YM2151,ymfm.opm,REG8|STEREO|TIMING_SAMPLE,7c14828549bcfc0fde5347aa32518eb25386d68b,true,YM2151 only - FM voice state and MDX retrigger,docs/yamaha.md,1.2.1
 04,SegaPCM,mame.segapcm,MMIO|ROM|STEREO|TIMING_SAMPLE,f34f02505e32c1993c6a782b6814232cbfc74e36,true,16 voices - bank via MMIO - no discrete variant,docs/plugin-sdk.md,1.2.0
 05,RF5C68,mame.rf5c68,REG8|MMIO|RAM|STEREO|TIMING_SAMPLE,f34f02505e32c1993c6a782b6814232cbfc74e36,true,PCM Voice range only - no whole sample pitch analysis - 10-bit output - no CPU readback or interrupt - compat ignores B0 38-3A with warnings,docs/plugin-sdk.md,1.2.0
 06,YM2203,ymfm.opn,REG8|MULTI_OUTPUT|TIMING_SAMPLE,7c14828549bcfc0fde5347aa32518eb25386d68b,true,FM and three SSG buses - flags 0/1 - no stereo mask - FM and SSG voice state,docs/yamaha.md,1.2.0

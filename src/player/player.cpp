@@ -46,6 +46,10 @@ namespace {
 template<class T> bool fits(const T* out) { return out && out->struct_size >= sizeof(T); }
 bool valid(vgm_player_key k) { return k.chip <= VGM_CHIP_ICS2115 && k.instance < 2; }
 bool valid_track(const vgm_player& p, vgm_player_key k) {
+    if (k.chip==VGM_PLAYER_PCM8 && !k.instance && p.program) {
+        auto* mdx=std::get_if<MdxImage>(&p.program->source);
+        return mdx && mdx->pcm8;
+    }
     return valid(k) || (k.chip==VGM_PLAYER_S_DSP && !k.instance && p.program &&
                         std::holds_alternative<SpcImage>(p.program->source)) ||
            (k.chip==VGM_PLAYER_SPU && !k.instance && p.program &&
@@ -600,6 +604,16 @@ vgm_status VGM_CALL add_resource(vgm_player* p, vgm_player_bytes name, vgm_playe
         if (!p->program || p->renderer || !name.data || !name.size || name.size > PTRDIFF_MAX ||
             (data.size && !data.data) || data.size > PTRDIFF_MAX)
             return VGM_INVALID_ARGUMENT;
+#ifdef VGM_ENABLE_FMP
+        if (auto* fmp = std::get_if<FmpImage>(&p->program->source))
+            return result(*p, fmp->add({reinterpret_cast<const char*>(name.data),size_t(name.size)},
+                                       {data.data,size_t(data.size)}));
+#endif
+#ifdef VGM_ENABLE_MDX
+        if (auto* mdx = std::get_if<MdxImage>(&p->program->source))
+            return result(*p, mdx->add({reinterpret_cast<const char*>(name.data),size_t(name.size)},
+                                       {data.data,size_t(data.size)}));
+#endif
         if (auto* psf = std::get_if<PsfImage>(&p->program->source))
             return result(*p, psf->supply({reinterpret_cast<const char*>(name.data), size_t(name.size)},
                                            {data.data, size_t(data.size)}, p->song->warnings));
@@ -969,7 +983,8 @@ vgm_status VGM_CALL observe_pcm(vgm_player* p, vgm_player_pcm_observer fn, void*
         if (fn) {
             for (auto& track : p->renderer->tracks()) {
                 // Synchronous samples can be polled, but have no operation events.
-                if (track.chip.id == ChipId(VGM_PLAYER_S_DSP) || track.chip.id == ChipId(VGM_PLAYER_SPU))
+                if (track.chip.id == ChipId(VGM_PLAYER_S_DSP) || track.chip.id == ChipId(VGM_PLAYER_SPU) ||
+                    track.chip.id == ChipId(VGM_PLAYER_PCM8))
                     continue;
                 auto result = p->renderer->voices(track.chip);
                 auto list = std::get_if<std::span<const VoiceInfo>>(&result);

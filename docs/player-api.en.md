@@ -35,7 +35,7 @@ Here `bytes` holds the entire input. The example opens V3 only. V1 reports revis
 
 ## Using an installation
 
-Use `find_package(libvgmplay 1.2.0 CONFIG REQUIRED)` and point `libvgmplay_DIR` to `lib/cmake/libvgmplay` under the extracted prefix. Check that `VERSION.txt` in the prefix reads `1.2.0`. Existing 1.1.0 clients can still request tables through Player 1.4. The new C++ wrapper requires Player 1.6.
+Use `find_package(libvgmplay 1.3.0 CONFIG REQUIRED)` and point `libvgmplay_DIR` to `lib/cmake/libvgmplay` under the extracted prefix. Check that `VERSION.txt` in the prefix reads `1.3.0-rc.1`. Existing 1.1.0 clients can still request tables through Player 1.4. The C++ wrapper requires Player 1.6. Version 1.2.0 uses the same ABI. To use the new MDX, FMP, ZMD and PCM8 identifiers, update both the headers and the library.
 
 Player and the [Plugin API 1.0](plugin-sdk.en.md) for implementing chips are independent. They share fixed-width types for chip IDs, statuses, writes and voices. Player opens no audio devices.
 
@@ -79,7 +79,7 @@ The C11 and C++20 examples under `share/libvgmplay/examples/player` compare the 
 | Task | Calls and conventions |
 |---|---|
 | Register and select | add_standard, load trusted absolute paths, enumerate combinations with core_count and core. choose takes a chip and instance or VGM_PLAYER_ALL_INSTANCES. Explicit failures have no fallback. |
-| Read | probe holds one VGM/VGZ, S98, KSS, HES, NSF v1, SPC or PSF1 input. info, chip and warning work without registered cores. C++ defaults to compatibility mode. Use `player.probe(bytes, VGM_PLAYER_STRICT)` for strict mode. C requires an explicit mode. |
+| Read | probe holds one VGM/VGZ, S98, KSS, HES, NSF v1, SPC, PSF1, MDX, FMP or ZMD input. info, chip and warning work without registered cores. C++ defaults to compatibility mode. Use `player.probe(bytes, VGM_PLAYER_STRICT)` for strict mode. C requires an explicit mode. |
 | vgm_player_options | defaults or C++ options() gives 48 kHz, band-limited SRC and unity gain. YM2413/VRC7 include presets. For overrides query required_bank after registration and selection. Supply 8192 OPNA bytes in opna_rhythm and set check_crc to 1 for CRC validation. Set initial_gain before open. |
 | Render | After open use position, track, control, pull, seek and seek_seconds. C capacities and actual lengths count stereo frames. C++ spans count interleaved floats. Successful zero output means end. Each tap requires separate storage at least as large as the master. |
 | Loop | AUTO follows the song. REPEAT uses repeats extra passes. Unlimited UNBOUNDED returns has_total=0 and total_frames=UINT64_MAX. limit_ticks counts 44100 Hz ticks, zero for no limit. |
@@ -184,7 +184,7 @@ YM2151 and OPN FM voices use group 0. KEY_ON reflects any operator enabled by th
 YM2413 voice 6 becomes bass drum, 7 hi-hat/snare and 8 tom/cymbal. IDs and settings persist. Check state.kind for the current role. Paired key-on means at least one is on. Members cannot be controlled separately.
 
 - Enumerate with voice_count(key) and voice(key, index). Mute and solo report requested settings. voice_control(key, id, field, enabled) combines them within the instance. Multiple solos are allowed, mute wins. Solo requires all voices to support muting.
-- voice_state(key, id).time is core time. Changes start with newly generated PCM. Lookahead, device queues and shared NES filter history may retain old sound. Muting keeps computation running. Seeking replays from the beginning with current settings, without replaying past control changes.
+- voice_state(key, id).time is core time. Changes start with newly generated PCM. Lookahead, device queues and shared NES filter history may retain old sound. Muting keeps computation running. Seeking produces the same result as replaying from the beginning with current settings. It does not replay past control changes.
 - Use only valid_fields. Base Hz comes from clock and period registers and excludes effects such as vibrato. See the core table above for the meaning of `level`. For example, NES reports pulse/noise volume, DMC DAC value or FDS gain. Use Voice Peak for the Triangle meter. Triangle has no LEVEL field. Nonlinear mixing can make isolated sums differ from the mix.
 
 ## Patches
@@ -245,7 +245,7 @@ Handle VGM_UNSUPPORTED in C or PlayerError in C++ and continue playback without 
 
 ## Preparing program input
 
-Player 1.6 provides explicit entry points for KSS, HES, NSF v1, SPC and PSF1. The standard build supports KSS programs with MSX PSG, SCC, SCC+ and FMPAC. After probing a supported program, select a zero-based song as shown below. Match resource names against names known to the application. Never treat a name from the input as a file path.
+Player 1.6 provides explicit entry points for KSS, HES, NSF v1, SPC, PSF1, MDX, FMP and ZMD. The standard build supports KSS programs with MSX PSG, SCC, SCC+ and FMPAC. After probing a supported program, select a zero-based song as shown below. Match resource names against names known to the application. Never treat a name from the input as a file path.
 
 ```cpp
 void start_program(vgm::Player& p, uint32_t song) {
@@ -258,7 +258,38 @@ void start_program(vgm::Player& p, uint32_t song) {
 
 Before calling this function, use program_info() and resource_name(i), then call add_resource(name, bytes) for each missing resource. You can select a song within first through last even when the count is unknown. See [timing and lifetime](player-reference.en.md).
 
+### Z-MUSIC (ZMD) and ZPD
+
+Player 1.6 builds with ZMD support report format 11, version 0x20 (Ver.2) or 0x30 (Ver.3), and song ID 0. Earlier builds of 1.6 and builds with VGM_ENABLE_ZMD=OFF cannot open ZMD. The default is 180 seconds plus a five-second fade.
+
+After probe, check program_info().resources. For an external bank, pass the exact name from resource_name(0) and the ZPD bytes to add_resource before open_program. Registration copies the bytes. Opening checks the bank structure. Embedded banks need no external input. Register the YM2151 and OKIM6258 cores required by the track assignments. See the [CLI examples](render.en.md) and [limitations](open-issues.en.md).
+
+### FMP and PVI2
+
+Player 1.6 builds with FMP support recognize PC-98 FMC formats 1–3 as format 10. The version is the byte following FMC. Song ID 0 uses the first comment line as its title. Earlier 1.6 libraries and builds with VGM_ENABLE_FMP=OFF lack this support. Inputs that also parse as MDX or PMD are rejected.
+
+After probe, check program_info and resource_name. ADPCM tone references require a PVI2 bank even when start and end addresses come from the song. The player appends .PVI if the name lacks an extension. Pass the exact case-sensitive virtual name and bank bytes to add_resource before open_program. There is no file search. Playback defaults to 180 seconds and a five-second fade.
+
+PVI2 has a 528-byte header with 128 entries and up to 256 KiB of waveform data. Start and end are inclusive 32-byte block numbers. Referencing an external (0,0) entry is unsupported. Supply the separate 8 KiB rhythm ROM through opna_rhythm.
+
+### MDX, PDX and PCM8
+
+Player 1.6 builds with MDX support report format 8, version 0 and one song at ID 0. Earlier 1.6 builds and builds with VGM_ENABLE_MDX=OFF lack this format. MDX has no magic signature, so the parser checks the title delimiter, part table and command boundaries.
+
+After probe, check warnings and the resource list. For a declared name of B, load the matching B.pdx in the application, call `p.add_resource("B", bank);` and then `p.open_program(p.options());`. Do not append a file extension to the declared name. No registration is needed if no name is declared. Pass either an uncompressed external PDX bank or an X68000 LZX 0.42 bank directly. Registration decompresses the latter and checks sample ranges in both cases. Empty referenced samples prevent playback. Single-channel MDX and PCM8 both use 12-bit ADPCM. This choice is specific to MDX.
+
+For PCM8, use `{VGM_PLAYER_PCM8, 0}` for the 62,500 Hz stereo track. Voice IDs 0–7 correspond to parts P–W. Query active and key-on flags, and check valid_fields for pan and sample number (instrument). Frequency and level are unavailable. Use stereo peaks before voice mute to meter each part. Seeking replays from the beginning.
+
+The player uses YM2151 for eight FM voices and OKIM6258 for one ADPCM voice. The built-in YM2151 handles each voice's release and attack even when they share a timestamp. Playback defaults to 180 seconds plus a five-second fade. The chips keep running until the requested end even if all parts finish early. Seeking replays from the beginning.
+
 ### PSF1 and MiniPSF playback and metadata
+
+**Repeated seeks within one track** can reuse snapshots automatically in the built-in PSF1 and MiniPSF player. No extra API call is needed. For example, after generating 60 seconds, seeking back to 15 seconds requires only three seconds of replay if the snapshot at 12 seconds is still available. The player must still execute any unvisited interval. The seek limit remains 600 seconds from the start.
+
+- Playback and seeking save up to 20 snapshots at four-second intervals. When full, the player discards the oldest by insertion order. If no usable snapshot exists at or before the target, replay starts at the beginning.
+- Each playback uses at most the smaller of 64 MiB and the remaining `memory` budget for snapshot data. Allow 4 MiB for temporary storage and bookkeeping and 3 MiB per snapshot. Less than 7 MiB available disables saving. Allocation failure during capture or restoration disables snapshots for the rest of that playback.
+- Seeking to zero discards all snapshots. Changing track gain or track or voice mute or solo also discards them and suspends saving until replay from the beginning with the current settings. Snapshots never carry over to another playback or file.
+- Registering an event observer forces replay from the beginning while it is attached. Voice state and peak queries and track PCM taps can still use snapshots without an observer. Obtain fresh sample information after seeking.
 
 Use Player 1.6 `probe` or `vgmplay info song.psf --songs --json` to read the title, artist and times of a PSF1 file. Song ID 0 corresponds to `song.psf,1` or `song.psf,$00` in a playlist. Duration and fade independently prefer explicit values, playlist entries, tags and finally defaults (180 and 5 seconds). `chip(0)` reports VGM_PLAYER_SPU (0xF1, instance 0, 33868800 Hz). `volume(0).effective_main` reports the signed volume factor (default 1) without ReplayGain.
 
@@ -331,7 +362,7 @@ Use uncompressed KSCC or KSSX with zero or 16 extra header bytes. Standard build
 
 ## Songs and playlists (Player 1.6)
 
-After probe, call catalog(). VGM, VGZ, S98, SPC and PSF1 have one song. A 16-byte KSSX extension declares an inclusive first to last range. Without an extension, has_count and list_count are zero. The range 0–255 describes possible selectors. Use song_at(index) for an internal list position and song_info(id) for a driver selector.
+After probe, call catalog(). VGM, VGZ, S98, SPC, PSF1, MDX, FMP and ZMD have one song. A 16-byte KSSX extension declares an inclusive first to last range. Without an extension, has_count and list_count are zero. The range 0–255 describes possible selectors. Use song_at(index) for an internal list position and song_info(id) for a driver selector.
 
 The playlist is independent of the input. This example assumes the first row references KSS. Check row.file and row.format and load the matching file in your application. resolve returns effective times and their sources before playback. Handle failures with PlayerError.
 

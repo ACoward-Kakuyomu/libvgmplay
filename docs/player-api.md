@@ -35,7 +35,7 @@ if (format.format == VGM_PLAYER_FORMAT_S98 && format.format_version == 3) {
 
 ## インストール先からの利用
 
-`find_package(libvgmplay 1.2.0 CONFIG REQUIRED)` とし、`libvgmplay_DIR` で展開先の `lib/cmake/libvgmplay` を指定してください。展開先の `VERSION.txt` が `1.2.0` であることを確認してください。1.1.0 用の既存バイナリは Player 1.4 までの関数表を引き続き要求できます。新しい C++ ラッパーには Player 1.6 が必要です。
+`find_package(libvgmplay 1.3.0 CONFIG REQUIRED)` とし、`libvgmplay_DIR` で展開先の `lib/cmake/libvgmplay` を指定してください。展開先の `VERSION.txt` が `1.3.0-rc.1` であることを確認してください。1.1.0 用の既存バイナリは Player 1.4 までの関数表を引き続き要求できます。C++ ラッパーには Player 1.6 が必要です。1.2.0 でも同じ ABI を使いますが、MDX・FMP・ZMD と PCM8 の識別定数を利用するには新しいヘッダーと対応ライブラリの両方が必要です。
 
 再生用 API は、音源を実装する [Plugin API 1.0](plugin-sdk.md) と独立している。両者はチップ ID、status、書込み、Voice などの固定幅型を共有する。Player はデバイスを開かない。
 
@@ -79,7 +79,7 @@ void render(std::span<const uint8_t> file) {
 | 目的 | Player の対応 |
 |---|---|
 | 登録と選択 | add_standard、信頼した絶対パスだけを load、core_count と core で対応組を列挙。choose は chip と instance、全インスタンスなら VGM_PLAYER_ALL_INSTANCES。明示指定失敗時は代替しない |
-| 入力 | probe で VGM/VGZ・S98・KSS・HES・NSF v1・SPC・PSF1 の入力を1件保持。info、chip、warning は音源登録なしでも使用可。C++ は互換モードが既定。厳密な解析は `player.probe(bytes, VGM_PLAYER_STRICT)`。C はモードを明示する |
+| 入力 | probe で VGM/VGZ・S98・KSS・HES・NSF v1・SPC・PSF1・MDX・FMP・ZMD の入力を1件保持。info、chip、warning は音源登録なしでも使用可。C++ は互換モードが既定。厳密な解析は `player.probe(bytes, VGM_PLAYER_STRICT)`。C はモードを明示する |
 | vgm_player_options | defaults または C++ の options() で 48 kHz、帯域制限 SRC、等倍を取得。YM2413 / VRC7 は内蔵音色で再生可能。差し替え時は登録・選択後に required_bank を照会。OPNA は opna_rhythm に8192バイト、CRC 指定時は check_crc も1。initial_gain は open 前に設定 |
 | 生成 | open 後に position、track、control、pull、seek、seek_seconds。C の容量と実長はステレオフレーム数、C++ span は交互配置 float の要素数。正常時の実長0は終了。tap にはマスターと同じ容量以上の別領域を渡す |
 | ループ | AUTO は曲の設定、REPEAT の repeats は追加回数。UNBOUNDED で上限なしなら has_total が0、total_frames は UINT64_MAX。limit_ticks は 44100 Hz 単位、0は上限なし |
@@ -184,7 +184,7 @@ YM2151 と OPN 系の FM は group 0。KEY_ON は最後の手動キー指示で1
 YM2413 の ID 6 はバスドラム、7 はハイハットとスネア、8 はタムとシンバルに切り替わる。ID と設定は維持し、動作中の種類は state.kind で判別する。ペアの key-on は少なくとも一方のオンを示す。リズム時のペア内の個別制御はできない。
 
 - voice_count(key) と voice(key, index) で列挙する。各要素の mute / solo は指定値。voice_control(key, id, field, enabled) は同じ音源・instance 内で合成し、複数 solo と mute 優先を許す。solo は全声を消音制御できる場合のみ有効。
-- voice_state(key, id) の time はコアの時刻。次のコア生成分から変更するため、先読み済みの PCM とデバイスキューには以前の音が残る。NES では共有フィルターの履歴も残る。消音中も内部計算は続行する。seek では現設定で最初から演奏を再実行する。過去の操作履歴は再生しない。
+- voice_state(key, id) の time はコアの時刻。次のコア生成分から変更するため、先読み済みの PCM とデバイスキューには以前の音が残る。NES では共有フィルターの履歴も残る。消音中も内部計算は続行する。seek の結果は現設定で先頭から再実行した場合と同じになる。過去の操作履歴は再生しない。
 - 状態の valid_fields が示す値だけを使う。基準 Hz はクロックと周期レジスタ由来で、ビブラート等を含む実測音程とは異なる。`level` の意味は上のコア別対応表を参照。例えば NES ではパルス・ノイズの音量、DMC の DAC 値、FDS のゲインを表す。Triangle の音量表示には LEVEL ではなく Voice Peak を使う。非線形混合があるため単独音の和との一致を保証しない。
 
 ## 音色の指定
@@ -245,7 +245,7 @@ while (player.pull(audio)) {
 
 ## 実行型入力の準備
 
-Player 1.6 にはKSS・HES・NSF v1・SPC・PSF1を明示的に開く関数があります。標準ビルドでは MSX PSG・SCC・SCC+・FMPAC の KSS に対応します。次の例は、対応形式を probe した直後に呼び、曲を0始まりで選択します。必要な資源はアプリ側の既知の名前と照合してください。入力に書かれた名前をそのままファイルパスとして使わないでください。
+Player 1.6 にはKSS・HES・NSF v1・SPC・PSF1・MDX・FMP・ZMD を明示的に開く関数があります。標準ビルドでは MSX PSG・SCC・SCC+・FMPAC の KSS に対応します。次の例は、対応形式を probe した直後に呼び、曲を0始まりで選択します。必要な資源はアプリ側の既知の名前と照合してください。入力に書かれた名前をそのままファイルパスとして使わないでください。
 
 ```cpp
 void start_program(vgm::Player& p, uint32_t song) {
@@ -258,7 +258,38 @@ void start_program(vgm::Player& p, uint32_t song) {
 
 事前に program_info() と resource_name(i) を使い、未供給の各資源に add_resource(name, bytes) を呼びます。曲数不明でも first〜last の範囲内で選べます。[時間指定と寿命](player-reference.md)も参照してください。
 
+### Z-MUSIC（ZMD）と ZPD
+
+Player 1.6 の ZMD 対応ビルドでは形式値11、版は Ver.2 が 0x20、Ver.3 が 0x30、単曲 ID は0です。旧版の1.6や VGM_ENABLE_ZMD=OFF の構成では開けません。既定の演奏時間は180秒、フェードは5秒です。
+
+probe 後に program_info().resources を確認します。外部波形が必要な場合は resource_name(0) の名前と完全に一致する名前と ZPD の内容を open_program の前に add_resource で渡します。登録時に内容をコピーし、演奏開始時に波形表を検査します。埋込み波形の外部指定は不要です。トラックの割当に応じて YM2151・OKIM6258 のコアを登録します。[CLI の例](render.md)と[制限事項](open-issues.md)も参照してください。
+
+### FMP と PVI2
+
+Player 1.6 の FMP 対応ビルドは PC-98 の FMC 形式1〜3を形式値10、版は FMC 直後の1バイト、曲 ID は0として返します。先頭コメント行を曲名として表示します。既存の1.6ライブラリや VGM_ENABLE_FMP=OFF の構成では利用できません。MDX や PMD と二重に成立する入力は拒否します。
+
+probe 後に program_info と resource_name を確認します。ADPCM の音色参照がある場合は曲内の設定を使う場合も PVI2 が必要です。拡張子がなければ .PVI を補います。表示された仮想名を大文字小文字も含めてそのまま add_resource に渡し、open_program で開始します。ライブラリはファイルを探索しません。既定は180秒とフェード5秒です。
+
+PVI2 は先頭528バイトに128組の索引を含み、波形は最大256 KiB。開始・終了は32バイト単位で両端を含みます。外部索引の (0,0) を参照する場合は未対応です。リズム用の8 KiB ROM は別途 opna_rhythm で渡します。
+
+### MDX、PDX と PCM8
+
+Player 1.6 の MDX 対応ビルドでは、形式 ID 8、版0、単曲 ID 0 です。旧版の 1.6 ライブラリや VGM_ENABLE_MDX=OFF の構成では認識しません。専用の識別子がないため、タイトル終端とパート表、命令境界を検査します。
+
+probe 後に警告と資源一覧を確認します。例えば宣言名が B なら、アプリで対応する B.pdx を読み、`p.add_resource("B", bank);` の後に `p.open_program(p.options());` を呼びます。宣言名に拡張子を追加しないでください。宣言がなければ登録は不要です。外部 PDX は未圧縮のバンクも X68000 用 LZX 0.42 の圧縮バンクも、そのまま登録できます。圧縮バンクは登録時に展開し、未圧縮の場合と同じ波形範囲の検査を行います。必要な波形が空の場合は演奏できません。MDX の単声と PCM8 はともに12ビットで ADPCM を復号します。VGM と ZMD の設定は変わりません。
+
+PCM8 の 62,500 Hz ステレオトラックは `{VGM_PLAYER_PCM8, 0}` で指定します。声 ID 0〜7 はパート P〜W に対応します。発音状態とキーオンを取得でき、定位と波形番号（instrument）は valid_fields を確認して使います。周波数と設定音量は無効です。メーターには声別ミュート前の左右ピークを使えます。シークは先頭から再実行します。
+
+FM 8声は YM2151、単声 ADPCM は OKIM6258 を使います。組込み YM2151 は同じ時刻の離鍵と再発音を声ごとに処理します。既定は本編180秒とフェード5秒です。パート終了後も指定時刻まで音源を進めます。シークは先頭から再実行します。
+
 ### PSF1・MiniPSF の再生と情報取得
+
+**同じ曲の中を繰り返し移動する場合**、組込みの PSF1・MiniPSF プレーヤーは演奏状態を自動で保存します。追加の API 呼出しは不要です。例えば60秒まで生成してから15秒へ戻ると、12秒の保存点が残っていれば、そこから3秒分だけ再実行します。まだ生成していない区間は実行が必要です。シーク先の上限は従来どおり先頭から600秒です。
+
+- 通常再生中とシーク中に、4秒ごとに最大20点を保持します。満杯になると保存した順に古い点を捨てます。目標以前に使える点がなければ先頭から再実行します。
+- 追加のデータ領域は再生ごとに既存の `memory` 予算の残量と64 MiBの小さい方が上限です。復元準備などに4 MiB、1点当たり3 MiBを見込み、残量が7 MiB未満なら保存しません。保存や復元のためのメモリを確保できないときは、その再生では以後保存を停止します。
+- 先頭に戻すと保存点を破棄します。トラックのゲイン、トラックや声のミュート・ソロを変更した場合も破棄し、現設定で先頭から再実行するまで保存を再開しません。保存点は別の再生やファイルには引き継ぎません。
+- イベント通知を登録している間は先頭から再実行します。Voice 状態やピークの照会、トラック別の PCM 取得には保存点を利用できます。シーク後は試料の情報を再取得してください。
 
 Player 1.6 の `probe` と `vgmplay info song.psf --songs --json` で PSF1 の曲名・作者・時間を取得できます。曲 ID は0、一覧では `song.psf,1` または `song.psf,$00` です。演奏時間とフェードは個別に明示値、一覧、タグ、既定値（180秒と5秒）の順で解決します。`chip(0)` は VGM_PLAYER_SPU（0xF1、インスタンス0、33868800 Hz）、`volume(0).effective_main` は符号付きの volume（省略時1）です。ReplayGain は加算しません。
 
@@ -331,7 +362,7 @@ probe 後に open_program で初期曲または指定した ID を、open_entry 
 
 ## 曲一覧とプレイリスト（Player 1.6）
 
-probe 後に catalog() を確認します。VGM・VGZ・S98・SPC・PSF1 は単曲です。KSSX の16バイト拡張では first〜last の両端を含む曲数を返します。追加長0では has_count=0、list_count=0 です。0〜255 は選択範囲です。song_at(index) は一覧位置、song_info(id) はドライバー番号から照会します。
+probe 後に catalog() を確認します。VGM・VGZ・S98・SPC・PSF1・MDX・FMP・ZMD は単曲です。KSSX の16バイト拡張では first〜last の両端を含む曲数を返します。追加長0では has_count=0、list_count=0 です。0〜255 は選択範囲です。song_at(index) は一覧位置、song_info(id) はドライバー番号から照会します。
 
 外部一覧は入力と独立しています。次の例では先頭行が KSS を参照すると仮定します。実際には row.file と row.format を確認し、アプリで対応するファイルを読み込みます。resolve は再生前に有効な時間と出典を返します。各呼出しの失敗は PlayerError で扱います。
 

@@ -4,7 +4,7 @@
 
 [変更履歴](CHANGELOG.md)
 
-libvgmplay は、チップチューンの再生とステレオ PCM レンダリングのためのクロスプラットフォーム C++20 ライブラリです。音源への書き込みを記録した VGM や S98 も、CPU エミュレーションが必要な NSF や PSF1 も、共通の Player API で扱えます。
+libvgmplay は、チップチューンの再生とステレオ PCM レンダリングのためのクロスプラットフォーム C++20 ライブラリです。VGM や S98 の音源ログ、NSF や PSF1 のような CPU エミュレーションを使う形式、MDX・FMP・ZMD の演奏データを、共通の Player API で扱えます。
 
 アプリケーションは C API または C++20 ラッパーを使って PCM を取得し、音声機器への出力を管理します。ライブラリは共有・静的リンクに対応します。音源コアを交換でき、[Plugin SDK](docs/plugin-sdk.md) で独自のコアを追加できます。
 
@@ -24,6 +24,9 @@ libvgmplay は、チップチューンの再生とステレオ PCM レンダリ�
 |---|---|---|
 | VGM / VGZ | ゲーム機・アーケード・PC | VGM 1.00〜1.71、1.72 系の一部拡張、gzip 圧縮 VGM |
 | S98 | 日本のレトロ PC など | 非圧縮 V3 と非圧縮 V1 の一部 |
+| FMP | PC-98 | FMC 形式1〜3、YM2608、PVI2。PPZ8・PDZF は未対応 |
+| Z-MUSIC（ZMD） | X68000 | Ver.2・Ver.3 の一部。YM2151 と ZPD による単声 ADPCM |
+| MDX | X68000 | YM2151 と PDX の単声 ADPCM または PCM8 の最大8声 |
 | KSS | MSX | PSG、SCC、SCC+、FMPAC（YM2413） |
 | HES | PC エンジン | 内蔵 PSG |
 | NSF | ファミコン / NES | NSF v1、内蔵 APU と拡張音源6種 |
@@ -45,7 +48,7 @@ find_package(libvgmplay CONFIG REQUIRED)
 target_link_libraries(my_player PRIVATE libvgmplay::shared)
 ```
 
-`my_player` はアプリのターゲット名に置き換えます。静的リンクには `libvgmplay::static` と C++ リンカーを使います。`runtime/VERSION.txt` が `1.2.0` であることを確認してください。
+`my_player` はアプリのターゲット名に置き換えます。静的リンクには `libvgmplay::static` と C++ リンカーを使います。`runtime/VERSION.txt` が `1.3.0-rc.1` であることを確認してください。
 
 ### CLI で試す
 
@@ -67,7 +70,7 @@ CLI と C++ は互換モードが既定です。補正や音源の除外は警�
 
 - YM2413 と VRC7 は内蔵の独自 MIT 音色で再生でき、[外部音色に差し替えられます](docs/player-guide.md)。
 - YM2608 のリズム ROM や YMF278B の波形 ROM は必要に応じて利用者が用意します。波形 ROM を含まない YMF278B の曲には `--opl4-rom wave.rom` で 2 MiB の ROM イメージを指定できます。[Yamaha 音源のメモリ構成](docs/yamaha.md)を参照してください。
-- MiniPSF の依存ファイルはアプリ側で読み込んで登録します。CLI では `--resource 名前 ファイル` を使います。[Player API](docs/player-api.md)に依存解決の手順があります。
+- ZMD の ZPD、FMP の PVI2、MDX の PDX と MiniPSF の依存ファイルはアプリ側で読み込んで登録します。CLI では `--resource 名前 ファイル` を使います。[Player API](docs/player-api.md)に依存解決の手順があります。
 
 ## ドキュメント
 
@@ -116,7 +119,7 @@ macOS で同じ下限を指定して再ビルドするには、初回の CMake �
 
 全件を照合する場合は、同じ版の4アーカイブと `SHA256SUMS` を同じディレクトリに置きます。Linux では `sha256sum -c SHA256SUMS`、macOS では `shasum -a 256 -c SHA256SUMS` で照合します。Windows では `Get-FileHash -Algorithm SHA256 <ファイル名>` の結果を対応する行と比較します。
 
-1.2.0 は配布用のコード署名・公証を行っていません。OS が警告を表示したり実行を制限したりすることがあります。同じ配布先のチェックサムだけでは配布者の本人性は確認できません。
+1.3.0-rc.1 は配布用のコード署名・公証を行っていません。OS が警告を表示したり実行を制限したりすることがあります。同じ配布先のチェックサムだけでは配布者の本人性は確認できません。
 
 ## ライセンス
 

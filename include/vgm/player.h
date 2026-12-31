@@ -24,6 +24,11 @@ extern "C" {
 #define VGM_PLAYER_FORMAT_NSF UINT32_C(5)
 #define VGM_PLAYER_FORMAT_SPC UINT32_C(6)
 #define VGM_PLAYER_FORMAT_PSF1 UINT32_C(7)
+#define VGM_PLAYER_FORMAT_MDX UINT32_C(8)
+#define VGM_PLAYER_FORMAT_FMP UINT32_C(10)
+#define VGM_PLAYER_FORMAT_ZMD UINT32_C(11)
+/* Player 1.6 MDX PCM8 track only, instance 0. Not a plugin chip ID. */
+#define VGM_PLAYER_PCM8 UINT32_C(0xf2)
 /* Player 1.6 PSF1 track only, instance 0. Not a plugin chip ID. */
 #define VGM_PLAYER_SPU UINT32_C(0xf1)
 /* Player 1.6 SPC track only, instance 0. Not a plugin chip ID. */

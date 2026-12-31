@@ -110,7 +110,7 @@ class Renderer {
     uint64_t position() const;
     uint64_t play_tick() const;
     uint64_t file_tick() const;
-    // Reset and replay. Out-of-range requests leave the current position intact.
+    // Replay from the start or a compatible PSF snapshot. Out-of-range requests preserve position.
     Status seek(uint64_t frame);
     Status seek_seconds(double seconds);
     double peak() const;

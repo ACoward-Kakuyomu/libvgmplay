@@ -2,6 +2,7 @@
 #include "machine.hpp"
 #include <vgm/player.h>
 #include <algorithm>
+#include <type_traits>
 
 namespace vgm::psx {
 namespace {
@@ -338,6 +339,41 @@ bool Timer::clock(bool blank, bool edge, bool source, unsigned index) {
     mode ^= 1024;
     return !(mode & 1024);
 }
+// Advance only complete branch/NOP pairs before the next peripheral event.
+// Timer edges, including the cycle after a target reset, stay in clock().
+unsigned Bus::idle_cycles(unsigned limit) {
+    const unsigned lines = refresh == 60 ? 263 : 314;
+    const unsigned period = refresh == 60 ? 33868800 / 60 : 33868800 / 50;
+    auto n = std::min(limit, (period - 1 - frame) / lines);
+    const bool horizontal = timers[1].mode & 256;
+    const bool divided = timers[2].mode & 512;
+    const auto phase8 = unsigned(cycles & 7);
+    for (unsigned i = 0; i < 3; ++i) {
+        const auto& t = timers[i];
+        // In mode 0x107 timer 1 starts at a frame edge and counts line edges.
+        // Neither can occur before the line boundary used to bound n.
+        const bool sync107 = i == 1 && (t.mode & 0x3ff) == 0x107;
+        if (((t.mode & 1) && !sync107) || t.hold || !(t.mode & (128 | 1024)) ||
+            t.count == 65535 || ((t.mode & 8) && t.count == t.target))
+            return 0;
+        if (i == 1 && horizontal)
+            continue;
+        const unsigned edge = t.target > t.count ? t.target : 65535;
+        const auto distance = edge - t.count;
+        n = std::min(n, (i == 2 && divided ? 8 * distance - phase8 : distance) - 1);
+    }
+    n &= ~1u;
+    if (!n)
+        return 0;
+    frame += lines * n;
+    cycles += n;
+    timers[0].count += uint16_t(n);
+    if (!horizontal)
+        timers[1].count += uint16_t(n);
+    timers[2].count += uint16_t(divided ? (phase8 + n) / 8 : n);
+    io = 0;
+    return n;
+}
 void Bus::clock() {
     ++cycles;
     const unsigned lines = refresh == 60 ? 263 : 314;
@@ -444,6 +480,7 @@ size_t Console::drain(std::span<float> out) {
 }
 Status Console::reset() {
     cpu = {};
+    retired_total = 0;
     pending_warning.reset();
     cpu.pc = image.pc;
     cpu.next = image.pc + 4;
@@ -452,6 +489,29 @@ Status Console::reset() {
     reset_frames();
     count = 0;
     return {};
+}
+std::unique_ptr<Console::Snapshot> Console::save_for_seek() const {
+    if (count || frames_pending() || pending_warning || retired_total > seek_limit_)
+        return {};
+    auto point = std::make_unique<Snapshot>(execution_state(), cpu, bus);
+    point->execution.used.seek = retired_total;
+    // A replay from zero never inspects sample ranges until the seek finishes.
+    // Keep the trigger and the start address/generation from the last key-on.
+    for (auto& range : point->bus.spu.sources) {
+        range.examined = false;
+        range.length = 0;
+        range.material = 0;
+    }
+    return point;
+}
+void Console::restore_for_seek(Snapshot&& point) noexcept {
+    static_assert(std::is_nothrow_move_assignable_v<Bus>);
+    restore_execution(point.execution);
+    retired_total = used_.seek;
+    cpu = point.cpu;
+    bus = std::move(point.bus);
+    count = 0;
+    reset_frames();
 }
 bool Console::cycle(bool sample) {
     pc = cpu.pc;
@@ -521,13 +581,36 @@ Result<Step> Console::advance(uint64_t end, unsigned tenths, bool replay) try {
         if (offset >= stop)
             break;
         used_.begin_tick(tick);
-        for (; offset < stop; ++offset) {
-            const bool retired = cycle(offset + 1 == period);
-            if (auto reason = used_.charge(retired, bus.io, replay, max_io, seek_limit_))
-                return context({ErrorCode::overflow, reason, {}, {}}, tick);
-            if (!bus.cycles)
-                return context({ErrorCode::overflow, "machine cycle overflow", {}, {}}, tick);
+        const auto before = used_.second;
+        // Finish an initial delay slot before probing. Once the CPU is busy,
+        // run to the horizon without further checks for a newly entered loop.
+        auto until = cpu.slot ? offset + 1 : offset;
+        while (offset < stop) {
+            for (; offset < until; ++offset) {
+                const bool retired = cycle(offset + 1 == period);
+                if (auto reason = used_.charge(retired, bus.io, replay, max_io, seek_limit_))
+                    return context({ErrorCode::overflow, reason, {}, {}}, tick);
+                if (!bus.cycles)
+                    return context({ErrorCode::overflow, "machine cycle overflow", {}, {}}, tick);
+            }
+            if (offset == stop)
+                break;
+            until = stop;
+            const auto room = std::min(stop, period - 1) - offset;
+            auto budget = used_;
+            if (room < 2 || !cpu.idle_pair(bus) || room > UINT64_MAX - bus.cycles ||
+                budget.charge(room, 0, replay, max_io, seek_limit_))
+                continue;
+            if (const auto n = bus.idle_cycles(room)) {
+                pc = cpu.pc + 4; // Last NOP. The CPU is back at the branch.
+                used_.charge(n, 0, replay, max_io, seek_limit_);
+                offset += n;
+                // Execute the peripheral edge normally, then recheck live code and IRQs.
+                until = std::min(stop, offset + 2);
+            }
         }
+        // Both paths charge retired instructions, excluding DMA and CPU stalls.
+        retired_total += used_.second - before;
     }
     report_compatibility();
     return Step{{end, uint32_t((uint64_t(tenths) << 32) / 10)}, {}};

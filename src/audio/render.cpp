@@ -2,12 +2,16 @@
 #include <vgm/render.hpp>
 #include "file_volume.hpp"
 #include "../machine/machine.hpp"
+#ifdef VGM_ENABLE_PSF1
+#include "../machine/psx/machine.hpp"
+#endif
 #include "../backend/opll_melody.hpp"
 #include "original_opll.hpp"
 #include "../backend/msm5205.hpp"
 #include "../backend/msm5232.hpp"
 #include "../backend/okim6258.hpp"
 #include "../backend/s98_opna.hpp"
+#include "../backend/mdx_opm.hpp"
 #include <samplerate.h>
 #include <zlib.h>
 #include <vgm/scheduler.hpp>
@@ -219,6 +223,8 @@ struct Track {
     std::vector<uint8_t> melody, opll_rhythm;
     bool custom_melody{}, default_rhythm{};
     bool s98_opna{};
+    std::span<const uint8_t> opna_ram;
+    bool mdx_opm{};
     uint8_t ay_pan{};
     std::array<uint8_t, VGM_MAX_CHANNELS> mute{};
     Status restore(ChipKey key, const std::vector<uint8_t>& rhythm, const std::vector<uint8_t>& opl4_rom) {
@@ -238,6 +244,10 @@ struct Track {
             enable_s98_opna_retrigger(core);
 #endif
         }
+#ifdef VGM_CORE_YAMAHA
+        if (mdx_opm)
+            enable_mdx_opm_retrigger(core);
+#endif
         if (initialize_pokey) {
             vgm_write_v1 skctl{sizeof(skctl), VGM_WRITE_REG, 0, 15, 3, 8, 0, 0};
             if (core.factory.api->write(core.instance.get(), &skctl) != VGM_OK)
@@ -282,13 +292,20 @@ struct Track {
             images = 1;
             return {};
         }
+        if (!opna_ram.empty()) {
+            vgm_memory_v1 ram{sizeof(ram), VGM_REGION_RAM, 0, 0, 0x40000, 0, opna_ram.size(), opna_ram.data()};
+            if (!core.factory.api->write_memory ||
+                core.factory.api->write_memory(core.instance.get(), &ram) != VGM_OK)
+                return Diagnostic{ErrorCode::unsupported, "OPNA ADPCM RAM rejected", {}, key};
+            images |= 1;
+        }
         if (key.id != ChipId::ym2608 || rhythm.empty())
             return {};
         vgm_memory_v1 m{sizeof(m), VGM_REGION_ROM, 1, 0, 8192, 0, 8192, rhythm.data()};
         if (!core.factory.api->write_memory ||
             core.factory.api->write_memory(core.instance.get(), &m) != VGM_OK)
             return Diagnostic{ErrorCode::unsupported, "OPNA rhythm ROM rejected", {}, key};
-        images = 2;
+        images |= 2;
         return {};
     }
     // Return the missing region bit before a key-on or wave header fetch.
@@ -536,6 +553,121 @@ static std::optional<uint64_t> end_after(const Song& song, uint64_t repeats) {
 }
 
 struct Renderer::State {
+#ifdef VGM_ENABLE_PSF1
+    struct SeekPoint {
+        uint64_t position, elapsed, phase, index, base, received, expected, tick, remainder;
+        size_t cursor, first_warning, last_warning;
+        std::unique_ptr<psx::Console::Snapshot> console;
+        std::vector<float> pcm, filtered;
+        decltype(Track::converter) converter;
+
+        static decltype(converter) clone(SRC_STATE* src) {
+            auto* copy = src ? src_clone(src, nullptr) : nullptr;
+            if (src && !copy)
+                throw std::bad_alloc{};
+            return {copy, src_delete};
+        }
+        bool fits() const {
+            const auto& bus = console->bus;
+            return sizeof(*this) + sizeof(*console) + bus.ram.capacity() +
+                   sizeof(uint16_t) * bus.sound.capacity() + (converter ? 320 * 1024 : 0) +
+                   sizeof(float) * (pcm.capacity() + filtered.capacity()) <= PsfImage::point_bytes;
+        }
+    };
+    psx::Console* console{};
+    // Insertion order is independent of playback order after a backward seek.
+    std::vector<std::unique_ptr<SeekPoint>> points;
+    size_t slots{};
+    size_t warning_start{};
+    uint64_t capture_at{};
+    void schedule_capture() {
+        const auto next = position + 4ull * rate;
+        capture_at = console && !observer && next <= Machine::max_seek_seconds * rate &&
+                     next < frames ? next : 0;
+    }
+    void capture() {
+        schedule_capture();
+        if (elapsed == ticks || std::ranges::any_of(points, [&](const auto& p) {
+                return p->position == position;
+            }))
+            return;
+        try {
+            if (points.size() == slots)
+                points.erase(points.begin());
+            auto saved = console->save_for_seek();
+            if (!saved)
+                return;
+            const auto& t = tracks.begin()->second;
+            auto p = std::make_unique<SeekPoint>(position, elapsed, t.phase, t.index, t.base,
+                t.received, t.expected, t.tick, t.remainder, t.cursor, warning_start, warnings.size(),
+                std::move(saved), t.pcm, t.filtered, SeekPoint::clone(t.converter.get()));
+            if (p->fits())
+                points.push_back(std::move(p));
+        } catch (const std::bad_alloc&) {
+            invalidate();
+            console = nullptr; // Disable the optional optimization for this session.
+        }
+    }
+    bool restore_point(uint64_t frame) {
+        const SeekPoint* point = nullptr;
+        for (const auto& candidate : points)
+            if (candidate->position <= frame && (!point || candidate->position > point->position))
+                point = candidate.get();
+        if (!point)
+            return false;
+        const auto& p = *point;
+        try {
+            auto saved = std::make_unique<psx::Console::Snapshot>(*p.console);
+            auto pcm = p.pcm, filtered = p.filtered;
+            auto converter = SeekPoint::clone(p.converter.get());
+            // Replay just the run-time warnings from the skipped prefix, in order.
+            size_t budget = 512 * 1024;
+            for (size_t i = p.first_warning; i < p.last_warning; ++i) {
+                const auto bytes = sizeof(Diagnostic) + warnings[i].message.size() + 1;
+                if (bytes > budget)
+                    return false;
+                budget -= bytes;
+            }
+            std::vector<Diagnostic> prefix(warnings.begin() + p.first_warning,
+                                           warnings.begin() + p.last_warning);
+            warnings.insert(warnings.end(), std::make_move_iterator(prefix.begin()),
+                            std::make_move_iterator(prefix.end()));
+            // No allocation or fallible operation after committing the warnings.
+            console->restore_for_seek(std::move(*saved));
+            position = p.position;
+            elapsed = p.elapsed;
+            schedule_capture();
+            auto& t = tracks.begin()->second;
+            t.phase = p.phase;
+            t.index = p.index;
+            t.base = p.base;
+            t.received = p.received;
+            t.expected = p.expected;
+            t.tick = p.tick;
+            t.remainder = p.remainder;
+            t.cursor = p.cursor;
+            t.pcm.swap(pcm);
+            t.filtered.swap(filtered);
+            t.converter.swap(converter);
+            t.bad = false;
+            t.current = t.target;
+            t.ramp = 0;
+            t.peak_status = VGM_OK;
+            t.peak_begin = 0;
+            return true;
+        } catch (const std::bad_alloc&) {
+            invalidate();
+            console = nullptr;
+            return false;
+        }
+    }
+#endif
+    void invalidate() {
+#ifdef VGM_ENABLE_PSF1
+        decltype(points){}.swap(points);
+        capture_at = 0;
+#endif
+    }
     const Song& source;
     std::vector<uint8_t> rhythm, opl4_rom;
     std::optional<uint64_t> repeats;
@@ -561,6 +693,46 @@ struct Renderer::State {
     void* user{};
     bool replay{}, peak_ready{true};
     uint64_t generation{};
+    Status rewind_to(uint64_t frame) {
+#ifdef VGM_ENABLE_PSF1
+        warning_start = warnings.size();
+        if (!frame)
+            invalidate();
+        if (restore_point(frame))
+            return {};
+#else
+        (void)frame;
+#endif
+        if (machine) {
+            if (auto error = machine->restart())
+                return error;
+        } else
+            scheduler.emplace(source, repeats);
+        elapsed = position = 0;
+        for (auto& [key, t] : tracks) {
+            if ((synchronous != key && t.core.factory.api->reset(t.core.instance.get()) != VGM_OK) ||
+                (t.converter && src_reset(t.converter.get()) != 0))
+                return Diagnostic{ErrorCode::core_failure, "seek reset failed", {}, key};
+            if (t.voice_api || t.monitor)
+                if (auto err = t.apply_voices(key))
+                    return err;
+            if (synchronous != key)
+                if (auto err = t.restore(key, rhythm, opl4_rom))
+                    return err;
+            t.peak_status = VGM_OK;
+            t.peak_begin = 0;
+            t.phase = t.index = t.base = t.received = t.expected = t.tick = t.remainder = t.cursor = 0;
+            t.current = t.target;
+            t.ramp = 0;
+            t.bad = false;
+            t.filtered.clear();
+            t.pcm.clear();
+        }
+#ifdef VGM_ENABLE_PSF1
+        schedule_capture();
+#endif
+        return {};
+    }
     void update_mix() {
         bool solo = std::ranges::any_of(tracks, [](const auto& pair) { return pair.second.settings.solo; });
         for (auto& [key, t] : tracks) {
@@ -778,32 +950,11 @@ Status Renderer::seek(uint64_t frame) {
     if (s.observer)
         s.observer(s.user, {nullptr, 0, false, true});
     s.peak_ready = false;
-    if (s.machine) {
-        if (auto error = s.machine->restart())
-            return error;
-    } else
-        s.scheduler.emplace(s.source, s.repeats);
-    s.elapsed = s.position = 0;
-    s.peak = 0;
-    for (auto& [key, t] : s.tracks) {
-        if ((s.synchronous != key && t.core.factory.api->reset(t.core.instance.get()) != VGM_OK) ||
-            (t.converter && src_reset(t.converter.get()) != 0))
-            return Diagnostic{ErrorCode::core_failure, "seek reset failed", {}, key};
-        if (t.voice_api || t.monitor)
-            if (auto err = t.apply_voices(key))
-                return err;
-        if (s.synchronous != key)
-            if (auto err = t.restore(key, s.rhythm, s.opl4_rom))
-                return err;
-        t.peak_status = VGM_OK;
-        t.peak_begin = 0;
-        t.phase = t.index = t.base = t.received = t.expected = t.tick = t.remainder = t.cursor = 0;
-        t.current = t.target;
-        t.ramp = 0;
-        t.bad = false;
-        t.filtered.clear();
-        t.pcm.clear();
+    if (auto error = s.rewind_to(frame)) {
+        s.invalidate();
+        return error;
     }
+    s.peak = 0;
     struct ReplayScope {
         bool& active;
         ~ReplayScope() { active = false; }
@@ -1079,6 +1230,10 @@ Result<Renderer> Renderer::open_impl(const Song& song, const Registry& registry,
         if (key == tone)
             request.required_caps |= paired_caps;
         const bool external_opl4 = key.id == ChipId::ymf278b && !o.opl4_rom.empty();
+        const auto ram = r.state->machine && key == ChipKey{ChipId::ym2608,0}
+                             ? r.state->machine->opna_ram() : std::span<const uint8_t>{};
+        if (!ram.empty())
+            request.required_caps |= VGM_CAP_RAM;
         if (external_opl4 || (key.id == ChipId::ym2608 && !o.opna_rhythm.empty()))
             request.required_caps |= VGM_CAP_ROM;
         const std::span<const vgm_config_option_v1> config{
@@ -1276,6 +1431,8 @@ Result<Renderer> Renderer::open_impl(const Song& song, const Registry& registry,
             track.custom_melody = bank.empty() || o.custom_melody;
         }
         track.s98_opna = song.s98 && key.id == ChipId::ym2608;
+        track.opna_ram = ram;
+        track.mdx_opm = program && program->mdx_opm_retrigger && key.id == ChipId::ym2151;
         if (auto err = track.restore(key, r.state->rhythm, r.state->opl4_rom))
             return *err;
         if (auto err = track.setup_converter(o.quality, o.rate, key))
@@ -1286,6 +1443,18 @@ Result<Renderer> Renderer::open_impl(const Song& song, const Registry& registry,
     if (!program && !*length)
         if (auto error = r.state->fill())
             return *error;
+#ifdef VGM_ENABLE_PSF1
+    if (r.state->synchronous && r.state->tracks.size() == 1) {
+        auto* psx = dynamic_cast<psx::Console*>(r.state->machine.get());
+        const auto slots = psx ? psx->image.seek_slots() : 0;
+        if (slots) {
+            r.state->console = psx;
+            r.state->slots = slots;
+            r.state->warning_start = r.state->warnings.size();
+            r.state->schedule_capture();
+        }
+    }
+#endif
     return r;
 }
 Result<std::span<const VoiceInfo>> Renderer::voices(ChipKey key) {
@@ -1553,7 +1722,10 @@ Status Renderer::control_voice(ChipKey key, uint32_t id, bool value, bool solo) 
     if (!(v->capabilities & VGM_VOICE_INFO_MUTE) ||
         (solo && !std::ranges::all_of(t.voices, [](auto& x){ return x.capabilities & VGM_VOICE_INFO_MUTE; })))
         return Diagnostic{ErrorCode::unsupported, "voice control unavailable", {}, key};
-    (solo ? v->solo : v->mute) = value;
+    auto& setting = solo ? v->solo : v->mute;
+    if (setting != value)
+        state->invalidate();
+    setting = value;
     return t.apply_voices(key);
 }
 Result<TrackMix> Renderer::track_mix(ChipKey key) const {
@@ -1567,6 +1739,8 @@ Status Renderer::set_track_gain(ChipKey key, double gain) {
     if (it == state->tracks.end() || gain < 0 || !std::isfinite(gain) ||
         !std::isfinite(gain * it->second.gain) || !std::isfinite(gain * it->second.paired_gain))
         return Diagnostic{ErrorCode::invalid_input, "invalid track or gain", {}, key};
+    if (it->second.settings.gain != gain)
+        state->invalidate();
     it->second.settings.gain = gain;
     state->update_mix();
     return {};
@@ -1575,6 +1749,8 @@ Status Renderer::set_track_mute(ChipKey key, bool value) {
     auto it = state->tracks.find(key);
     if (it == state->tracks.end())
         return Diagnostic{ErrorCode::invalid_input, "unknown track", {}, key};
+    if (it->second.settings.mute != value)
+        state->invalidate();
     it->second.settings.mute = value;
     state->update_mix();
     return {};
@@ -1583,11 +1759,15 @@ Status Renderer::set_track_solo(ChipKey key, bool value) {
     auto it = state->tracks.find(key);
     if (it == state->tracks.end())
         return Diagnostic{ErrorCode::invalid_input, "unknown track", {}, key};
+    if (it->second.settings.solo != value)
+        state->invalidate();
     it->second.settings.solo = value;
     state->update_mix();
     return {};
 }
 void Renderer::observe(OperationObserver callback, void* user) {
+    if (state->observer != callback)
+        state->invalidate();
     state->observer = callback;
     state->user = user;
 }
@@ -1613,6 +1793,14 @@ Result<size_t> Renderer::pull(std::span<float> out, std::span<const TrackTap> ta
         return Diagnostic{ErrorCode::invalid_input, "expected complete stereo frames", {}, {}};
     auto& s = *state;
     s.peak_ready = false;
+    struct PullGuard {
+        State& state;
+        bool complete{};
+        ~PullGuard() {
+            if (!complete)
+                state.invalidate();
+        }
+    } guard{s};
     auto need_samples = [](const auto& item) {
         const auto& t = item.second;
         return t.converter ? t.cursor == t.filtered.size() : t.received <= t.index + 1;
@@ -1655,6 +1843,10 @@ Result<size_t> Renderer::pull(std::span<float> out, std::span<const TrackTap> ta
             out = out.subspan(1);
         }
         s.position++;
+#ifdef VGM_ENABLE_PSF1
+        if (s.position == s.capture_at)
+            s.capture();
+#endif
         n++;
     }
     // Downsampling can consume the last output frame before the final input window.
@@ -1662,6 +1854,7 @@ Result<size_t> Renderer::pull(std::span<float> out, std::span<const TrackTap> ta
         while (s.elapsed < s.ticks)
             if (auto error = s.fill())
                 return *error;
+    guard.complete = true;
     s.peak_ready = !s.replay;
     return n;
 }

@@ -30,6 +30,10 @@ In both modes the player writes 0x9F to register 0x29 at initialization for the 
 
 Starting with core version 1.2.1, the built-in ymfm.opna latches individual operator key releases so a key-on at the same timestamp can restart the note. It inserts no waits or PCM. External cores handle retriggers independently. VGM/VGZ initialization and key handling are unchanged.
 
+In compatibility mode, S98 files with a 1 ms time unit receive a correction for brief volume spikes during patch changes. It applies when all four operators of an FM voice key off, all four SL/RR registers are set to 0xFF, all four total levels (TL) are written before a wait, and the full patch is loaded by the time all four operators key on 1 ms later. For each operator whose final TL after the wait gives greater attenuation, the player uses that value for the last TL write before the wait. The correction never crosses the loop point.
+
+The player warns once per affected device. Register events report the corrected values at the original times. This can affect intentional short volume changes. Use `--strict` to keep the original TL values.
+
 ## Memory and playback
 
 OPNA ROM 0 uses 81 (DELTA-T) and ROM 1 holds external rhythm data. YM2610 maps 82 and 83 to ROM 0 and 1. Y8950 maps 88 to ROM 0. In external record mode, YM2608 port 1 register 08 and Y8950 register 0F write ADPCM-B RAM even without a preceding data block. OPL4 maps 84 to ROM 0 and 87 to RAM 0, with RAM following ROM in a continuous address space. Arbitrary board banking is outside this model. Unwritten areas read as zero and later partial writes win. After reset, reload external rhythm data and any external OPL4 ROM, then replay song blocks in time order.

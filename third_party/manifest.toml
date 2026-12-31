@@ -453,3 +453,15 @@ upstream_modifications = true
 system_dependencies = ["C++ standard library"]
 third_party_dependencies = []
 files = ["src/machine/psx/adpcm.cpp","src/machine/psx/envelope.cpp","src/machine/psx/sound.cpp","src/machine/psx/spu.h","third_party/tetorica/cores/mame-ps1-spu/LICENSE"]
+
+[[component]]
+name = "98fmplayer-fmp"
+upstream_url = "https://github.com/myon98/98fmplayer"
+commit = "4fa914e4b2b994cb3ccf92d571a20a7cdf1fe36a"
+scope = "runtime-fmp"
+runtime_link = true
+license_expression = "BSD-2-Clause"
+upstream_modifications = true
+third_party_dependencies = []
+system_dependencies = []
+files = ["src/machine/fmp.cpp","third_party/98fmplayer/LICENSE"]

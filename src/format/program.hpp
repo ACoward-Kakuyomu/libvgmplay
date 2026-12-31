@@ -47,12 +47,15 @@ public:
     std::optional<uint32_t> count;
 private:
     friend struct PsfImage;
+    friend struct MdxImage;
     explicit ProgramImage(const ProgramSpec&);
     struct Resource {
         std::string name;
         std::vector<uint8_t> data;
         bool loaded;
     };
+    Result<Resource*> pending(std::string_view name, size_t required);
+    void finish(Resource&);
     size_t ram_, remaining_{};
     std::vector<uint8_t> data_;
     std::vector<Resource> resources_;

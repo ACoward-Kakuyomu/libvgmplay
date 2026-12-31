@@ -74,6 +74,18 @@ MSX PSG, SCC, SCC+ and FMPAC are supported. SEGA mode, MSX-AUDIO and full cartri
 
 NSF v1 playback supports the internal APU with any combination of VRC6, VRC7, FDS, MMC5, N163 and Sunsoft 5B. Writes to declared sound ports take precedence over FDS RAM. Only when FDS banking is active do $5FF6 and $5FF7 become dedicated bank selectors, limiting MMC5 RAM to $5FF5. FDS reloads the original data into RAM on bank selection. Writes do not propagate to other windows mapped to the same page. Envelope timing while the waveform is halted has not been verified on hardware. In both modes playback fails if a PLAY call does not return within one emulated second. MMC5 uses the NSF bank mapping. Writes to $5115 leave it unchanged. The length and envelope update interval of 7424 CPU cycles is an estimate. N163 switches voices every 15 CPU cycles, which can produce an audible high tone with many voices. Its gain is the same for all boards. Other expansions, NSF2 and NSFe are unsupported. Since info never executes the CPU, unsupported writes or reads from missing memory can fail during playback. See [program support](player-api.en.md).
 
+## FMP
+
+Limited to PC-98 FMC formats 1–3 and PVI2. PLAY6, FMP7, PPZ8, PDZF, external display commands and driver-controlled loop fades are unsupported. Hardware equivalence has not been verified.
+
+## Z-MUSIC (ZMD)
+
+Playback covers a subset of compiled Ver.2 and Ver.3 tracks with internal FM and one hardware ADPCM channel. Ver.3 support has only been tested with synthetic inputs. External banks must be ZPD. Ver.3 can embed legacy or new ZPD and standard PDX. New ZPD entries must use ordinary one-shot ADPCM. MIDI, PCM8, MPCM, multiple PCM tracks, arbitrary loops within samples and ZMS compilation are unsupported. Both modes reject unsupported playback requirements.
+
+## MDX
+
+MDX accepts a single 96-entry PDX bank. PCM8 requires 16 parts with E8 at the start of A. It supports long samples with 32-bit lengths, rates ED 0–4 and pan FC 0–3. Compressed input is limited to external X68000 LZX 0.42 PDX banks with a 164-byte prefix and a 188-byte trailer. The player decompresses them on registration. PCM8 volume commands FB (set), FA (decrease) and F9 (increase) take effect on the next new note. Tied notes retain their gain. The E7 01 score fade affects all parts, including held FM notes. PCM8 and single-channel ADPCM apply changes on new notes. Playback duration and the final fade (180 seconds plus 5 seconds by default) are independent of this command. Set a longer duration to hear late score events. Compressed MDX files and M3U selection are unsupported. A single trailing FF after the instrument table produces a warning in compatibility mode and an error in strict mode. Stepped FM volume is approximate. The player does not estimate the natural end time.
+
 ## PSF1
 
 A manual signed 16-bit write to SPU ADSRVOL affects the next sample. The envelope then returns to its normal nonnegative range. Negative level duration and update timing are approximate. A timer set to reset on a target of zero may never raise an interrupt.

@@ -50,6 +50,8 @@ public:
     static constexpr uint64_t max_seek_seconds = 600;
     virtual ~Machine() = default;
     virtual SynchronousVoices* monitor() { return nullptr; }
+    // Immutable initial image for YM2608 instance 0, valid across restarts.
+    virtual std::span<const uint8_t> opna_ram() const { return {}; }
     // Returns the next write before end, or an empty step at end.
     Result<Step> next(uint64_t end, unsigned tenths = 0, bool replay = false);
     Status restart();
@@ -114,6 +116,29 @@ protected:
             return nullptr;
         }
     } used_;
+    // Capture only at a completed next() boundary with warnings already collected.
+    struct ExecutionState {
+        std::optional<uint32_t> pc;
+        Counters used;
+        std::optional<uint64_t> due;
+        uint64_t order, horizon;
+        unsigned stalled, tenths;
+        bool initializing;
+    };
+    ExecutionState execution_state() const {
+        return {pc, used_, due_, order_, horizon_, stalled_, horizon_tenths_, initializing_};
+    }
+    void restore_execution(const ExecutionState& state) noexcept {
+        pc = state.pc;
+        used_ = state.used;
+        due_ = state.due;
+        order_ = state.order;
+        horizon_ = state.horizon;
+        stalled_ = state.stalled;
+        horizon_tenths_ = state.tenths;
+        initializing_ = state.initializing;
+        pending_warning.reset();
+    }
     size_t io_limit() const { return std::min<size_t>(4096, config_.same_tick); }
     Diagnostic context(Diagnostic, uint64_t tick) const;
 
@@ -134,5 +159,6 @@ struct ProgramRender {
     uint64_t body_ms{}, fade_ms{};
     std::map<ChipKey, double> file_gains{};
     std::optional<ChipKey> optional_chip{};
+    bool mdx_opm_retrigger{};
 };
 }

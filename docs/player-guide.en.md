@@ -36,7 +36,7 @@ playback.hpp implements the application queue and control loop. device.cpp shows
 
 Give the callback stereo float32 output and call `queue.read({output, 2 * size_t(frames)}, generation)`. Keep Player, plugins, file I/O and allocation out of the callback. Missing samples become zero. Confine Player operations to one rendering thread and send copies to the GUI.
 
-Pause stops the device while preserving queued PCM. For seeking, stop first, move relative to the consumed position, discard the old queue and restart with a new generation. Seeking regenerates from the start, so distant targets can take time.
+Pause stops the device while preserving queued PCM. For seeking, stop first, move relative to the consumed position, discard the old queue and restart with a new generation. PSF1 and MiniPSF can reuse snapshots within the same playback. A first seek to a distant position or a seek with an observer attached can take time.
 
 ```sh
 ./guide-shared/guide transport demo.vgm

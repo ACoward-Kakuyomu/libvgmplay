@@ -266,7 +266,7 @@ static void check_stereo_voices(Player& p, vgm_player_key key, unsigned count) {
 #ifdef TEST_PSF1
 // Synthetic EXE: upload looping ADPCM (0700, seven 4444 words) to 0x2000,
 // enable voice 1 with different L/R gains, branch to self. Node zlib.deflateSync.
-static Bytes psf_tone(std::string_view volume) {
+static Bytes psf_tone(std::string_view volume, std::string_view length = "0.06") {
     Bytes data{80,83,70,1,0,0,0,0,157,0,0,0,223,10,146,161,120,156,11,8,214,141,
                80,112,141,112,101,128,3,198,6,56,205,193,128,1,62,252,151,111,192,20,133,0,
                175,196,130,196,60,92,146,163,96,20,140,130,81,48,10,70,193,40,24,52,160,65,
@@ -275,13 +275,36 @@ static Bytes psf_tone(std::string_view volume) {
                192,100,34,4,162,5,152,76,68,100,32,246,137,201,40,45,225,103,96,50,145,144,
                81,90,114,64,158,201,68,74,70,105,9,19,3,147,73,7,72,223,127,6,129,129,
                14,159,81,48,10,70,193,40,24,5,163,96,56,2,0,70,15,49,117};
-    std::string tags="[TAG]length=0.06\nfade=0\nreplaygain_track_gain=6.0 dB\nvolume=";
+    std::string tags="[TAG]length=";
+    tags+=length;
+    tags+="\nfade=0\nreplaygain_track_gain=6.0 dB\nvolume=";
     tags+=volume;
     data.insert(data.end(),tags.begin(),tags.end());
     return data;
 }
 TEST(PlayerApi, PsfRatesSeekAndControls) {
     constexpr vgm_player_key key{VGM_PLAYER_SPU,0};
+    {
+        Player p;
+        auto data=psf_tone("1","4.06");
+        p.probe(data);
+        auto o=p.options();
+        o.rate=48000;
+        p.open_program(o);
+        constexpr unsigned point=4*48000;
+        std::vector<float> linear(2*(point+1024)), chunk(1024);
+        ASSERT_EQ(p.pull(linear),point+1024);
+        const auto original=p.pcm_state(key,1);
+        for(unsigned start:{point-1,point,point+1}) {
+            p.seek(start);
+            ASSERT_EQ(p.pull(chunk),512u);
+            EXPECT_TRUE(std::equal(chunk.begin(),chunk.end(),linear.begin()+2*start));
+            const auto current=p.pcm_state(key,1);
+            EXPECT_NE(current.playback,original.playback);
+            EXPECT_EQ(current.state.trigger,original.state.trigger);
+            EXPECT_EQ(current.state.valid_fields,original.state.valid_fields);
+        }
+    }
     for(unsigned rate:{44100u,48000u,96000u}) {
         Player p;
         auto data=psf_tone("1");
