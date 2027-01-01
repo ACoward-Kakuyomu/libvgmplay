@@ -221,7 +221,7 @@ TEST(PlayerApi, PsfSingleSongTagsAndPlaylist) {
     EXPECT_EQ(p.song_info(0).artist,"A");
     EXPECT_EQ(p.program_info().duration_ms,119100u);
     EXPECT_EQ(p.program_info().fade_ms,0u);
-    EXPECT_EQ(p.chip(0).key.chip,0xf1u);
+    EXPECT_EQ(p.chip(0).key.chip,0x101u);
     EXPECT_EQ(p.volume(0).effective_main,-0.5);
     constexpr std::string_view rows="x.psf,1,X,10\nx::PSF,2";
     auto list=Playlist::parse({reinterpret_cast<const uint8_t*>(rows.data()),rows.size()},VGM_M3U8);
@@ -391,6 +391,49 @@ TEST(PlayerApi, SpcSingleSongTagsAndPlaylist) {
         ASSERT_EQ(api->create(&handle),VGM_OK);
         EXPECT_NE(api->probe(handle,{data.data(),data.size()},VGM_PLAYER_COMPAT,nullptr),VGM_OK);
         api->destroy(handle);
+    }
+    const auto* old = vgm_get_player_api(1,6);
+    const auto* next = vgm_get_player_api(1,7);
+    ASSERT_NE(old,nullptr);
+    ASSERT_NE(next,nullptr);
+    ASSERT_EQ(old->struct_size,next->struct_size);
+    vgm_player *a{}, *b{};
+    ASSERT_EQ(old->create(&a),VGM_OK);
+    std::unique_ptr<vgm_player, decltype(old->destroy)> first(a,old->destroy);
+    ASSERT_EQ(next->create(&b),VGM_OK);
+    std::unique_ptr<vgm_player, decltype(next->destroy)> second(b,next->destroy);
+    for (auto* h : {a,b}) {
+        const auto* api = h==a ? old : next;
+        const uint32_t id = h==a ? 0xf0u : 0x100u;
+        const vgm_player_key wrong{h==a ? 0x100u : 0xf0u,0};
+        ASSERT_EQ(api->probe(h,{data.data(),data.size()},VGM_PLAYER_COMPAT,nullptr),VGM_OK);
+        vgm_player_chip c{};
+        c.struct_size=sizeof(c);
+        ASSERT_EQ(api->chip(h,0,&c),VGM_OK);
+        EXPECT_EQ(c.key.chip,id);
+        EXPECT_EQ(api->initial_gain(h,c.key,1),VGM_OK);
+        EXPECT_EQ(api->initial_gain(h,wrong,1),VGM_INVALID_ARGUMENT);
+        EXPECT_EQ(api->initial_gain(h,{id+65536,0},1),VGM_INVALID_ARGUMENT);
+#ifdef TEST_SPC
+        vgm_player_options options{};
+        options.struct_size=sizeof(options);
+        ASSERT_EQ(api->defaults(nullptr,&options),VGM_OK);
+        vgm_player_program_options program{};
+        program.struct_size=sizeof(program);
+        ASSERT_EQ(api->open_program(h,&options,&program),VGM_OK);
+        vgm_player_track t{};
+        t.struct_size=sizeof(t);
+        ASSERT_EQ(api->track(h,0,&t),VGM_OK);
+        EXPECT_EQ(t.key.chip,id);
+        EXPECT_EQ(t.core.chip,id);
+        uint32_t count{};
+        EXPECT_EQ(api->voice_count(h,c.key,&count),VGM_OK);
+        EXPECT_EQ(count,8u);
+        EXPECT_EQ(next->peaks(1,0)->count(h,c.key,&count),VGM_OK);
+        EXPECT_EQ(old->peaks(1,0)->count(h,wrong,&count),VGM_INVALID_ARGUMENT);
+        EXPECT_EQ(api->control(h,wrong,VGM_PLAYER_MUTE,1),VGM_INVALID_ARGUMENT);
+        EXPECT_EQ(api->control(h,c.key,VGM_PLAYER_MUTE,1),VGM_OK);
+#endif
     }
     Player empty;
     empty.probe(data);
@@ -1829,6 +1872,18 @@ TEST(PlayerApi, S98FormatAndOldProbeContracts) {
     Player original;
     original.probe(input);
     EXPECT_EQ(1u, original.format_info().format_version);
+    EXPECT_EQ(original.volume(0).effective_ssg, .25);
+    input[3] = '3';
+    put(input, 16, 34);
+    for (const auto* system : {"NEC PC-8801", "NEC PC-9801"}) {
+        auto tagged = input;
+        const auto tags = std::string("[S98]\ntitle=PC-88\nsystem=") + system + "\n";
+        tagged.insert(tagged.end(), tags.begin(), tags.end());
+        tagged.push_back(0);
+        Player p;
+        p.probe(tagged);
+        EXPECT_EQ(p.volume(0).effective_ssg, std::string_view(system)=="NEC PC-8801" ? .5 : .25);
+    }
 #endif
     Player vgz;
     vgz.probe(gzip);
@@ -1963,10 +2018,10 @@ TEST(PlayerApi, FileVolumesInOrderPerInstanceAndBuiltinSsg) {
     Player compat;
     compat.probe(b);
     EXPECT_EQ(compat.volume(0).ssg, 2.);
-    EXPECT_EQ(compat.volume(0).effective_ssg, .25);
+    EXPECT_EQ(compat.volume(0).effective_ssg, .125);
     EXPECT_EQ(compat.volume(1).ssg, .25);
-    EXPECT_EQ(compat.volume(1).effective_ssg, 1.);
-    EXPECT_EQ(compat.volume(2).effective_ssg, 1.);
+    EXPECT_EQ(compat.volume(1).effective_ssg, .5);
+    EXPECT_EQ(compat.volume(2).effective_ssg, .5);
     EXPECT_EQ(compat.volume(3).effective_ssg, 2.);
     put(b, 213, 0x80000086); // Muted SSG on first chip
     put(b, 217, 0x00000106); // Muted FM on second chip

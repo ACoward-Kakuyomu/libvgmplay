@@ -46,7 +46,8 @@ Processing advances by at most 256 ticks and checks output counts against time, 
 
 In the default compatibility mode, automatic selection can silence unsupported chips or ignore inseparable paired volumes with warnings. Explicit selection errors and corrupt files still fail. Each chip starts at unity gain. Mixing sums in double precision in chip and instance order and returns float32. Peaks above 1 remain unnormalized. s16 scales by 32768, rounds and saturates. f32 uses IEEE float and a fact chunk. Output exceeding the 32-bit RIFF length is rejected.
 
-- Without `--loops`, Loop Modifier and Loop Base act on one initial pass. Explicit counts mean extra passes without adjustment. Infinite looping in the CLI requires a loop and positive `--limit` in seconds. Round the limit down to whole ticks. Total frames are floor(total ticks × output Hz / 44100).
+- Without `--loops`, Loop Modifier and Loop Base act on one initial pass. Explicit counts mean extra passes without adjustment. Infinite looping in the CLI requires a loop and positive `--limit` in seconds. The CLI rounds decimal seconds down to whole ticks (0.35 seconds gives 15,435 ticks) and rejects limits below one tick. Total frames are floor(total ticks × output Hz / 44100). If you repeat `--format`, the last value applies.
+- On Windows the CLI keeps file paths in UTF-16 and converts virtual names in `--resource` to UTF-8 for matching.
 - `--volume` is a nonnegative linear multiplier. Use 0 for silence, 0.65 for 65% amplitude, 1 for unity (default), or 1.5 for 150%. Set `vgm_player_options::master_gain` in C++. This affects the master and peak, leaving chip taps untouched. There is no automatic gain adjustment.
 - `--fade` rounds seconds to the nearest frame count, capped at song length. The final section falls linearly from 1 to 0. A single fade frame is zero. Looping preserves cores, time and phase. Only the rendering side calls pull during CLI playback.
 
@@ -105,14 +106,22 @@ vgmplay play set.m3u8 --song 1
 - M3U8 uses UTF-8. M3U uses Shift_JIS variants unless a UTF-8 BOM is present. Use LF or CRLF. Lines beginning with # including EXTINF are ignored. Fields are file::format, number, title, duration, loop, fade and repeat count. The extension supplies a missing format. File names cannot contain commas. Quoting is unsupported. Titles allow `\,` and `\\`. Omit trailing fields or leave empty slots between commas. An absent number selects the initial song. Decimal KSS numbers are direct. HES, NSF, SPC and PSF subtract one. Hexadecimal selectors are direct. Use `$00` for the single SPC or PSF song.
 - Use seconds, minutes:seconds or hours:minutes:seconds with up to three fractional digits. Loop accepts a length, - for the entire duration or T- for the remainder after intro T. The latter two require duration. Loop and repeat are informational. Limits are 4 MiB input, 65536 lines, 64 KiB per line, 16 MiB decoded and 4096 UTF-8 bytes per string. One invalid row rejects the whole list.
 
-## PC-98 FMP / PVI2
+## MDX / FMP / ZMD
+
+For MDX, FMP and ZMD, info --json reports measured as duration_source when the player can scan the score. Playback waits for finite parts to end and each looping part to complete two passes. It adds a five-second fade unless an MDX score fade has already completed. Override either value with --duration or --fade. If measurement fails, the player reports a diagnostic and uses 180 seconds plus five seconds.
+
+## PC-98 FMP / PVI
+
+In compatibility mode, use --resource to supply a length-prefixed PVI1 bank for YM2608 ADPCM. Both song-defined and bank-indexed tones are supported.
+
+If info lists YM2608 and PPZ8, provide each distinct name once. For example, use `vgmplay play song.ozi --resource A.PVI opna.pvi --resource B.PVI ppz.pvi` when the listed names are A.PVI and B.PVI.
 
 Check the resources listed by info first. This example assumes the virtual name B.PVI. Supply a separate rhythm ROM if the song uses rhythm channels.
 
 ```sh
 vgmplay info song.ovi --json
 vgmplay play song.ovi --resource B.PVI bank.pvi --opna-rhythm rhythm.bin
-vgmplay render song.ovi --resource B.PVI bank.pvi --opna-rhythm rhythm.bin --duration 180 --fade 5 -o song.wav
+vgmplay render song.ovi --resource B.PVI bank.pvi --opna-rhythm rhythm.bin -o song.wav
 ```
 
 ## Z-MUSIC / ZMD
@@ -122,20 +131,22 @@ Use info to check the version, devices and required bank. In this example the de
 ```sh
 vgmplay info input.zmd --json
 vgmplay play input.zmd --resource BANK.ZPD samples.zpd
-vgmplay render input.zmd --resource BANK.ZPD samples.zpd --duration 180 --fade 5 -o output.wav
+vgmplay render input.zmd --resource BANK.ZPD samples.zpd -o output.wav
 ```
 
 ## MDX / PDX
+
+By default, the player warns and treats notes before the first instrument selection in each FM part as rests of the same length. Use `--strict` to stop playback on such a note.
 
 PCM8 mixes up to eight voices at unity gain unless the score sets their volume. The sum with FM can exceed full scale. If needed, lower the master gain, for example with `vgmplay play song.mdx --resource B B.pdx --volume 0.4`.
 
 A score fade (E7 01) does not change playback duration. To hear the first four minutes without an additional player fade, use `--duration 240 --fade 0`.
 
-Open the MDX file directly. The CLI song number is 1. In this example, info reports B as the bank name. Pass the declared name and local path separately. Omit --resource for songs without a bank.
+Open the MDX file directly. The CLI song number is 1. In this example, info reports B as the bank name. Pass the declared name and local path separately. When the score contains no PCM notes and info lists no bank, omit --resource even if the header names a PDX file.
 
 ```sh
 vgmplay info song.mdx --json
-vgmplay render song.mdx --resource B B.pdx --duration 180 --fade 5 -o song.wav
+vgmplay render song.mdx --resource B B.pdx -o song.wav
 ```
 
 ## Standalone SPC v0.30

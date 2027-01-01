@@ -1,6 +1,8 @@
-# Player 1.6 reference
+# Player 1.7 reference
 
 [日本語](player-reference.md)
+
+Device keys below use Player 1.7. For 1.6, see [ID migration](player-api.en.md).
 
 [Quick start](quickstart.en.md) · [Integration](player-api.en.md) · [Examples](player-guide.en.md)
 
@@ -83,7 +85,8 @@ After open succeeds, count one left/right sample pair as one frame for positions
 
 ## Structures and callbacks
 
-- MDX PCM8 uses VGM_PLAYER_PCM8 (0xF2), instance 0. This Player-only key is not a plugin chip ID. Do not index a chip array with it.
+- MDX PCM8 uses VGM_PLAYER_PCM8 (0x102), instance 0. This Player-only key is not a plugin chip ID. Do not index a chip array with it.
+- FMP uses the Player-only key VGM_PLAYER_PPZ8 (0x103), instance 0, for a named PPZ8 bank. Never use it as a plugin ID or array index.
 - `vgm_player_key` contains chip (VGM_CHIP_*) and instance (0 or 1). Only choose accepts VGM_PLAYER_ALL_INSTANCES. SPC and PSF1 use VGM_PLAYER_S_DSP and VGM_PLAYER_SPU respectively, both with instance 0.
 - `vgm_player_bytes` holds data and size in bytes. probe requires a valid pointer. Size zero omits optional instruments.
 - `vgm_player_limits` defaults to 256 MiB each for input, decoded and banks, 1 MiB for gd3 and 2 GiB for memory. commands allows 16,000,000 commands, same_tick 1,000,000 and stream_writes 2^30 writes. Exceeding limits produces diagnostics. Seeking never resets cumulative session stream writes.
@@ -109,7 +112,7 @@ Initialize vgm_player_volume.struct_size. The result contains only values. An in
 - raw_modifier is byte 0x7C. modifier is the decoded exponent (0–192 unchanged, 193 maps to −64, higher values subtract 256). master = 2^(modifier / 32).
 - main and ssg are linear file gains for the chip instance, initially 1. Each Extra Header entry uses its low 15 bits divided by 256. Absolute entries replace the gain and clear previous flags. Relative entries multiply it. main_mode and ssg_mode are VGM_VOLUME_DEFAULT (0), VGM_VOLUME_ABSOLUTE (1), VGM_VOLUME_RELATIVE (2), or both flags (3).
 - effective_main = master × main. For YM2203, YM2608 and YM2610/B, has_ssg and builtin_ssg are 1. In strict mode effective_ssg = master × ssg. For chips without a separate SSG output, has_ssg, builtin_ssg and effective_ssg are zero. The paired file setting remains visible.
-- Compatibility mode adjusts effective_ssg only for built-in YM2203 and YM2608. A zero SSG gain stays zero. If only the main gain is zero, multiply master × ssg by 0.25 for YM2203 or 0.5 for YM2608. Otherwise use effective_main × 0.5. The file gains and mode flags remain unchanged.
+- Compatibility mode adjusts effective_ssg only for built-in YM2203 and YM2608. A zero SSG gain stays zero. If only the main gain is zero, multiply master × ssg by 0.25 for YM2203 or 0.5 for YM2608. Otherwise use effective_main × 0.25 for PC-98, unknown systems and FMP, or effective_main × 0.5 for PC-88 and other named systems. See [system detection](yamaha.en.md). The file gains and mode flags remain unchanged.
 - These are reference gains before user controls. They exclude register levels, external core behavior, actual routing, fades and measured peaks. No core is selected.
 
 ## Chip and variant display names
@@ -272,11 +275,11 @@ The interval [begin, end) counts native frames since reset. Multiply by track.ra
 
 State is VGM_PEAK_DISABLED, VGM_PEAK_EMPTY (no new frames), VGM_PEAK_UNAVAILABLE (inseparable) or VGM_PEAK_VALID. Use peak[i] only when its valid_mask bit is set. A valid zero is silence. Absolute maxima include voice volume and pan, precede shared clipping, DAC rounding, SRC and track controls, and may exceed one. Bus peaks need not sum to the master peak. Invalid arguments or IDs return VGM_INVALID_ARGUMENT. Invalid measurements return VGM_CORE_ERROR.
 
-## Program input interface (Player 1.6)
+## Program input interface (since Player 1.6)
 
-For SPC, chip(0) reports VGM_PLAYER_S_DSP (0xF0), instance 0, clock 1024000 Hz. The 32 kHz stereo track(0) has an empty core ID. See [controls and limitations](player-api.en.md).
+For SPC, chip(0) reports VGM_PLAYER_S_DSP (0x100), instance 0, clock 1024000 Hz. The 32 kHz stereo track(0) has an empty core ID. See [controls and limitations](player-api.en.md).
 
-PSF1 uses VGM_PLAYER_SPU (0xF1), instance 0, stereo at 44,100 Hz. The SPU (IDs 0–23) and S-DSP (IDs 0–7) support track controls and per-voice state, mute and solo.
+PSF1 uses VGM_PLAYER_SPU (0x101), instance 0, stereo at 44,100 Hz. The SPU (IDs 0–23) and S-DSP (IDs 0–7) support track controls and per-voice state, mute and solo.
 
 KEY_ON indicates a held key. ACTIVE indicates a nonzero envelope, including release. Both continue updating while muted. PAN marks nonzero left and right routes. LEVEL is the S-DSP ENVX equivalent (0–127) or current SPU envelope (0–32767, invalid for negative manual writes). S-DSP INSTRUMENT reports the current SRCN. The state kind changes to NOISE when selected. Playback speed does not imply a frequency.
 
@@ -289,12 +292,14 @@ Program inputs are KSS, HES, NSF v1, SPC, PSF1, MDX, FMP and ZMD. KSS execution 
 | nsf_mix(p, &out) | nsf_mix() | Copies vgm_player_nsf_mix after NSF probe without execution or registered cores. Returns VGM_INVALID_ARGUMENT before probe, for other formats or for a null or short output. See [NSF routing and gains](player-api.en.md). |
 | program_info(p, &out) | program_info() | Copies vgm_player_program_info. first through last delimit the zero-based selector range. initial is the default. selected is the default before open and the chosen song afterwards. Use count only if has_count is set. resources counts all resources and missing counts those still needed |
 | resource_name(p, i, &out) | resource_name(i) | For 0 ≤ i < resources, returns vgm_player_resource with a UTF-8 name borrowed until destruction and a supplied flag |
-| add_resource(p, name, bytes) | add_resource(name, bytes) | Supply each declared name once before open. This includes external ZPD banks for ZMD, PVI2 banks for FMP and PDX banks for single-channel MDX or PCM8. Both C arguments are vgm_player_bytes. Exclude the name terminator. Names match exactly and data is copied. For MiniPSF query resources and missing again after each registration. No file discovery |
+| add_resource(p, name, bytes) | add_resource(name, bytes) | Supply each declared name once before open. This includes external ZPD banks for ZMD, PVI banks for FMP and PDX banks for single-channel MDX or PCM8. Both C arguments are vgm_player_bytes. Exclude the name terminator. Names match exactly and data is copied. For MiniPSF query resources and missing again after each registration. No file discovery |
 | open_program(p, options, program) | open_program(options, program = {}) | Reuses output options. In C, NULL selects defaults for options or omits all fields for program, a pointer to vgm_player_program_options. Setup failure allows retry with resources intact. Guest initialization runs during the first pull or replay on seek. Discard the Player on execution failure |
 
 Zero-initialize program and set struct_size in C. Leave reserved zero. Combine VGM_PROGRAM_SONG, VGM_PROGRAM_DURATION and VGM_PROGRAM_FADE in fields to supply song, duration_ms and fade_ms respectively. Explicit zero is valid. Keep fade_seconds zero. Use another Player to change songs.
 
-program_info reports duration_ms and fade_ms before applying limits. Each of duration_source and fade_source follows the precedence VGM_TIME_EXPLICIT, VGM_TIME_PLAYLIST, VGM_TIME_TAG, then VGM_TIME_DEFAULT (180 seconds and 5 seconds respectively, with warnings). VGM_PLAYER_UNBOUNDED sets unbounded and both sources become VGM_TIME_ABSENT. Omit explicit times in this mode. Repeat counts are unsupported. Applying limit_ticks last does not move the fade earlier. Check has_total in position for a finite length.
+For MDX, FMP and ZMD, probe scans the score without waveform resources. program_info and song_info report VGM_TIME_MEASURED (5) for the duration. The player waits for all finite parts to finish and every looping part to complete two passes, then rounds up to milliseconds. It leaves intro_ms and loop_ms unset because parts may loop at different times. The extra fade defaults to five seconds, or zero with measured provenance when an MDX score fade completes. If measurement fails, the player reports a diagnostic and falls back to 180 seconds plus five seconds.
+
+program_info reports duration_ms and fade_ms before applying limits. Each of duration_source and fade_source follows the precedence VGM_TIME_EXPLICIT, VGM_TIME_PLAYLIST, VGM_TIME_TAG or VGM_TIME_MEASURED, then VGM_TIME_DEFAULT (180 seconds and 5 seconds respectively, with warnings). VGM_PLAYER_UNBOUNDED sets unbounded and both sources become VGM_TIME_ABSENT. Omit explicit times in this mode. Repeat counts are unsupported. Applying limit_ticks last does not move the fade earlier. Check has_total in position for a finite length.
 
 For the NSF NES APU:0 track, use voice_count, voice, voice_state, voice_control and Voice Peak. The enumeration index may differ from the voice ID. N163 keeps eight slots even when the active count changes. State timestamps reflect CPU lookahead. Peak intervals count delivered 96 kHz samples. See the [voice tables](player-api.en.md).
 
@@ -302,7 +307,7 @@ For NSF, volume(i) reports main and effective_main of 1 for NES APU:0 and 4 for 
 
 For KSS, volume(i) corresponds to chip(i) and reports zero raw_modifier and modifier with master set to one. For KSSX with 16 extra bytes, signed byte v at 0x1C (PSG), 0x1D (SCC candidate) or 0x1E (FMPAC) sets main and effective_main to 2^(v/16) with main_mode VGM_VOLUME_ABSOLUTE. Other files in this format use unity by default. Initial gain and track controls remain separate.
 
-## songs table (Player 1.6)
+## songs table (since Player 1.6)
 
 songs(1, 0) returns a pointer to a read-only vgm_player_song_api_v1. Unsupported versions return NULL. In C set struct_size on outputs and optional diagnostics. All functions except destroy_playlist return vgm_status. Short structures, song queries before probe, conflicting or out-of-range selectors return VGM_INVALID_ARGUMENT. Unsupported formats return VGM_UNSUPPORTED. C++ throws PlayerError.
 

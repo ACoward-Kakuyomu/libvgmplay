@@ -4,6 +4,19 @@
 
 Changes appear newest first. See the [README](README.en.md) for installation and upgrades.
 
+## 1.3.0-rc.2
+
+Changes since 1.3.0-rc.1. Player ABI advances to 1.7. Plugin ABI remains at 1.0.
+
+- **Device IDs.** Player 1.7 assigns 0x100–0x103 to S-DSP, SPU, PCM8 and PPZ8 respectively. Applications requesting 1.6 retain 0xF0–0xF3. Review [saved ID migration](docs/player-api.en.md) before rebuilding.
+
+- **FMP** now supports eight PPZ8 voices and extended PDZF with named PVI2 banks. YM2608 and PPZ8 can use separate banks. Compatibility mode accepts some PVI1 files. Fixes cover sample selection, SSG mixer settings and FM retriggering. See [supported features and limits](docs/open-issues.en.md).
+- **Playback duration** now comes from the MDX, FMP or ZMD score when measurable. Every looping part completes at least two passes. To retain the previous 180-second limit, [set the duration explicitly](docs/render.en.md).
+- **MDX** adds multiple PCM8 banks, 16-bit PCM, declarations at the start of part P and additional LFO commands. The player also handles more compressed and shortened PDX endings and empty sample slots.
+- **Volume** in compatibility mode now uses a system-dependent SSG gain for YM2203 and YM2608. VGM and S98 use 25% of the main gain for PC-98 or unknown systems and 50% for other systems including PC-88. FMP uses 25%. See [gain rules](docs/yamaha.en.md).
+- **CLI** fixes cover Unicode paths and resource names, fractional time limits and repeated WAV format options.
+- **Integration** adds the VGM_PLAYER_PPZ8 track identifier and the VGM_TIME_MEASURED duration source. Check how your application handles these values and use [matching headers and libraries](docs/player-api.en.md).
+
 ## 1.3.0-rc.1
 
 This release candidate includes the following changes since 1.2.0. Player ABI 1.6 and Plugin ABI 1.0 are unchanged.

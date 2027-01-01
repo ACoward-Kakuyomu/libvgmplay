@@ -1,4 +1,4 @@
-# Player API 1.6
+# Player API 1.7
 
 [日本語](player-api.md)
 
@@ -8,7 +8,7 @@ Starting with 1.0.0, the C ABI remains backward compatible within a major versio
 
 ## S98 input
 
-Use matching Player 1.6 headers and library. Call format_info() after probe to identify the format and revision. The released 1.1.0 provides up to Player 1.4. Check that the 1.5 table is available even if the package version matches. CLI info, play and render accept uncompressed S98 V3 and a subset of V1. Gzip is reserved for VGM.
+Use matching Player 1.7 headers and library. Call format_info() after probe to identify the format and revision. The released 1.1.0 provides up to Player 1.4. Check that the 1.5 table is available even if the package version matches. CLI info, play and render accept uncompressed S98 V3 and a subset of V1. Gzip is reserved for VGM.
 
 ```sh
 vgmplay info song.s98 --json
@@ -35,7 +35,7 @@ Here `bytes` holds the entire input. The example opens V3 only. V1 reports revis
 
 ## Using an installation
 
-Use `find_package(libvgmplay 1.3.0 CONFIG REQUIRED)` and point `libvgmplay_DIR` to `lib/cmake/libvgmplay` under the extracted prefix. Check that `VERSION.txt` in the prefix reads `1.3.0-rc.1`. Existing 1.1.0 clients can still request tables through Player 1.4. The C++ wrapper requires Player 1.6. Version 1.2.0 uses the same ABI. To use the new MDX, FMP, ZMD and PCM8 identifiers, update both the headers and the library.
+Use `find_package(libvgmplay 1.3.0 CONFIG REQUIRED)` and point `libvgmplay_DIR` to `lib/cmake/libvgmplay` under the extracted prefix. Check that `VERSION.txt` in the prefix reads `1.3.0-rc.2`. Existing 1.1.0 clients can still request tables through Player 1.4. The C++ wrapper requires Player 1.7. Version 1.2.0 supports up to Player 1.6. To use the new MDX, FMP, ZMD, PCM8 and PPZ8 identifiers, update both the headers and the library.
 
 Player and the [Plugin API 1.0](plugin-sdk.en.md) for implementing chips are independent. They share fixed-width types for chip IDs, statuses, writes and voices. Player opens no audio devices.
 
@@ -68,7 +68,7 @@ The C11 and C++20 examples under `share/libvgmplay/examples/player` compare the 
 
 ## C11 calling convention and ownership
 
-- Include `<vgm/player.h>`. The only exported symbol is `vgm_get_player_api`. VGM_CALL is __cdecl on Windows. Use default structure packing. Request 1.6 with `vgm_get_player_api(VGM_PLAYER_MAJOR, VGM_PLAYER_MINOR)` and reject NULL, wrong versions and short tables. The library owns the table until unload. Destroy all handles first.
+- Include `<vgm/player.h>`. The only exported symbol is `vgm_get_player_api`. VGM_CALL is __cdecl on Windows. Use default structure packing. Request 1.7 with `vgm_get_player_api(VGM_PLAYER_MAJOR, VGM_PLAYER_MINOR)` and reject NULL, wrong versions and short tables. The library owns the table until unload. Destroy all handles first.
 - Create a handle per song and destroy it through the same table even on failure. destroy(NULL) is safe. Use one owner thread with sequential calls. Never reenter or throw from callbacks. C++ Player uses RAII. The caller-side wrapper converts failures to PlayerError. Exceptions never cross the C ABI.
 - Zero-initialize sized inputs and outputs and set the first field struct_size to sizeof the type. Buffers shorter than the specified type are rejected. defaults fills limits, options or both. Pass NULL for default probe limits or open options.
 - Keep input bytes and NUL-terminated UTF-8 strings alive during the call. probe and open copy required data. Copy borrowed output strings before the next handle operation. The caller owns PCM output. Events, memory and WAV chunks are valid only during synchronous notifications. Keep user alive until unregistration or destruction.
@@ -245,7 +245,7 @@ Handle VGM_UNSUPPORTED in C or PlayerError in C++ and continue playback without 
 
 ## Preparing program input
 
-Player 1.6 provides explicit entry points for KSS, HES, NSF v1, SPC, PSF1, MDX, FMP and ZMD. The standard build supports KSS programs with MSX PSG, SCC, SCC+ and FMPAC. After probing a supported program, select a zero-based song as shown below. Match resource names against names known to the application. Never treat a name from the input as a file path.
+Player 1.7 provides explicit entry points for KSS, HES, NSF v1, SPC, PSF1, MDX, FMP and ZMD. The standard build supports KSS programs with MSX PSG, SCC, SCC+ and FMPAC. After probing a supported program, select a zero-based song as shown below. Match resource names against names known to the application. Never treat a name from the input as a file path.
 
 ```cpp
 void start_program(vgm::Player& p, uint32_t song) {
@@ -260,27 +260,69 @@ Before calling this function, use program_info() and resource_name(i), then call
 
 ### Z-MUSIC (ZMD) and ZPD
 
-Player 1.6 builds with ZMD support report format 11, version 0x20 (Ver.2) or 0x30 (Ver.3), and song ID 0. Earlier builds of 1.6 and builds with VGM_ENABLE_ZMD=OFF cannot open ZMD. The default is 180 seconds plus a five-second fade.
+Player 1.7 builds with ZMD support report format 11, version 0x20 (Ver.2) or 0x30 (Ver.3), and song ID 0. Release 1.2.0 and builds with VGM_ENABLE_ZMD=OFF cannot open ZMD. The player measures the score duration and adds a five-second fade by default.
 
 After probe, check program_info().resources. For an external bank, pass the exact name from resource_name(0) and the ZPD bytes to add_resource before open_program. Registration copies the bytes. Opening checks the bank structure. Embedded banks need no external input. Register the YM2151 and OKIM6258 cores required by the track assignments. See the [CLI examples](render.en.md) and [limitations](open-issues.en.md).
 
-### FMP and PVI2
+### FMP and PVI banks
 
-Player 1.6 builds with FMP support recognize PC-98 FMC formats 1–3 as format 10. The version is the byte following FMC. Song ID 0 uses the first comment line as its title. Earlier 1.6 libraries and builds with VGM_ENABLE_FMP=OFF lack this support. Inputs that also parse as MDX or PMD are rejected.
+In both modes the built-in YM2608 preserves a key-off followed by a key-on at the same timestamp. SSG gain is 25% of main in compatibility mode and 100% in strict mode. Check effective_ssg in the JSON output of info.
 
-After probe, check program_info and resource_name. ADPCM tone references require a PVI2 bank even when start and end addresses come from the song. The player appends .PVI if the name lacks an extension. Pass the exact case-sensitive virtual name and bank bytes to add_resource before open_program. There is no file search. Playback defaults to 180 seconds and a five-second fade.
+In FMC format 1, the two-operand SSG command 63h controls the mixer. Compatibility mode mutes only voices with both tone and noise disabled. The envelope keeps running, and enabling either source restores the current level. Strict mode applies the mixer setting directly. Both modes preserve direct register writes.
 
-PVI2 has a 528-byte header with 128 entries and up to 256 KiB of waveform data. Start and end are inclusive 32-byte block numbers. Referencing an external (0,0) entry is unsupported. Supply the separate 8 KiB rhythm ROM through opna_rhythm.
+Player 1.7 builds with FMP support recognize PC-98 FMC formats 1–3 as format 10. The version is the byte following FMC. Song ID 0 uses the first comment line as its title. Release 1.2.0 and builds with VGM_ENABLE_FMP=OFF lack this support. Inputs that also parse as MDX or PMD are rejected.
+
+After probe, check program_info and resource_name. ADPCM tone references require a PVI bank even when start and end addresses come from the song. The player appends .PVI if the name lacks an extension. Pass the exact case-sensitive virtual name and bank bytes to add_resource before open_program. There is no file search. The measured duration is available before registering the bank. The default fade lasts five seconds.
+
+Compatibility mode accepts length-prefixed PVI1 for YM2608 ADPCM with a warning. Tone numbers 0–127 use song-defined entries. Numbers 128–255 use bank entries 0–127 and the common Delta-T value. As in PVI2, external entries specify inclusive 32-byte block numbers. The player rejects unset (0,0), reversed and out-of-range references. The 32-bit little-endian value at 0x210 must equal the payload size from 0x214 to EOF, a multiple of 32 bytes from 32 bytes to 256 KiB. End address correction does not apply to PVI1. Strict mode and PPZ8 require PVI2.
+
+PVI2 has a 528-byte header with 128 entries. The player transfers up to 256 KiB of waveform data to the YM2608. Start and end are inclusive 32-byte block numbers. The YM2608 does not support references to external (0,0) entries. Supply the separate 8 KiB rhythm ROM through opna_rhythm.
+
+Compatibility mode accepts a larger PVI2 bank with a warning if every sample referenced by the YM2608 fits within the first 256 KiB. The player omits the excess only from the YM2608 transfer. PPZ8 retains access to the full waveform when sharing the bank. The entire waveform counts toward the resource budget. Strict mode rejects YM2608 banks with more than 256 KiB of waveform data.
+
+If one song-defined YM2608 sample is entirely missing and starts immediately after the PVI2 waveform, compatibility mode reports the command offset and sample number at registration. Triggering that sample stops the previous ADPCM sound. Later valid samples play normally. The missing entry must be empty in the bank index. All preceding definitions must match valid index entries and cover the waveform contiguously from start to finish. The requested range must fit within 256 KiB and the song must reference another valid sample. Strict mode rejects the missing sample.
+
+Compatibility mode warns during registration and corrects a song's end address only if it exceeds the waveform by exactly one block and the valid PVI2 entry at the same index runs from the same start through the last block. Strict mode rejects this overrun. Both modes allow the PPZ8 flag alone with an empty bank name.
+
+In FMC formats 2 and 3 with the PPZ8 flag set and an empty bank name, compatibility mode allows the two-argument SSG mixer command (63h) to disable both tone and noise. A part may end without playing a note or switch back to SSG before the next note. Playback stops when a PPZ8 note would start, after any note delay. Strict mode stops as soon as both sources are disabled. Neither mode supports the four-argument form of 63h.
+
+The original 1.3.0-rc.1 release lacks PPZ8 playback. In builds with this feature, you can list and supply a named PPZ8 PVI2 bank. The player lists required names in YM2608 then PPZ8 order. Supply them in either order. If both names match, supply the bank once for validation against both roles. The PPZ8 parser accepts waveforms over 256 KiB and reads consecutive entries from the start. An initial (0,0) denotes a 32-byte waveform. Use the exact text `using PDZF` in the score comments for extended PDZF. It requires a named PPZ8 bank. A successful duration scan does not guarantee that every referenced waveform is available.
+
+Use `{VGM_PLAYER_PPZ8, 0}` for the 62,400 Hz stereo track alongside YM2608. Ordinary PPZ8 uses SSG parts with both mixer outputs disabled. In extended PDZF, SSG parts use voices 0–2, fully masked FM3 extension parts use 3–5 and both rhythm groups share voice 6. Voice 7 stays idle. Check valid_fields for activity, level (0–15), pan, instrument and sample position. Playback rate does not determine pitch. Stereo peaks precede voice mute. Muted voices keep advancing. Seek replays from the start. Register and PCM event observers are unavailable with this synchronous track.
+
+Without an explicit PDZF declaration, comment text beyond the third line can indicate Z8X. Strict mode rejects playback in this case. Compatibility mode warns and continues, but stops with an unsupported Z8X diagnostic if it reaches a note on an FM part with all slots masked.
 
 ### MDX, PDX and PCM8
 
-Player 1.6 builds with MDX support report format 8, version 0 and one song at ID 0. Earlier 1.6 builds and builds with VGM_ENABLE_MDX=OFF lack this format. MDX has no magic signature, so the parser checks the title delimiter, part table and command boundaries.
+In both compatibility and strict modes, single-channel ADPCM uses the note number to select a PDX sample directly. It reads the FD argument without switching banks. On FM parts, FD selects an instrument.
 
-After probe, check warnings and the resource list. For a declared name of B, load the matching B.pdx in the application, call `p.add_resource("B", bank);` and then `p.open_program(p.options());`. Do not append a file extension to the declared name. No registration is needed if no name is declared. Pass either an uncompressed external PDX bank or an X68000 LZX 0.42 bank directly. Registration decompresses the latter and checks sample ranges in both cases. Empty referenced samples prevent playback. Single-channel MDX and PCM8 both use 12-bit ADPCM. This choice is specific to MDX.
+PCM8 parts P–W normally start in bank 0. FD selects bank 0–255 for the next attack. A tied note keeps its original sample. Bank selection persists across repeats and song loops. The Voice instrument field reports the index at attack (bank × 96 + note number).
+
+If no PCM8 part uses FD and all 96 entries in bank 0 are zero, compatibility mode looks for a later bank containing every sample referenced by the score. If exactly one bank qualifies, registration warns with its number and sets it as the initial bank for all PCM8 parts. Zero or multiple matches fail registration. Strict mode and explicit FD 00 disable this correction.
+
+Supply one PDX file even when the initial bank is inferred or a PCM8 part contains a nonzero FD selection. Registration checks the index up to the earliest waveform in raw or decompressed LZX data. It must contain up to 256 complete groups of 96 entries. An empty slot has zero offset and length. Each waveform can span up to 16,777,215 bytes. Duration measurement needs no samples. An attack on a missing bank stops playback in both modes.
+
+In compatibility mode, PCM8 treats an attack on an empty slot within the index (zero offset and length) as a rest of the same duration. The first warning identifies the part, command offset, bank and note number. A tied note keeps playing. Single-bank scores must reference at least one valid sample. Strict mode rejects attacks on empty slots.
+
+A standard single-bank PDX index has 96 entries. In compatibility mode, the earliest sample may mark a shorter index on an 8-byte boundary. Empty slots must contain only zeros. Each sample must be at most 65,535 bytes, and the samples must cover the rest of the file without gaps or overlaps. Registration preserves the original numbering and reports a warning. Strict mode rejects short indexes.
+
+Player 1.7 builds with MDX support report format 8, version 0 and one song at ID 0. Release 1.2.0 and builds with VGM_ENABLE_MDX=OFF lack this format. MDX has no magic signature, so the parser checks the title delimiter, part table and command boundaries.
+
+In both modes, the FM pitch LFO (EC) supports standard waveforms 0–2 and extended waveforms 4–6. Extended waveforms use steps in units of 1/64 of a semitone. The sawtooth (4) and square (5) start at zero offset. The triangle (6) starts one step ahead.
+
+In both modes, FE 14 3A is the only supported direct write to the YM2151 timer control register (14h). The player forwards the write in score order. FF and FE 12 control the tempo. Writing any other value to 14h stops playback.
+
+In both modes, single-channel ADPCM and PCM8 accept pitch LFO stop (EC 80) and volume LFO stop (EB 80). Single-channel ADPCM also accepts pitch LFO waveform 0 (EC 00) and resume (EC 81). Resume works even without prior setup and leaves the playback rate unchanged. PCM8 also accepts volume LFO waveform 2 (EB 02). Both waveform commands read the period and depth without modulating the current or subsequent notes. Any other software LFO setup or resume command for the respective PCM part stops playback.
+
+In compatibility mode, an FM note played before the part first selects an instrument (FDh) counts as a rest of the same length. The player includes this time in the measured duration and reports a warning at the first occurrence. If the part never selects an instrument, its notes remain silent. Strict mode stops playback at the first such note. Both modes reject an explicit selection of an undefined instrument.
+
+After probe, check warnings and the resource list. In both modes, single-channel ADPCM and PCM8 validate the declared PDX name but omit it from the resource list if no PCM part contains a note. Rests and control commands alone do not require a bank. If the list includes B, load the matching B.pdx in the application, call `p.add_resource("B", bank);` and then `p.open_program(p.options());`. Do not append a file extension to the declared name. No registration is needed if the list is empty. Pass either an uncompressed external PDX bank or an X68000 LZX 0.42 bank directly. Registration decompresses the latter and checks sample ranges in both cases. In compatibility mode, single-channel ADPCM treats notes pointing to empty slots (both offset and length zero) or beyond a shortened index as rests of the same duration if at least one referenced sample is valid. This stops the preceding sound and clears the tie. The first occurrence during playback reports the MDX command offset and sample number. Strict mode rejects both references for single-channel ADPCM. PCM8 rejects references beyond a shortened index in both modes. A referenced slot with a nonzero offset and zero length fails registration in all modes. Single-channel MDX and PCM8 both use 12-bit ADPCM. This choice is specific to MDX.
+
+On PCM8 parts P–W, ED 00–04 select ADPCM and ED 05 selects 15,625 Hz mono signed 16-bit PCM in big-endian order. The player clamps each value to −2047 through 2047 and uses the same gain scale as 12-bit ADPCM. The format takes effect on the next attack. A tied note keeps its format. Both modes reject odd byte lengths at an ED 05 attack. Single-channel ADPCM does not support ED 05. PCM8 does not support ED 06 or higher.
 
 For PCM8, use `{VGM_PLAYER_PCM8, 0}` for the 62,500 Hz stereo track. Voice IDs 0–7 correspond to parts P–W. Query active and key-on flags, and check valid_fields for pan and sample number (instrument). Frequency and level are unavailable. Use stereo peaks before voice mute to meter each part. Seeking replays from the beginning.
 
-The player uses YM2151 for eight FM voices and OKIM6258 for one ADPCM voice. The built-in YM2151 handles each voice's release and attack even when they share a timestamp. Playback defaults to 180 seconds plus a five-second fade. The chips keep running until the requested end even if all parts finish early. Seeking replays from the beginning.
+The player uses YM2151 for eight FM voices and OKIM6258 for one ADPCM voice. The built-in YM2151 handles each voice's release and attack even when they share a timestamp. Playback uses the measured score duration and a five-second fade by default. If the score fades all voices to a stop, the additional fade defaults to zero. The chips keep running until the requested end even if all parts finish early. Seeking replays from the beginning.
 
 ### PSF1 and MiniPSF playback and metadata
 
@@ -291,7 +333,7 @@ The player uses YM2151 for eight FM voices and OKIM6258 for one ADPCM voice. The
 - Seeking to zero discards all snapshots. Changing track gain or track or voice mute or solo also discards them and suspends saving until replay from the beginning with the current settings. Snapshots never carry over to another playback or file.
 - Registering an event observer forces replay from the beginning while it is attached. Voice state and peak queries and track PCM taps can still use snapshots without an observer. Obtain fresh sample information after seeking.
 
-Use Player 1.6 `probe` or `vgmplay info song.psf --songs --json` to read the title, artist and times of a PSF1 file. Song ID 0 corresponds to `song.psf,1` or `song.psf,$00` in a playlist. Duration and fade independently prefer explicit values, playlist entries, tags and finally defaults (180 and 5 seconds). `chip(0)` reports VGM_PLAYER_SPU (0xF1, instance 0, 33868800 Hz). `volume(0).effective_main` reports the signed volume factor (default 1) without ReplayGain.
+Use Player 1.7 `probe` or `vgmplay info song.psf --songs --json` to read the title, artist and times of a PSF1 file. Song ID 0 corresponds to `song.psf,1` or `song.psf,$00` in a playlist. Duration and fade independently prefer explicit values, playlist entries, tags and finally defaults (180 and 5 seconds). `chip(0)` reports VGM_PLAYER_SPU (0x101, instance 0, 33868800 Hz). `volume(0).effective_main` reports the signed volume factor (default 1) without ReplayGain.
 
 For supported PSF1 programs, use `open_program`, `open_entry` with a playlist, `vgmplay play song.psf` or `vgmplay render song.psf --rate 44100 -o out.wav`. The SPU mixes 24 voices into one 44.1 kHz stereo track and applies volume once. Gain, mute, solo and taps are available. Both standalone files and MiniPSF support state, stereo peaks, mute and solo for voice IDs 0–23. External cores and register notifications are unavailable. Reverb approximates the circuit using shared RAM and 32 register words. Outside the compatibility workarounds below, only InitHeap range registration (no allocation), setjmp (48-byte context save and direct return), HookEntryInt registration and dispatch for VBlank, DMA4 completion and timer 2, ChangeClearPAD(0), ChangeClearPAD(1), ChangeClearRCnt(2,0), ChangeClearRCnt(3,0), ChangeClearRCnt(3,1), `_96_remove()` (A0/72 with CD uninitialized), EnterCriticalSection, ExitCriticalSection, `OpenEvent(0xF0000009, 0x0020, 0x2000, 0)`, `EnableEvent`, `DeliverEvent(0xF0000009, 0x0020)`, immediate `WaitEvent` returns, `TestEvent` and `ReturnFromException` are emulated. One timer 2 event is also supported via `OpenEvent(0xF2000002, 2, 0x1000, callback)` with a nonzero, word-aligned RAM address. Each CPU shares 16 initially disabled slots between SPU and timer events. OpenEvent returns `0xFFFFFFFF` when full. `EnableEvent` enables only an issued handle and returns 1 even for unused or invalid handles. `DeliverEvent` marks all enabled SPU slots ready. Duplicate notifications do not accumulate. Re-enabling preserves readiness. `WaitEvent` consumes only the selected notification, leaves the slot enabled and returns 1. It returns 0 for an issued but disabled slot. Blocking waits are unsupported. `TestEvent` consumes the same notification and returns 1, or returns 0 for a busy or disabled slot. Both calls reject unissued handles. 16-bit writes to ENDX0 and ENDX1 leave the flags unchanged. DEV4 (`0x1F801014`) starts at `0x200931E1` and accepts aligned 32-bit reads and writes. DMA4 always takes four cycles per word. ChangeClearRCnt returns the previous flag. Timer 2 accepts only 0 and VBlank accepts 0 or 1. Both start at 0. Changing a flag does not clear pending interrupts. With an empty normal exception vector, playback stops with a diagnostic if VBlank requires automatic acknowledgement while the flag is 1, even if another interrupt is pending. With an empty normal vector and an enabled timer 2 event, the CPU executes the guest callback and by default acknowledges only IRQ6 on return. With this automatic acknowledgement and a registered hook, timer 2 runs first when it is pending together with a guest-acknowledged VBlank (0x41), DMA4 completion (0x48), or both (0x49). The CPU checks pending requests again on return. If both DMA4 and VBlank remain pending, they share one hook invocation. Explicit ChangeClearRCnt(2,0) routes an isolated IRQ6 to the hook after the callback without acknowledgement. If the timer callback is registered but disabled (including immediately after registration), the default handler acknowledges only IRQ6 and returns without calling the callback or hook, provided IRQ6 was the only unmasked request at acceptance. An isolated IRQ6 goes directly to the hook if no callback is registered or if the callback is disabled and manual acknowledgement is selected. If no timer 2 event is registered, ChangeClearRCnt(2,0) has selected manual acknowledgement and the guest also acknowledges VBlank, the registered hook receives both pending requests in one call when these are the only unmasked sources (0x41). Any requests left pending are checked again on return. `DisableEvent` accepts only the registered timer 2 handle. It stops notifications and returns 1. The same handle can be enabled again. Timer polling is unsupported. Only when the first eight words at the normal exception vector are all zero, SYS(01h) disables interrupts and SYS(02h) enables them. With automatic acknowledgement disabled, VBlank (IRQ0) and DMA4 completion (IRQ3) trigger a single hook entry at this empty vector even when both are pending. Reading the registered 12-word context and entering the hook takes an estimated 13 cycles. The guest acknowledges the interrupt. Other system calls, calls in branch delay slots, other IRQ sources, missing hooks and nested exceptions stop with a diagnostic. No PAD/card handler is running, so neither ChangeClearPAD setting clears pending interrupts. Each CPU retains the guest buffer address until reset or replacement. `ReturnFromException` resumes at the saved EPC only during hook execution outside a branch delay slot. Guest writes and event readiness persist. Other BIOS calls and unsupported instructions or device accesses stop playback with a diagnostic, even after a successful probe. Turning off VGM_ENABLE_PSF1 or VGM_ENABLE_BUILTIN_CORES leaves only metadata access.
 
@@ -311,9 +353,9 @@ Tag paths use / after backslash conversion, relative to the referring virtual di
 
 ### SPC playback and metadata
 
-Player 1.6 recognizes standalone SPC v0.30 as format 6, version 30, with one song at ID 0. After `probe`, use `open_program` to resume the snapshot. Disabling built-in cores or `VGM_ENABLE_SPC` leaves only metadata access. Run `vgmplay info song.spc --songs --json` to inspect title, artist and times. Use `song.spc,1` or `song.spc,$00` in a playlist.
+Player 1.7 recognizes standalone SPC v0.30 as format 6, version 30, with one song at ID 0. After `probe`, use `open_program` to resume the snapshot. Disabling built-in cores or `VGM_ENABLE_SPC` leaves only metadata access. Run `vgmplay info song.spc --songs --json` to inspect title, artist and times. Use `song.spc,1` or `song.spc,$00` in a playlist.
 
-S-DSP is a single synchronous 32 kHz stereo track. Only for SPC, use `VGM_PLAYER_S_DSP` (0xF0), instance 0, for initial gain, gain changes, mute, solo and taps. Never index the VGM chip list with this key. Voice IDs 0–7 support state, stereo peaks, mute and solo. Core selection and register notifications are unavailable. Seeking replays the snapshot including shared RAM and timers.
+S-DSP is a single synchronous 32 kHz stereo track. Only for SPC, use `VGM_PLAYER_S_DSP` (0x100), instance 0, for initial gain, gain changes, mute, solo and taps. Never index the VGM chip list with this key. Voice IDs 0–7 support state, stereo peaks, mute and solo. Core selection and register notifications are unavailable. Seeking replays the snapshot including shared RAM and timers.
 
 Duration and fade resolve independently. A complete xid6 duration and an explicit xid6 fade each take precedence over ID666. If the intro is absent, the player keeps any ID666 duration. If that too is absent and both loop length and repeat count are positive, duration is loop length times repeat count plus the signed end adjustment (default zero). The intro remains unset. Both report VGM_TIME_TAG. Ambiguous all-NUL ID666 time fields are absent. Text digits or identifiable binary fields can specify zero explicitly. By default the player warns and discards a malformed xid6 chunk in full. Strict mode rejects it. Both modes reject a snapshot shorter than 0x10200 bytes.
 
@@ -321,7 +363,7 @@ Duration and fade resolve independently. A complete xid6 duration and an explici
 
 In nsf_mix(), declared_mask reports NSF header byte $7B. synchronous_mask identifies the subset mixed into NES APU:0. The rest use separate tracks. apu_gain is 1. In bit order, expansion_gain[0–5] gives calibration factors for VRC6, VRC7, FDS, MMC5, N163 and Sunsoft 5B. Their factors are 1, 4, 1.5, 1.5, 4 and 4 respectively, with zero for absent devices. The reference is the converted DAC signal for VRC6 and MMC5, filtered output for FDS, one full-scale APU pulse for the N163 full range and individual core output for VRC7 and 5B. These values exclude user gains and do not indicate audible activity, measured balance or core availability.
 
-Player 1.6 plays NSF v1 with the internal APU (two pulses, triangle, noise and DMC). After probing, use program_info to check the count and initial song. Use open_program for the initial song or a zero-based ID, or open_entry for a playlist row. Both NTSC and PAL timing are supported. Dual-region files use bit 0 of the region flags (0 for NTSC, 1 for PAL). Files may use any combination of VRC6, VRC7, FDS, MMC5, N163 and Sunsoft 5B. Both modes reject playback if an expansion is unsupported or a required core is missing.
+Player 1.7 plays NSF v1 with the internal APU (two pulses, triangle, noise and DMC). After probing, use program_info to check the count and initial song. Use open_program for the initial song or a zero-based ID, or open_entry for a playlist row. Both NTSC and PAL timing are supported. Dual-region files use bit 0 of the region flags (0 for NTSC, 1 for PAL). Files may use any combination of VRC6, VRC7, FDS, MMC5, N163 and Sunsoft 5B. Both modes reject playback if an expansion is unsupported or a required core is missing.
 
 Execution requires VGM_ENABLE_NSF, VGM_ENABLE_BUILTIN_CORES and VGM_CORE_NES. Inspection remains available without them. 5B adds an AY8910:0 track and VRC7 adds a YM2413:0 track. Each requires a compatible core. With emu2413 selected for VRC7, required_bank returns VGM_PLAYER_VRC7 and the same bank options work with playlist entries. The CPU-synchronous NES APU:0 provides one 96 kHz mono track. VRC6 (two pulses and a sawtooth), FDS (wavetable), MMC5 (two pulses and PCM) and N163 (one to eight voices) share this track and its gain and mute controls. Core selection and register notifications are unavailable. The track returns empty strings for core.id, version, revision and license, and zero required and provided capabilities.
 
@@ -346,7 +388,7 @@ For the five built-in voices, bus 0 reports the maximum absolute input to the no
 
 ### HES selection and playback
 
-Player 1.6 reads the initial song and checks the MPR mapping and DATA placement in HESM v0. IDs range from 0 to 255. The count is unknown and the internal list is empty. Resolve an external HES entry to supply a title and timing. Strict mode rejects overlaps and nonzero reserved fields. Compatibility mode warns and gives later DATA blocks precedence.
+Player 1.7 reads the initial song and checks the MPR mapping and DATA placement in HESM v0. IDs range from 0 to 255. The count is unknown and the internal list is empty. Resolve an external HES entry to supply a title and timing. Strict mode rejects overlaps and nonzero reserved fields. Compatibility mode warns and gives later DATA blocks precedence.
 
 After probing, use open_program for the initial or chosen ID and open_entry for a playlist selection. Duration and fade each use an explicit value, then the playlist value, then the default (180 and 5 seconds respectively). The player runs resident loops or waits for interrupts after initialization and renders the built-in PSG. Playback requires VGM_ENABLE_HES and a HuC6280 sound core. Metadata remains available with execution disabled.
 
@@ -360,7 +402,7 @@ Use uncompressed KSCC or KSSX with zero or 16 extra header bytes. Standard build
 - Strict mode rejects missing data. Compatibility mode warns for a short KSCC initial payload without banks or a partial last bank, then stops on reads of missing bytes. With unknown song count, selectors 0 through 255 are accepted and some may be silent.
 - INIT and each PLAY have a one-second virtual execution limit. PLAY runs at 60 Hz or 50 Hz for PAL KSSX. Deadlines missed before return are skipped with one warning per player.
 
-## Songs and playlists (Player 1.6)
+## Songs and playlists (Player 1.7)
 
 After probe, call catalog(). VGM, VGZ, S98, SPC, PSF1, MDX, FMP and ZMD have one song. A 16-byte KSSX extension declares an inclusive first to last range. Without an extension, has_count and list_count are zero. The range 0–255 describes possible selectors. Use song_at(index) for an internal list position and song_info(id) for a driver selector.
 
@@ -378,3 +420,16 @@ p.open_entry(p.options(), rows, 0);
 ```
 
 See [CLI and playlist syntax](render.en.md) and [functions and lifetimes](player-reference.en.md).
+
+## Migrating saved device IDs
+
+The table used to create the handle determines the IDs for its entire lifetime, including taps, diagnostics, Voice, Peak and PCM calls. Use the key returned by chip() or track(). The C++ wrapper requests 1.7. With the new C header and an explicit request for 1.6, use the VGM_PLAYER_1_6_ constants.
+
+| Device | Player 1.6 | Player 1.7 |
+|---|---|---|
+| S-DSP | 0xF0 | 0x100 |
+| SPU | 0xF1 | 0x101 |
+| PCM8 | 0xF2 | 0x102 |
+| PPZ8 | 0xF3 | 0x103 |
+
+Store the ABI version with each saved key. Convert only known 1.6 keys for these devices using the table. Keep instance 0. If the origin is unknown, enumerate again. Use at least 16 bits for storage. Player 1.7 reserves 0–255 for VGM and rejects the old device IDs. Device availability depends on the build. Plugin IDs and voice numbers are unchanged.

@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: MIT */
-/* Plugin 1.0 and Player 1.6, default packing on supported 64-bit targets. */
+/* Plugin 1.0 and Player 1.7, default packing on supported 64-bit targets. */
 #include <vgm/player.h>
 #if UINTPTR_MAX == UINT64_MAX
 #ifdef __cplusplus
@@ -93,7 +93,7 @@ CHECK(offsetof(vgm_plugin_api_v1, advance_to) == 64);
 CHECK(offsetof(vgm_plugin_api_v1, write) == 72);
 CHECK(offsetof(vgm_plugin_api_v1, write_memory) == 80);
 CHECK(offsetof(vgm_plugin_api_v1, query_extension) == 88);
-CHECK(VGM_ABI_MAJOR == 1 && VGM_PLAYER_MAJOR == 1 && VGM_PLAYER_MINOR == 6);
+CHECK(VGM_ABI_MAJOR == 1 && VGM_PLAYER_MAJOR == 1 && VGM_PLAYER_MINOR == 7);
 CHECK(VGM_PLAYER_MELODY_REFERENCE == 0u && VGM_PLAYER_MELODY_CUSTOM == 1u);
 CHECK(VGM_EXT_VOICE == 1 && VGM_EXT_OPLL_MELODY == 2 && VGM_EXT_OPLL_RHYTHM == 3);
 CHECK(sizeof(vgm_get_player_api_fn) == 8);
@@ -524,7 +524,10 @@ CHECK(offsetof(vgm_player_api_v1, last_error) == 240);
 CHECK(offsetof(vgm_player_api_v1, volume) == 248);
 CHECK(VGM_PLAYER_FORMAT_VGM == 1 && VGM_PLAYER_FORMAT_S98 == 2 && VGM_PLAYER_FORMAT_KSS == 3);
 CHECK(VGM_PLAYER_FORMAT_HES == 4 && VGM_PLAYER_FORMAT_NSF == 5 && VGM_PLAYER_FORMAT_SPC == 6);
-CHECK(VGM_PLAYER_FORMAT_PSF1 == 7 && VGM_PLAYER_S_DSP == 240 && VGM_PLAYER_SPU == 241);
+CHECK(VGM_PLAYER_FORMAT_PSF1 == 7 && VGM_PLAYER_S_DSP == 256 && VGM_PLAYER_SPU == 257);
+CHECK(VGM_PLAYER_PCM8 == 258 && VGM_PLAYER_PPZ8 == 259);
+CHECK(VGM_PLAYER_1_6_S_DSP == 240 && VGM_PLAYER_1_6_SPU == 241);
+CHECK(VGM_PLAYER_1_6_PCM8 == 242 && VGM_PLAYER_1_6_PPZ8 == 243);
 CHECK(VGM_PROGRAM_SONG == 1 && VGM_PROGRAM_DURATION == 2 && VGM_PROGRAM_FADE == 4);
 CHECK(VGM_SONG_TITLE == 1 && VGM_SONG_ARTIST == 2 && VGM_SONG_DURATION == 4 && VGM_SONG_FADE == 8);
 CHECK(VGM_SONG_INTRO == 16 && VGM_SONG_LOOP == 32 && VGM_SONG_REPEAT == 64 && VGM_SONG_TYPE == 128);

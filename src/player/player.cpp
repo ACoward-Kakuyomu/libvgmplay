@@ -18,6 +18,7 @@ bool identifiable_pcm_format(uint32_t format) noexcept;
 vgm_status VGM_CALL identify_copy(uint32_t, const int16_t*, uint64_t, vgm_player_sample_key*) noexcept;
 
 struct vgm_player {
+    bool legacy_ids{};
     Registry registry;
     Choices choices;
     std::map<ChipKey, double> gain;
@@ -45,18 +46,32 @@ struct vgm_player {
 namespace {
 template<class T> bool fits(const T* out) { return out && out->struct_size >= sizeof(T); }
 bool valid(vgm_player_key k) { return k.chip <= VGM_CHIP_ICS2115 && k.instance < 2; }
+uint32_t external_id(const vgm_player& p, ChipId id) {
+    if (p.legacy_ids && id >= ChipId::s_dsp && id <= ChipId::ppz8)
+        return VGM_PLAYER_1_6_S_DSP + (uint32_t(id) - VGM_PLAYER_S_DSP);
+    return uint32_t(id);
+}
 bool valid_track(const vgm_player& p, vgm_player_key k) {
-    if (k.chip==VGM_PLAYER_PCM8 && !k.instance && p.program) {
+    if (k.chip==external_id(p, ChipId::ppz8) && !k.instance && p.program) {
+        auto* fmp=std::get_if<FmpImage>(&p.program->source);
+        return fmp && fmp->ppz_index.has_value();
+    }
+    if (k.chip==external_id(p, ChipId::pcm8) && !k.instance && p.program) {
         auto* mdx=std::get_if<MdxImage>(&p.program->source);
         return mdx && mdx->pcm8;
     }
-    return valid(k) || (k.chip==VGM_PLAYER_S_DSP && !k.instance && p.program &&
+    return valid(k) || (k.chip==external_id(p, ChipId::s_dsp) && !k.instance && p.program &&
                         std::holds_alternative<SpcImage>(p.program->source)) ||
-           (k.chip==VGM_PLAYER_SPU && !k.instance && p.program &&
+           (k.chip==external_id(p, ChipId::spu) && !k.instance && p.program &&
             std::holds_alternative<PsfImage>(p.program->source));
 }
-ChipKey key(vgm_player_key k) { return {ChipId(k.chip), uint8_t(k.instance)}; }
-vgm_player_key external(ChipKey k) { return {uint32_t(k.id), k.instance}; }
+// Only after valid() or valid_track(), before narrowing either field.
+ChipKey key(const vgm_player& p, vgm_player_key k) {
+    if (p.legacy_ids && k.chip >= VGM_PLAYER_1_6_S_DSP && k.chip <= VGM_PLAYER_1_6_PPZ8)
+        k.chip = VGM_PLAYER_S_DSP + (k.chip - VGM_PLAYER_1_6_S_DSP);
+    return {ChipId(k.chip), uint8_t(k.instance)};
+}
+vgm_player_key external(const vgm_player& p, ChipKey k) { return {external_id(p,k.id), k.instance}; }
 vgm_status status(ErrorCode code) {
     switch (code) {
     case ErrorCode::invalid_input: return VGM_INVALID_ARGUMENT;
@@ -85,11 +100,11 @@ template<class F> vgm_status call(vgm_player* p, F fn) noexcept {
     }
     return p->code;
 }
-void describe(const Diagnostic& d, vgm_player_diagnostic& out) {
+void describe(const vgm_player& p, const Diagnostic& d, vgm_player_diagnostic& out) {
     auto pos = d.source.value_or(FilePosition{});
     out = {sizeof(out), status(d.code), d.message.c_str(), d.source.has_value(), d.chip.has_value(),
            d.opcode.has_value(), d.opcode.value_or(0), pos.offset, pos.tick, pos.order,
-           external(d.chip.value_or(ChipKey{}))};
+           external(p, d.chip.value_or(ChipKey{}))};
 }
 vgm_status VGM_CALL last_error(const vgm_player* p, vgm_player_diagnostic* out) {
     if (!p || !fits(out))
@@ -98,7 +113,7 @@ vgm_status VGM_CALL last_error(const vgm_player* p, vgm_player_diagnostic* out) 
     out->struct_size = sizeof(*out);
     out->status = p->code;
     if (p->error)
-        describe(*p->error, *out);
+        describe(*p, *p->error, *out);
     else
         out->message = p->code == VGM_OK ? "" : p->code == VGM_OUT_OF_MEMORY ? "out of memory" :
                        p->code == VGM_SINK_ERROR ? "WAV write failed" :
@@ -117,15 +132,16 @@ vgm_status VGM_CALL warning(const vgm_player* p, uint64_t i, vgm_player_diagnost
     if (!fits(out) || i >= warning_count(p))
         return VGM_INVALID_ARGUMENT;
     const auto& list = p->song->warnings;
-    describe(i < list.size() ? list[size_t(i)] : p->playback_warnings()[size_t(i - list.size())], *out);
+    describe(*p, i < list.size() ? list[size_t(i)] : p->playback_warnings()[size_t(i - list.size())], *out);
     return VGM_OK;
 }
-vgm_status VGM_CALL create(vgm_player** out) {
+template<bool Legacy> vgm_status VGM_CALL create(vgm_player** out) {
     if (!out)
         return VGM_INVALID_ARGUMENT;
     *out = nullptr;
     try {
         *out = new vgm_player;
+        (*out)->legacy_ids = Legacy;
         return VGM_OK;
     } catch (const std::bad_alloc&) {
         return VGM_OUT_OF_MEMORY;
@@ -201,13 +217,14 @@ vgm_player_program_info timing(Program& program, const vgm_player_program_option
     out.missing = uint32_t(image.missing());
     out.unbounded = infinite;
     if (!infinite) {
-        auto tag = program.metadata(program, out.selected);
+        auto tag = program.song(out.selected);
+        const auto internal = program.score ? VGM_TIME_MEASURED : VGM_TIME_TAG;
         out.duration_source = o.fields & VGM_PROGRAM_DURATION ? VGM_TIME_EXPLICIT :
                               external_song && external_song->duration_source ? VGM_TIME_PLAYLIST :
-                              tag.duration ? VGM_TIME_TAG : VGM_TIME_DEFAULT;
+                              tag.duration ? internal : VGM_TIME_DEFAULT;
         out.fade_source = o.fields & VGM_PROGRAM_FADE ? VGM_TIME_EXPLICIT :
                           external_song && external_song->fade_source ? VGM_TIME_PLAYLIST :
-                          tag.fade ? VGM_TIME_TAG : VGM_TIME_DEFAULT;
+                          tag.fade ? internal : VGM_TIME_DEFAULT;
         out.duration_ms = o.fields & VGM_PROGRAM_DURATION ? o.duration_ms :
                           out.duration_source == VGM_TIME_PLAYLIST ? external_song->duration_ms :
                           tag.duration.value_or(180000);
@@ -299,7 +316,7 @@ vgm_player_song internal_song(vgm_player& p, uint32_t id) {
     s.struct_size = sizeof(s);
     s.song_id = id;
     if (p.program) {
-        auto tag = p.program->metadata(*p.program,id);
+        auto tag = p.program->song(id);
         if (!tag.title.empty()) {
             s.title = borrowed_text(tag.title);
             s.valid_fields |= VGM_SONG_TITLE;
@@ -341,12 +358,12 @@ vgm_player_song internal_song(vgm_player& p, uint32_t id) {
         if (tag.duration) {
             s.duration_ms = *tag.duration;
             s.valid_fields |= VGM_SONG_DURATION;
-            s.duration_source = VGM_TIME_TAG;
+            s.duration_source = p.program->score ? VGM_TIME_MEASURED : VGM_TIME_TAG;
         }
         if (tag.fade) {
             s.fade_ms = *tag.fade;
             s.valid_fields |= VGM_SONG_FADE;
-            s.fade_source = VGM_TIME_TAG;
+            s.fade_source = p.program->score ? VGM_TIME_MEASURED : VGM_TIME_TAG;
         }
     } else {
         const auto& tags = p.song->metadata.gd3;
@@ -459,7 +476,7 @@ vgm_status VGM_CALL chip(vgm_player* p, uint64_t i, vgm_player_chip* out) {
         if (!fits(out) || !p->song || i >= p->song->chips.size())
             return VGM_INVALID_ARGUMENT;
         const auto& c = p->song->chips[size_t(i)];
-        *out = {sizeof(*out), uint32_t(c.variant), external(c.chip), c.clock_hz, c.required_caps};
+        *out = {sizeof(*out), uint32_t(c.variant), external(*p, c.chip), c.clock_hz, c.required_caps};
         return VGM_OK;
     });
 }
@@ -516,7 +533,7 @@ vgm_status VGM_CALL volume(vgm_player* p, uint64_t i, vgm_player_volume* out) {
         const double master = file_master(m);
         const bool has_ssg = key.id == ChipId::ym2203 || key.id == ChipId::ym2608 || key.id == ChipId::ym2610;
         const double main_level = master * main.gain, file_paired = master * ssg.gain;
-        const double paired = builtin_paired_level(p->song->mode, key.id, main_level, file_paired);
+        const double paired = builtin_paired_level(*p->song, key.id, main_level, file_paired);
         if (!std::isfinite(main_level) || !std::isfinite(file_paired) || !std::isfinite(paired))
             return result(*p, Diagnostic{ErrorCode::invalid_input, "non-finite file volume", {}, key});
         *out = {sizeof(*out), m.volume_modifier, volume_modifier(m.volume_modifier),
@@ -532,7 +549,7 @@ vgm_status VGM_CALL choose(vgm_player* p, vgm_player_key k, const char* id, uint
         auto& choices = config ? p->choices.config : p->choices.cli;
         bool added = k.instance == VGM_PLAYER_ALL_INSTANCES
             ? choices.chip.emplace(ChipId(k.chip), CoreId{id}).second
-            : valid(k) && choices.instance.emplace(key(k), CoreId{id}).second;
+            : valid(k) && choices.instance.emplace(key(*p,k), CoreId{id}).second;
         return added ? VGM_OK : VGM_INVALID_ARGUMENT;
     });
 }
@@ -540,7 +557,7 @@ vgm_status VGM_CALL initial_gain(vgm_player* p, vgm_player_key k, double value) 
     return call(p, [&] {
         if (p->renderer || !valid_track(*p,k) || !std::isfinite(value) || value < 0)
             return VGM_INVALID_ARGUMENT;
-        p->gain[key(k)] = value;
+        p->gain[key(*p,k)] = value;
         return VGM_OK;
     });
 }
@@ -607,12 +624,12 @@ vgm_status VGM_CALL add_resource(vgm_player* p, vgm_player_bytes name, vgm_playe
 #ifdef VGM_ENABLE_FMP
         if (auto* fmp = std::get_if<FmpImage>(&p->program->source))
             return result(*p, fmp->add({reinterpret_cast<const char*>(name.data),size_t(name.size)},
-                                       {data.data,size_t(data.size)}));
+                                       {data.data,size_t(data.size)},p->song->warnings));
 #endif
 #ifdef VGM_ENABLE_MDX
         if (auto* mdx = std::get_if<MdxImage>(&p->program->source))
             return result(*p, mdx->add({reinterpret_cast<const char*>(name.data),size_t(name.size)},
-                                       {data.data,size_t(data.size)}));
+                                       {data.data,size_t(data.size)},p->song->warnings));
 #endif
         if (auto* psf = std::get_if<PsfImage>(&p->program->source))
             return result(*p, psf->supply({reinterpret_cast<const char*>(name.data), size_t(name.size)},
@@ -778,7 +795,7 @@ vgm_status VGM_CALL pull(vgm_player* p, float* stereo, uint64_t n, uint64_t* fra
             if (!valid_track(*p,t.key) || t.point > VGM_PLAYER_AFTER || !t.samples || t.capacity_frames < n ||
                 t.capacity_frames > max_frames)
                 return VGM_INVALID_ARGUMENT;
-            buffers.push_back({key(t.key), TapPoint(t.point), {t.samples, size_t(t.capacity_frames * 2)}});
+            buffers.push_back({key(*p,t.key), TapPoint(t.point), {t.samples, size_t(t.capacity_frames * 2)}});
         }
         auto got = p->renderer->pull({stereo, size_t(n * 2)}, buffers);
         if (auto* d = std::get_if<Diagnostic>(&got))
@@ -796,8 +813,8 @@ vgm_status VGM_CALL track(vgm_player* p, uint64_t i, vgm_player_track* out) {
         if (auto* d = std::get_if<Diagnostic>(&mix))
             return fail(*p, std::move(*d));
         auto m = std::get<TrackMix>(mix);
-        *out = {sizeof(*out), uint32_t(t.selection), t.channels, external(t.chip),
-                {sizeof(out->core), uint32_t(t.chip.id), uint32_t(t.variant), t.external, t.provided_caps,
+        *out = {sizeof(*out), uint32_t(t.selection), t.channels, external(*p, t.chip),
+                {sizeof(out->core), external_id(*p, t.chip.id), uint32_t(t.variant), t.external, t.provided_caps,
                  t.core_id.c_str(), t.version.c_str(), t.revision.c_str(), t.license.c_str()},
                 t.clock_hz, t.required_caps, t.rate_num, t.rate_den, m.gain, m.mute, m.solo};
         return VGM_OK;
@@ -809,13 +826,13 @@ vgm_status VGM_CALL control(vgm_player* p, vgm_player_key k, uint32_t field, dou
             return VGM_INVALID_ARGUMENT;
         auto& r = *p->renderer;
         if (field == VGM_PLAYER_GAIN)
-            return result(*p, r.set_track_gain(key(k), x));
+            return result(*p, r.set_track_gain(key(*p,k), x));
         if (x != 0 && x != 1)
             return VGM_INVALID_ARGUMENT;
         if (field == VGM_PLAYER_MUTE)
-            return result(*p, r.set_track_mute(key(k), x != 0));
+            return result(*p, r.set_track_mute(key(*p,k), x != 0));
         if (field == VGM_PLAYER_SOLO)
-            return result(*p, r.set_track_solo(key(k), x != 0));
+            return result(*p, r.set_track_solo(key(*p,k), x != 0));
         return VGM_INVALID_ARGUMENT;
     });
 }
@@ -823,7 +840,7 @@ vgm_status snapshot(vgm_player& p, vgm_player_key k, uint32_t id, vgm_player_pcm
     if (!p.renderer || !valid_track(p,k))
         return VGM_INVALID_ARGUMENT;
     out = {sizeof(out), 0, k, &p, p.renderer->playback_generation(), {}};
-    return p.renderer->pcm_state(key(k), id, out.state);
+    return p.renderer->pcm_state(key(p,k), id, out.state);
 }
 vgm_status finish_seek(vgm_player& p, Status error) {
     if (error)
@@ -832,7 +849,7 @@ vgm_status finish_seek(vgm_player& p, Status error) {
     for (auto& [chip, voices] : p.monitored)
         for (auto& seen : voices) {
             vgm_player_pcm_state now{};
-            if (snapshot(p, external(chip), seen.id, now) == VGM_OK)
+            if (snapshot(p, external(p, chip), seen.id, now) == VGM_OK)
                 seen = {seen.id, now.state.trigger, now.state.material};
         }
     return VGM_OK;
@@ -874,7 +891,7 @@ vgm_status read_range(vgm_player& p, const vgm_player_pcm_state* ticket, uint64_
         return VGM_OVERFLOW;
     if (!dst)
         return VGM_INVALID_ARGUMENT;
-    return p.renderer->copy_samples(key(now.key), now.state.voice_id, offset, count, dst);
+    return p.renderer->copy_samples(key(p,now.key), now.state.voice_id, offset, count, dst);
 }
 vgm_status VGM_CALL read_event(const vgm_player_pcm_state* ticket, uint64_t offset, uint64_t count, int16_t* dst) noexcept try {
     // The borrowed ticket is only valid inside the synchronous notification.
@@ -909,7 +926,7 @@ vgm_status VGM_CALL identify(vgm_player* p, const vgm_player_pcm_state* t, vgm_p
         if (s.length > std::vector<int16_t>().max_size())
             return VGM_OVERFLOW;
         std::vector<int16_t> samples(size_t(s.length));
-        rc = p->renderer->copy_samples(key(now.key), s.voice_id, 0, s.length, samples.data());
+        rc = p->renderer->copy_samples(key(*p,now.key), s.voice_id, 0, s.length, samples.data());
         if (rc != VGM_OK)
             return rc;
         return identify_copy(s.format, samples.data(), s.length, out);
@@ -923,7 +940,7 @@ void notify(void* data, const PlaybackEvent& e) noexcept {
         if (it != p.monitored.end())
             for (auto& seen : it->second) {
                 vgm_player_pcm_state t{};
-                if (snapshot(p, external(k), seen.id, t) != VGM_OK)
+                if (snapshot(p, external(p, k), seen.id, t) != VGM_OK)
                     continue;
                 auto& s = t.state;
                 if (s.trigger == seen.trigger && s.material == seen.material)
@@ -944,7 +961,7 @@ void notify(void* data, const PlaybackEvent& e) noexcept {
     vgm_memory_v1 memory{};
     if (auto* op = e.operation) {
         event.time = {op->time.tick, op->time.frac, 0};
-        event.key = external(op->chip);
+        event.key = external(p, op->chip);
         event.variant = uint32_t(op->variant);
         event.offset = op->source.offset;
         event.source_tick = op->source.tick;
@@ -983,8 +1000,8 @@ vgm_status VGM_CALL observe_pcm(vgm_player* p, vgm_player_pcm_observer fn, void*
         if (fn) {
             for (auto& track : p->renderer->tracks()) {
                 // Synchronous samples can be polled, but have no operation events.
-                if (track.chip.id == ChipId(VGM_PLAYER_S_DSP) || track.chip.id == ChipId(VGM_PLAYER_SPU) ||
-                    track.chip.id == ChipId(VGM_PLAYER_PCM8))
+                if (track.chip.id == ChipId::s_dsp || track.chip.id == ChipId::spu ||
+                    track.chip.id == ChipId::pcm8 || track.chip.id == ChipId::ppz8)
                     continue;
                 auto result = p->renderer->voices(track.chip);
                 auto list = std::get_if<std::span<const VoiceInfo>>(&result);
@@ -994,7 +1011,7 @@ vgm_status VGM_CALL observe_pcm(vgm_player* p, vgm_player_pcm_observer fn, void*
                     if (voice.kind != VGM_VOICE_PCM)
                         continue;
                     vgm_player_pcm_state now{};
-                    auto rc = snapshot(*p, external(track.chip), voice.id, now);
+                    auto rc = snapshot(*p, external(*p, track.chip), voice.id, now);
                     if (rc == VGM_UNSUPPORTED)
                         continue;
                     if (rc != VGM_OK)
@@ -1148,7 +1165,7 @@ vgm_status VGM_CALL voice_count(vgm_player* p, vgm_player_key k, uint32_t* count
     return call(p, [&]() -> vgm_status {
         if (!p->renderer || !valid_track(*p,k) || !count)
             return VGM_INVALID_ARGUMENT;
-        auto list = p->renderer->voices(key(k));
+        auto list = p->renderer->voices(key(*p,k));
         if (auto* d = std::get_if<Diagnostic>(&list))
             return fail(*p, std::move(*d));
         *count = uint32_t(std::get<std::span<const VoiceInfo>>(list).size());
@@ -1159,7 +1176,7 @@ vgm_status VGM_CALL voice(vgm_player* p, vgm_player_key k, uint32_t i, vgm_playe
     return call(p, [&]() -> vgm_status {
         if (!p->renderer || !valid_track(*p,k) || !fits(out))
             return VGM_INVALID_ARGUMENT;
-        auto list = p->renderer->voices(key(k));
+        auto list = p->renderer->voices(key(*p,k));
         if (auto* d = std::get_if<Diagnostic>(&list))
             return fail(*p, std::move(*d));
         auto voices = std::get<std::span<const VoiceInfo>>(list);
@@ -1174,7 +1191,7 @@ vgm_status VGM_CALL voice_state(vgm_player* p, vgm_player_key k, uint32_t id, vg
     return call(p, [&]() -> vgm_status {
         if (!p->renderer || !valid_track(*p,k) || !fits(out))
             return VGM_INVALID_ARGUMENT;
-        auto s = p->renderer->voice_state(key(k), id);
+        auto s = p->renderer->voice_state(key(*p,k), id);
         if (auto* d = std::get_if<Diagnostic>(&s))
             return fail(*p, std::move(*d));
         *out = std::get<vgm_voice_state_v1>(s);
@@ -1186,9 +1203,9 @@ vgm_status VGM_CALL voice_control(vgm_player* p, vgm_player_key k, uint32_t id, 
         if (!p->renderer || !valid_track(*p,k) || x > 1)
             return VGM_INVALID_ARGUMENT;
         if (field == VGM_PLAYER_MUTE)
-            return result(*p, p->renderer->set_voice_mute(key(k), id, x != 0));
+            return result(*p, p->renderer->set_voice_mute(key(*p,k), id, x != 0));
         if (field == VGM_PLAYER_SOLO)
-            return result(*p, p->renderer->set_voice_solo(key(k), id, x != 0));
+            return result(*p, p->renderer->set_voice_solo(key(*p,k), id, x != 0));
         return VGM_INVALID_ARGUMENT;
     });
 }
@@ -1233,7 +1250,7 @@ vgm_status VGM_CALL peak_count(vgm_player* p, vgm_player_key k, uint32_t* n) {
         if (!p->renderer || !valid_track(*p,k) || !n)
             return VGM_INVALID_ARGUMENT;
         std::span<const vgm_peak_info_v1> list;
-        auto rc = p->renderer->peak_info(key(k), list);
+        auto rc = p->renderer->peak_info(key(*p,k), list);
         if (rc == VGM_OK)
             *n = uint32_t(list.size());
         return rc;
@@ -1244,7 +1261,7 @@ vgm_status VGM_CALL peak_info(vgm_player* p, vgm_player_key k, uint32_t index, v
         if (!p->renderer || !valid_track(*p,k) || !fits(out))
             return VGM_INVALID_ARGUMENT;
         std::span<const vgm_peak_info_v1> list;
-        auto rc = p->renderer->peak_info(key(k), list);
+        auto rc = p->renderer->peak_info(key(*p,k), list);
         if (rc != VGM_OK)
             return rc;
         if (index >= list.size())
@@ -1255,16 +1272,16 @@ vgm_status VGM_CALL peak_info(vgm_player* p, vgm_player_key k, uint32_t index, v
 }
 vgm_status VGM_CALL enable_peaks(vgm_player* p, vgm_player_key k, uint32_t on) {
     return call(p, [&] {
-        return p->renderer && valid_track(*p,k) && on <= 1 ? p->renderer->enable_peaks(key(k), on != 0) : VGM_INVALID_ARGUMENT;
+        return p->renderer && valid_track(*p,k) && on <= 1 ? p->renderer->enable_peaks(key(*p,k), on != 0) : VGM_INVALID_ARGUMENT;
     });
 }
 vgm_status VGM_CALL voice_peak(vgm_player* p, vgm_player_key k, uint32_t id, vgm_voice_peak_v1* out) {
     return call(p, [&] {
-        return p->renderer && valid_track(*p,k) && fits(out) ? p->renderer->voice_peak(key(k), id, *out) : VGM_INVALID_ARGUMENT;
+        return p->renderer && valid_track(*p,k) && fits(out) ? p->renderer->voice_peak(key(*p,k), id, *out) : VGM_INVALID_ARGUMENT;
     });
 }
 vgm_status VGM_CALL clear_peaks(vgm_player* p, vgm_player_key k) {
-    return call(p, [&] { return p->renderer && valid_track(*p,k) ? p->renderer->clear_peaks(key(k)) : VGM_INVALID_ARGUMENT; });
+    return call(p, [&] { return p->renderer && valid_track(*p,k) ? p->renderer->clear_peaks(key(*p,k)) : VGM_INVALID_ARGUMENT; });
 }
 const vgm_player_peak_api_v1* VGM_CALL peak_api(uint32_t major, uint32_t minor) {
     static constexpr vgm_player_peak_api_v1 table{
@@ -1272,13 +1289,19 @@ const vgm_player_peak_api_v1* VGM_CALL peak_api(uint32_t major, uint32_t minor) 
     return major == 1 && minor == 0 ? &table : nullptr;
 }
 constexpr vgm_player_api_v1 api{
-    sizeof(vgm_player_api_v1), VGM_PLAYER_MAJOR, VGM_PLAYER_MINOR, create, destroy, defaults,
+    sizeof(vgm_player_api_v1), VGM_PLAYER_MAJOR, VGM_PLAYER_MINOR, create<false>, destroy, defaults,
     add_standard, load, core_count, core, parse<probe_input, true>, info, chip, choose, initial_gain, required_bank, start,
     position, pull, seek, seconds, track, control, observe, voice_count, voice, voice_state, voice_control,
     wav, warning_count, warning, last_error, volume, pitch, player_pcm_api, peak_api, start_opl4, format_info,
     program_info, resource_name, add_resource, open_program, song_api, nsf_mix};
-constexpr auto api_1_5 = [] {
+constexpr auto api_1_6 = [] {
     auto prefix = api;
+    prefix.minor = 6;
+    prefix.create = create<true>;
+    return prefix;
+}();
+constexpr auto api_1_5 = [] {
+    auto prefix = api_1_6;
     prefix.struct_size = offsetof(vgm_player_api_v1, program_info);
     prefix.minor = 5;
     prefix.probe = parse<probe_input>;
@@ -1343,5 +1366,7 @@ extern "C" VGM_PLAYER_API const vgm_player_api_v1* VGM_CALL vgm_get_player_api(u
         return &api_1_4;
     if (minor == 5)
         return &api_1_5;
+    if (minor == 6)
+        return &api_1_6;
     return minor == VGM_PLAYER_MINOR ? &api : nullptr;
 }

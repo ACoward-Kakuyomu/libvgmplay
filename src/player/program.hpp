@@ -43,6 +43,15 @@ struct Program {
     ProgramSong (*metadata)(const Program&, uint32_t song);
     Result<ProgramRender> (*prepare)(const Program&, uint32_t song, const Limits&);
     Limits limits;
+    std::optional<ScoreTime> score{};
+    ProgramSong song(uint32_t id) const {
+        auto s = metadata(*this,id);
+        if (score) {
+            s.duration = score->ms;
+            if (score->faded) s.fade = 0;
+        }
+        return s;
+    }
 };
 // No match delegates to the existing log parser. A recognized error is final.
 std::optional<Result<Program>> probe_program(std::span<const uint8_t>, Mode, const Limits&, Song& layout);

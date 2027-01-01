@@ -22,7 +22,7 @@ OPN uses OPN_FIDELITY_MED for internal prescaler changes. YM2610 clock bit 31 di
 
 YM2608 accepts SSG flags 0–3 at 0x7B and always produces one SSG output regardless of Legacy Output and Single Output. YM2203 accepts only 0 and Legacy Output 1 at 0x7A and produces three independent voices. Neither advertises stereo mask 31.
 
-Starting with core version 1.1.0, ymfm.opn and ymfm.opna restore the 1.0.0 SSG amplitude by removing the fixed attenuation added in 1.0.1. With `--strict`, the player uses the file gains directly. In default compatibility mode the host sets the built-in SSG gain to 50% of the main gain. Muted SSG stays silent. If the main gain is zero, the host preserves the previous SSG-only level by multiplying the file SSG gain by 0.25 for YM2203 or 0.5 for YM2608. Playback warns when the gain changes. External cores, FM, ADPCM, rhythm and YM2610/B are unaffected.
+Starting with core version 1.1.0, ymfm.opn and ymfm.opna restore the 1.0.0 SSG amplitude by removing the fixed attenuation added in 1.0.1. With `--strict`, the player uses the file gains directly. In default compatibility mode the built-in SSG gain is 25% of main for PC-98 and 50% for PC-88 and other named systems. A PC-98 designation in either VGM GD3 system field or the S98 V3 system tag takes precedence. Missing or unknown systems (including S98 V1) and FMP use 25%. The player does not infer the system from titles or clocks. These gains do not guarantee hardware amplitude ratios. Muted SSG stays silent. If the main gain is zero, the host preserves the previous SSG-only level by multiplying the file SSG gain by 0.25 for YM2203 or 0.5 for YM2608. Playback warns when the gain changes. External cores, FM, ADPCM, rhythm and YM2610/B are unaffected.
 
 ## YM2608 in S98
 

@@ -107,10 +107,10 @@ class Zmd3Machine final : public Machine {
                     unsigned(std::clamp(int(p.volume)+int(c.value)-192,0,127));
                 if (owner.type==1) {
                     auto sample=bank.find(c.op);
-                    if (sample==bank.end()) return error("missing ZMD3 ADPCM sample");
+                    if (!measuring && sample==bank.end()) return error("missing ZMD3 ADPCM sample");
                     if (!p.tied || p.note!=c.op) off();
                     // The single hardware channel has a velocity threshold, no gain DAC.
-                    if (!p.keyed && volume>=91) {
+                    if (!measuring && !p.keyed && volume>=91) {
                         auto s=sample->second;
                         pcm.start(cycle,source,samples.subspan(s.offset,s.length));
                         pcm.key_on(std::span(pending).subspan(count).first<5>(),p.pan);
@@ -202,7 +202,7 @@ public:
 };
 }
 
-Result<std::unique_ptr<Machine>> start_zmd3(const Zmd3Image& m, const Limits& limits) {
+Result<std::unique_ptr<Machine>> start_zmd3(const Zmd3Image& m, const Limits& limits, bool scan) {
     if (!period(m.clock,m.tempo))
         return Diagnostic{ErrorCode::unsupported,"unsupported ZMD3 Timer B timing",{},{}};
     bool active=false, pcm=false;
@@ -222,7 +222,7 @@ Result<std::unique_ptr<Machine>> start_zmd3(const Zmd3Image& m, const Limits& li
     if (!active) return Diagnostic{ErrorCode::unsupported,"no active ZMD3 track",{},{}};
     ZmdBank bank;
     std::span<const uint8_t> bytes;
-    if (pcm) {
+    if (pcm && !scan) {
         if (m.bank_start) bytes=m.image.bytes().subspan(m.bank_start,m.bank_size);
         else {
             if (!m.image.resource_count() || m.image.missing())

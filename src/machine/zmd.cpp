@@ -6,6 +6,7 @@
 namespace vgm {
 namespace {
 struct Part {
+    unsigned laps{};
     size_t pos{}, voice{};
     std::vector<unsigned> repeats;
     unsigned ch{}, pan{3}, af{}, mask{}, attenuation{}, step{}, gate{};
@@ -107,6 +108,9 @@ class ZmdMachine final : public Machine {
         head=count=0;
         if (remaining) return pcm.transfer(cycle,remaining);
         if (current==parts.size()) {
+            if (measuring && std::ranges::all_of(parts,[](const Part& p) {
+                return p.ended || p.laps>=2;
+            })) return BusStep{};
             bool active=false, waiting=false;
             for (auto& part:parts) {
                 waiting |= part.waiting;
@@ -157,7 +161,7 @@ class ZmdMachine final : public Machine {
             if (cmd.op==0x80) off(p);
             else if (p.ch==8) {
                 if (p.gate || p.base!=cmd.op) off(p);
-                if (!p.held) {
+                if (!measuring && !p.held) {
                     auto sample=bank.at(cmd.op);
                     pcm.start(cycle,source,m.image.resource(0).subspan(sample.offset,sample.length));
                     pcm.key_on(std::span(queue).subspan(count).first<5>(),p.pan);
@@ -228,7 +232,12 @@ class ZmdMachine final : public Machine {
             if (word(2)!=65535) return unsupported("ZMD amplitude modulation delay");
             if (word(0)!=65535) p.delay=word(0);
             break;
-        case 0xc0: if (cmd.target) p.pos=cmd.target; break;
+        case 0xc0:
+            if (cmd.target) {
+                if (measuring) ++p.laps;
+                p.pos=cmd.target;
+            }
+            break;
         case 0xc1: p.repeats.push_back(a[1]); break;
         case 0xc2:
             if (--p.repeats.back()) p.pos=cmd.target;
@@ -252,22 +261,24 @@ public:
 };
 }
 
-Result<std::unique_ptr<Machine>> start_zmd2(const ZmdImage& m, const Limits& limits) {
+Result<std::unique_ptr<Machine>> start_zmd2(const ZmdImage& m, const Limits& limits, bool scan) {
     if (m.unsupported) return *m.unsupported;
     ZmdBank bank;
     if (m.pcm) {
-        if (!m.image.resource_count() || m.image.missing())
-            return Diagnostic{ErrorCode::invalid_input,"missing ZMD ADPCM bank",{},{}};
-        auto result=read_zpd(m.image.resource(0));
-        if (auto d=std::get_if<Diagnostic>(&result)) return *d;
-        bank=std::get<ZmdBank>(std::move(result));
+        if (!scan) {
+            if (!m.image.resource_count() || m.image.missing())
+                return Diagnostic{ErrorCode::invalid_input,"missing ZMD ADPCM bank",{},{}};
+            auto result=read_zpd(m.image.resource(0));
+            if (auto d=std::get_if<Diagnostic>(&result)) return *d;
+            bank=std::get<ZmdBank>(std::move(result));
+        }
         bool assigned=false;
         for (const auto& t:m.tracks) {
             if ((t.channel&255)!=8) continue;
             if (assigned) return Diagnostic{ErrorCode::unsupported,"ZMD multiple PCM tracks",{},{}};
             assigned=true;
             for (const auto& c:t.commands) {
-                if (c.op<128 && !bank.contains(c.op))
+                if (!scan && c.op<128 && !bank.contains(c.op))
                     return Diagnostic{ErrorCode::invalid_input,"missing ZPD sample",FilePosition{c.offset,0,0},{}};
                 if (c.op<=0x80 || c.op==0x83 || c.op==0x91 || c.op==0xaf ||
                     (c.op>=0xb0 && c.op<=0xb3) || c.op==0xc0 || c.op==0xc1 ||
@@ -280,7 +291,7 @@ Result<std::unique_ptr<Machine>> start_zmd2(const ZmdImage& m, const Limits& lim
     auto used=sizeof(ZmdMachine)+sizeof(ZmdImage)+m.image.bytes().size()+
               m.tracks.size()*sizeof(Part)+m.tracks.capacity()*sizeof(ZmdTrack);
     for (const auto& t:m.tracks) used+=t.commands.capacity()*sizeof(ZmdCommand)+t.depth*sizeof(unsigned);
-    if (m.pcm) used+=m.image.resource(0).size()+64*bank.size();
+    if (!scan && m.pcm) used+=m.image.resource(0).size()+64*bank.size();
     if (used>limits.memory) return Diagnostic{ErrorCode::overflow,"ZMD machine memory limit",{},{}};
     return std::make_unique<ZmdMachine>(m,limits,std::move(bank));
 }

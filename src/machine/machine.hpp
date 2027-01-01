@@ -45,6 +45,11 @@ protected:
     ~SynchronousVoices() = default;
 };
 
+struct ScoreTime {
+    uint64_t ms;
+    bool faded;
+};
+
 class Machine {
 public:
     static constexpr uint64_t max_seek_seconds = 600;
@@ -55,6 +60,8 @@ public:
     // Returns the next write before end, or an empty step at end.
     Result<Step> next(uint64_t end, unsigned tenths = 0, bool replay = false);
     Status restart();
+    // Only for a fresh score machine constructed without waveform resources.
+    std::optional<ScoreTime> measure_score(size_t budget);
     Diagnostic missing_target(ChipKey key, uint64_t tick) const {
         return context({ErrorCode::unsupported, "no core for machine write", {}, key}, tick);
     }
@@ -76,6 +83,7 @@ protected:
     // Set by the machine before executing the action, independent of file offset.
     std::optional<uint32_t> pc;
     Status pending_warning;
+    bool measuring{}, score_faded{};
     // Perform only the action due now. The machine chooses simultaneous bus priorities.
     virtual Status reset() { return Diagnostic{ErrorCode::unsupported, "machine reset unavailable", {}, {}}; }
     virtual Result<BusStep> dispatch(uint64_t cycle) = 0;
@@ -160,5 +168,6 @@ struct ProgramRender {
     std::map<ChipKey, double> file_gains{};
     std::optional<ChipKey> optional_chip{};
     bool mdx_opm_retrigger{};
+    bool fmp_opna{};
 };
 }

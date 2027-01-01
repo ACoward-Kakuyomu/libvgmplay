@@ -12,13 +12,14 @@
 
 namespace vgm {
 
-enum class ChipId : std::uint8_t {
+enum class ChipId : std::uint16_t {
     sn76489 = 0x00, ym2413, ym2612, ym2151, sega_pcm, rf5c68, ym2203, ym2608,
     ym2610, ym3812, ym3526, y8950, ymf262, ymf278b, ymf271, ymz280b,
     rf5c164, pwm, ay8910, game_boy, nes_apu, multi_pcm, upd7759, okim6258,
     okim6295, scc, k054539, huc6280, c140, k053260, pokey, qsound, scsp,
     wonderswan, vsu, saa1099, es5503, es5505, x1_010, c352, ga20 = 0x28,
-    mikey = 0x29, k007232, k005289, msm5205, msm5232, bsmt2000, ics2115
+    mikey = 0x29, k007232, k005289, msm5205, msm5232, bsmt2000, ics2115,
+    s_dsp = 0x100, spu, pcm8, ppz8
 };
 
 struct ChipKey {

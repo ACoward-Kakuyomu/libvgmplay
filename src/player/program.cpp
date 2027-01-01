@@ -78,6 +78,19 @@ Result<ProgramRender> prepare(const Program& program, uint32_t song, const Limit
 }
 std::optional<Result<Program>> probe_program(std::span<const uint8_t> data, Mode mode, const Limits& limits,
                                              Song& layout) {
+#if defined(VGM_ENABLE_MDX) || defined(VGM_ENABLE_FMP) || defined(VGM_ENABLE_ZMD)
+    auto measure = [&](auto&& machine) -> std::optional<ScoreTime> {
+        if (auto* m = std::get_if<std::unique_ptr<Machine>>(&machine)) {
+            if (auto time = (*m)->measure_score(std::min(limits.commands,Limits{}.commands)))
+                return time;
+        }
+        // A rejected score already carries its more specific probe diagnostic.
+        if (std::ranges::any_of(layout.warnings,[](const auto& d){ return d.code==ErrorCode::unsupported; }))
+            return {};
+        layout.warnings.push_back({ErrorCode::unsupported,"score duration unavailable, using default timing",{},{}});
+        return {};
+    };
+#endif
     if (data.size()>=7 && (data[0]==16 || data[0]==26) &&
         std::string_view(reinterpret_cast<const char*>(data.data()+1),6)=="ZmuSiC") {
 #ifdef VGM_ENABLE_ZMD
@@ -102,7 +115,8 @@ std::optional<Result<Program>> probe_program(std::span<const uint8_t> data, Mode
             auto& m=std::get<ZmdImage>(parsed);
             if (m.unsupported) layout.warnings.push_back(*m.unsupported);
             devices(std::ranges::any_of(m.tracks,[](const auto& t){return t.channel<8;}),m.pcm);
-            return Program{std::move(m),metadata_zmd,prepare_zmd,limits};
+            auto time=measure(start_zmd2(m,limits,true));
+            return Program{std::move(m),metadata_zmd,prepare_zmd,limits,time};
         }
         auto parsed=probe_zmd3(data,limits);
         if (auto d=std::get_if<Diagnostic>(&parsed)) return *d;
@@ -116,7 +130,8 @@ std::optional<Result<Program>> probe_program(std::span<const uint8_t> data, Mode
                                             FilePosition{t.start,0,0},{}});
         }
         devices(fm,pcm);
-        return Program{std::move(m),metadata_zmd,prepare_zmd,limits};
+        auto time=measure(start_zmd3(m,limits,true));
+        return Program{std::move(m),metadata_zmd,prepare_zmd,limits,time};
 #else
         return Diagnostic{ErrorCode::unsupported,"ZMD disabled at build time",{},{}};
 #endif
@@ -127,7 +142,7 @@ std::optional<Result<Program>> probe_program(std::span<const uint8_t> data, Mode
             return *d;
         auto& s = std::get<PsfImage>(result);
         layout.warnings = std::move(s.warnings);
-        layout.chips.push_back({{ChipId(VGM_PLAYER_SPU),0},Variant::standard,33868800,0});
+        layout.chips.push_back({{ChipId::spu,0},Variant::standard,33868800,0});
         return Program{std::move(s), [](const Program& p, uint32_t) {
             const auto& t = std::get<PsfImage>(p.source);
             return ProgramSong{t.duration,t.fade,t.title,{}};
@@ -141,7 +156,7 @@ std::optional<Result<Program>> probe_program(std::span<const uint8_t> data, Mode
             const auto used = image.image.bytes().size() + image.image.ram_bytes();
             if (used > caps.memory || sizeof(psx::Console) + 524288 > caps.memory - used)
                 return Diagnostic{ErrorCode::overflow,"PSF machine memory limit",{},{}};
-            constexpr ChipKey key{ChipId(VGM_PLAYER_SPU),0};
+            constexpr ChipKey key{ChipId::spu,0};
             return ProgramRender{std::make_unique<psx::Console>(image,caps.same_tick),
                 SynchronousTrack{key,{sizeof(vgm_pcm_format_v1),2,44100,1,
                                       {VGM_OUTPUT_LEFT,VGM_OUTPUT_RIGHT}}},0,0,{{key,image.volume}}};
@@ -158,7 +173,7 @@ std::optional<Result<Program>> probe_program(std::span<const uint8_t> data, Mode
             return *d;
         auto& s = std::get<SpcImage>(result);
         layout.warnings = std::move(s.warnings);
-        layout.chips.push_back({{ChipId(VGM_PLAYER_S_DSP),0},Variant::standard,1024000,0});
+        layout.chips.push_back({{ChipId::s_dsp,0},Variant::standard,1024000,0});
         return Program{std::move(s), [](const Program& p, uint32_t) {
             const auto& t = std::get<SpcImage>(p.source).tags;
             return ProgramSong{t.duration,t.fade,t.title,{}};
@@ -208,23 +223,47 @@ std::optional<Result<Program>> probe_program(std::span<const uint8_t> data, Mode
                 auto& f = std::get<FmpLayout>(parsed);
                 ProgramSpec spec{VGM_PLAYER_FORMAT_FMP,f.version,0,0,0,1,0,{},sizeof(FmpImage)};
                 for (auto& line : f.comments) spec.queue_bytes += line.size();
+                std::optional<uint32_t> opna,ppz;
                 if (std::ranges::any_of(f.sample_refs,[](auto x){return x!=0;})) {
                     if (f.pvi.empty())
                         return Diagnostic{ErrorCode::invalid_input,"missing FMP PVI declaration",{},{}};
                     if (f.pvi.find('.')==std::string::npos) f.pvi += ".PVI";
+                    opna=0;
                     spec.resources.push_back(f.pvi);
+                }
+                if (!f.ppz.empty()) {
+                    if (f.ppz.find('.')==std::string::npos) f.ppz += ".PVI";
+                    if (opna && f.ppz==f.pvi) ppz=opna;
+                    else {
+                        ppz=uint32_t(spec.resources.size());
+                        spec.resources.push_back(f.ppz);
+                    }
                 }
                 auto image = ProgramImage::probe(data,spec,limits);
                 if (auto* d = std::get_if<Diagnostic>(&image)) return *d;
                 layout.chips.push_back({{ChipId::ym2608,0},Variant::standard,7987200,VGM_CAP_REG8|VGM_CAP_PORT});
-                return Program{FmpImage{std::get<ProgramImage>(std::move(image)),std::move(f)},
+                if (ppz)
+                    layout.chips.push_back({{ChipId::ppz8,0},Variant::standard,7987200,0});
+                if (mode==Mode::compatibility && f.z8x_hint && !f.pdzf && f.ppz.empty())
+                    layout.warnings.push_back({ErrorCode::invalid_input,
+                        "compatibility: extra FMP comment line, checking for Z8X notes",
+                        FilePosition{f.z8x_hint,0,0},{}});
+                FmpImage score{std::get<ProgramImage>(std::move(image)),std::move(f),mode,opna,ppz};
+                auto time=measure(start_fmp(score,limits,true));
+                return Program{std::move(score),
                     [](const Program& p, uint32_t) {
                         return ProgramSong{{},{},std::get<FmpImage>(p.source).layout.comments[0],{}};
                     }, [](const Program& p, uint32_t, const Limits& caps) -> Result<ProgramRender> {
-                        auto m = start_fmp(std::get<FmpImage>(p.source),caps);
+                        const auto& fmp=std::get<FmpImage>(p.source);
+                        auto m = start_fmp(fmp,caps);
                         if (auto* d = std::get_if<Diagnostic>(&m)) return *d;
-                        return ProgramRender{std::get<std::unique_ptr<Machine>>(std::move(m)),{},0,0};
-                    }, limits};
+                        ProgramRender render{std::get<std::unique_ptr<Machine>>(std::move(m)),{},0,0};
+                        render.fmp_opna = true;
+                        if (fmp.ppz_index)
+                            render.synchronous = SynchronousTrack{{ChipId::ppz8,0},
+                                {sizeof(vgm_pcm_format_v1),2,62400,1,{VGM_OUTPUT_LEFT,VGM_OUTPUT_RIGHT}}};
+                        return render;
+                    }, limits,time};
             }
         }
 #endif
@@ -246,11 +285,19 @@ std::optional<Result<Program>> probe_program(std::span<const uint8_t> data, Mode
         if (m.unsupported) layout.warnings.push_back(*m.unsupported);
         layout.chips.push_back({{ChipId::ym2151,0},Variant::standard,4000000,VGM_CAP_REG8});
         if (m.pcm8)
-            layout.chips.push_back({{ChipId(VGM_PLAYER_PCM8),0},Variant::standard,8000000,0});
+            layout.chips.push_back({{ChipId::pcm8,0},Variant::standard,8000000,0});
         else if (m.used.any()) {
             layout.metadata.oki_flags = 6 | 8; // MDX: 4-bit input, divider 512, 12-bit output.
             layout.chips.push_back({{ChipId::okim6258,0},Variant::standard,4000000,
                                     VGM_CAP_REG8 | VGM_CAP_RUNTIME_CLOCK | VGM_CAP_STEREO});
+        }
+        auto scan=start_mdx(m,0,limits,true);
+        auto time=measure(scan);
+        if (auto* machine=std::get_if<std::unique_ptr<Machine>>(&scan)) {
+            if (auto warning=(*machine)->take_warning()) {
+                layout.warnings.push_back(std::move(*warning));
+                m.warned_missing_instrument=true;
+            }
         }
         return Program{std::move(m), [](const Program& p, uint32_t) {
             return ProgramSong{{},{},std::get<MdxImage>(p.source).title,{}};
@@ -261,10 +308,10 @@ std::optional<Result<Program>> probe_program(std::span<const uint8_t> data, Mode
             ProgramRender render{std::get<std::unique_ptr<Machine>>(std::move(started)),{},0,0};
             render.mdx_opm_retrigger = true;
             if (std::get<MdxImage>(p.source).pcm8)
-                render.synchronous = SynchronousTrack{{ChipId(VGM_PLAYER_PCM8),0},
+                render.synchronous = SynchronousTrack{{ChipId::pcm8,0},
                     {sizeof(vgm_pcm_format_v1),2,62500,1,{VGM_OUTPUT_LEFT,VGM_OUTPUT_RIGHT}}};
             return render;
-        }, limits};
+        }, limits,time};
 #else
         return std::nullopt;
 #endif

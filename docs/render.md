@@ -60,7 +60,8 @@ mono、左右1組、または FM/SSG/ADPCM の分離出力を扱う。mono と�
 f32 は IEEE float、fact 付き。RIFF の32ビット長を超える場合は拒否する。
 
 `--loops` を省略すると初回込み1回に Loop Modifier と Loop Base を適用する。明示した `--loops` は補正しない追加反復数。無限指定にはループと正の `--limit` 秒が必要。
-上限は整数 tick に切り捨て、総フレーム数は総 tick × 出力 Hz / 44100 の床。
+上限は十進秒から整数 tick に切り捨てる（0.35 秒は 15,435 tick）。1 tick 未満は指定できない。総フレーム数は総 tick × 出力 Hz / 44100 の床。複数の `--format` を指定した場合は最後の指定を使う。
+Windows ではファイルパスを UTF-16 のまま扱い、`--resource` の仮想名は UTF-8 に変換して照合する。
 `--volume` は非負の線形倍率で、`0.65` は振幅65%、`0` は消音、`1` は等倍（既定）、`1.5` は1.5倍。C++ では `vgm_player_options::master_gain` に指定する。マスター出力とピークに適用し、チップ別タップには適用しない。自動音量調整は行わない。
 
 `--fade` 秒は最寄りのフレーム数に丸め、曲長を上限に末尾区間で1から0へ
@@ -122,14 +123,22 @@ vgmplay play set.m3u8 --song 1
 - M3U8 は UTF-8、M3U は Shift_JIS 系（UTF-8 BOM 付きなら UTF-8）。LF・CRLF に対応。# 行は EXTINF を含め無視します。順にファイル名::形式、番号、題名、本編、ループ、フェード、回数。形式省略時は拡張子を使います。ファイル名のカンマと引用構文は非対応。題名では `\,` と `\\` が使えます。後続欄は省略でき、空欄はカンマで区切ります。番号省略時は初期曲。10進は KSS でそのまま、HES・NSF・SPC・PSF で1を引きます。16進はそのままで、SPC・PSF の単曲は `$00` です。
 - 時間は秒、分:秒、時:分:秒で小数は最大3桁。ループは長さ、- で本編全体、T- で導入 T を除いた残り。後二者には本編が必要です。ループと回数は表示専用。入力4 MiB、65536行、1行64 KiB、復号総量16 MiB、各文字列4096 UTF-8 バイトまで。不正行があると一覧全体を拒否します。
 
-## PC-98 FMP / PVI2
+## MDX / FMP / ZMD
 
-まず info の resources で必要な仮想名を確認します。次は仮想名が B.PVI の例です。リズム ROM は PVI2 とは別に用意し、リズムを使用する場合に指定します。
+MDX・FMP・ZMD は info --json の duration_source が measured なら譜面から求めた本編時間を使います。有限パートの終了と各ループパートの2周を待ち、通常は5秒のフェードを追加します。MDX の曲中フェード完了時は追加0秒です。--duration と --fade で個別に上書きできます。計測できない場合は診断付きで180秒＋5秒に戻ります。
+
+## PC-98 FMP / PVI
+
+互換モードでは YM2608 用のサイズ付き PVI1 も同じ --resource 指定で登録できます。曲内定義とバンクの外部索引の両方に対応します。
+
+info に YM2608 と PPZ8 が表示されたら、必要な名前ごとに1回ずつ指定します。仮想名が A.PVI、B.PVI の場合は `vgmplay play song.ozi --resource A.PVI opna.pvi --resource B.PVI ppz.pvi` です。
+
+まず info の resources で必要な仮想名を確認します。次は仮想名が B.PVI の例です。リズム ROM は PVI バンク とは別に用意し、リズムを使用する場合に指定します。
 
 ```sh
 vgmplay info song.ovi --json
 vgmplay play song.ovi --resource B.PVI bank.pvi --opna-rhythm rhythm.bin
-vgmplay render song.ovi --resource B.PVI bank.pvi --opna-rhythm rhythm.bin --duration 180 --fade 5 -o song.wav
+vgmplay render song.ovi --resource B.PVI bank.pvi --opna-rhythm rhythm.bin -o song.wav
 ```
 
 ## Z-MUSIC / ZMD
@@ -139,20 +148,22 @@ info で版・音源・必要な波形名を確認します。次は宣言名が
 ```sh
 vgmplay info input.zmd --json
 vgmplay play input.zmd --resource BANK.ZPD samples.zpd
-vgmplay render input.zmd --resource BANK.ZPD samples.zpd --duration 180 --fade 5 -o output.wav
+vgmplay render input.zmd --resource BANK.ZPD samples.zpd -o output.wav
 ```
 
 ## MDX / PDX
+
+FM パートが音色を選ぶ前に音符が現れると、既定では警告を出し、その音符の長さだけ休みます。`--strict` では再生を停止します。
 
 PCM8 は譜面で音量指定がない場合、最大8声を等倍で加算します。FM との合計がフルスケールを超える場合は `vgmplay play song.mdx --resource B B.pdx --volume 0.4` のように全体の音量を下げてください。
 
 譜面のフェードアウト（E7 01）は再生時間を変更しません。例えば曲の開始から4分間を、プレーヤー側で末尾を減衰させずに確認するには `--duration 240 --fade 0` を指定します。
 
-MDX ファイルを直接指定します。CLI の曲番号は1です。次は宣言名が B の場合の例です。info が表示した名前と実際のパスを分けて渡します。PDX のない曲では --resource を省略します。
+MDX ファイルを直接指定します。CLI の曲番号は1です。次は info が B を要求する場合の例です。info が表示した名前と実際のパスを分けて渡します。PCM 音符がなく info に PDX が表示されない場合は、曲に PDX 名が記載されていても --resource を省略します。
 
 ```sh
 vgmplay info song.mdx --json
-vgmplay render song.mdx --resource B B.pdx --duration 180 --fade 5 -o song.wav
+vgmplay render song.mdx --resource B B.pdx -o song.wav
 ```
 
 ## 単体 SPC v0.30

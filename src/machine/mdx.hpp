@@ -6,7 +6,7 @@
 
 namespace vgm {
 struct MdxImage;
-Result<std::unique_ptr<Machine>> start_mdx(const MdxImage&, uint32_t song, const Limits&);
+Result<std::unique_ptr<Machine>> start_mdx(const MdxImage&, uint32_t song, const Limits&, bool scan = false);
 
 class MdxVolume {
     int value = 8;

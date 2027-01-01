@@ -58,7 +58,7 @@ void show_warnings(const Player& player, bool json) {
     if (json)
         cout << "]}\n";
 }
-constexpr const char* sources[]{"absent", "default", "tag", "explicit", "playlist"};
+constexpr const char* sources[]{"absent", "default", "tag", "explicit", "playlist", "measured"};
 
 void print_song(const SongInfo& song, bool has_song, bool json) {
     cout << (json ? ",\"song_id\":" : " song_id=")
@@ -203,8 +203,11 @@ void show(const Player& player, bool json) {
             cout << (json ? "]" : "\n");
         }
         if (format.format == VGM_PLAYER_FORMAT_FMP) {
-            cout << (json ? ",\"devices\":[\"YM2608\"],\"title\":" : "YM2608 #0\nTitle: ");
+            cout << (json ? ",\"devices\":[\"YM2608\"" : "YM2608 #0");
+            if (m.chip_count>1) cout << (json ? ",\"PPZ8\"" : ", PPZ8 #0");
+            cout << (json ? "],\"title\":" : "\nTitle: ");
             quoted_text(player.song_info(0).title);
+            cout << (json ? ",\"effective_ssg\":" : "\n  Effective SSG gain: x") << player.volume(0).effective_ssg;
             if (!json) cout << '\n';
         }
         if (format.format == VGM_PLAYER_FORMAT_MDX) {
@@ -350,7 +353,8 @@ void show(const Player& player, bool json) {
                 cout << "  Built-in SSG gain: " << 100 * v.builtin_ssg << "%\n"
                      << "  SSG before compatibility: x" << before << '\n'
                      << "  Compatibility SSG: "
-                     << (ssg_only ? "SSG-only (main muted)" : adjusted ? "50% of main" : "unchanged") << '\n';
+                     << (ssg_only ? "SSG-only (main muted)" : !adjusted ? "unchanged" :
+                         v.effective_ssg == v.effective_main * .25 ? "25% of main" : "50% of main") << '\n';
             }
             cout << "  Effective main gain: x" << v.effective_main << '\n';
             if (v.has_ssg)
@@ -383,6 +387,44 @@ bool number(std::string_view arg, double& out) {
     input.imbue(std::locale::classic());
     return (input >> std::noskipws >> out) && input.eof() && std::isfinite(out);
 }
+// Multiply in decimal before truncation: 0.35 * 44100 in binary can fall below 15435.
+bool limit_ticks(std::string_view text, uint64_t& out) {
+    auto e = text.find_first_of("eE");
+    int exponent{};
+    if (e != text.npos) {
+        auto power = text.substr(e + 1);
+        if (power.starts_with('+')) {
+            power.remove_prefix(1);
+            if (power.starts_with('-'))
+                return false;
+        }
+        if (!number(power, exponent))
+            return false;
+        text = text.substr(0, e);
+    }
+    std::string digits(text);
+    auto dot = digits.find('.');
+    int64_t shift = exponent;
+    if (dot != digits.npos) {
+        shift -= static_cast<int64_t>(digits.size() - dot - 1);
+        digits.erase(dot, 1);
+    }
+    unsigned carry{};
+    for (auto it = digits.rbegin(); it != digits.rend(); ++it) {
+        if (*it < '0' || *it > '9')
+            return false;
+        const unsigned product = unsigned(*it - '0') * 44100 + carry;
+        *it = char('0' + product % 10);
+        carry = product / 10;
+    }
+    digits.insert(0, std::to_string(carry));
+    digits.erase(0, digits.find_first_not_of('0'));
+    const auto length = static_cast<int64_t>(digits.size()) + shift;
+    if (digits.empty() || length < 1 || length > 20)
+        return false;
+    digits.resize(static_cast<size_t>(length), '0');
+    return number(digits, out);
+}
 bool milliseconds(std::string_view text, uint64_t& out) {
     auto dot = text.find('.');
     uint64_t seconds{};
@@ -405,7 +447,8 @@ int fail(vgm_player_diagnostic d) {
     std::cerr << d.message;
     if (d.has_chip)
         std::cerr << " " << (d.key.chip == VGM_PLAYER_S_DSP ? "S-DSP" : d.key.chip == VGM_PLAYER_SPU ? "SPU" :
-                             d.key.chip == VGM_PLAYER_PCM8 ? "PCM8" : names[d.key.chip]) << ":" << d.key.instance;
+                             d.key.chip == VGM_PLAYER_PCM8 ? "PCM8" :
+                             d.key.chip == VGM_PLAYER_PPZ8 ? "PPZ8" : names[d.key.chip]) << ":" << d.key.instance;
     if (d.has_source)
         std::cerr << " at " << d.offset;
     std::cerr << '\n';
@@ -442,8 +485,21 @@ int list(const Player& player, bool json, std::optional<unsigned> filter) {
         cout << "]}\n";
     return 0;
 }
+std::string utf8_text(const std::filesystem::path& path) {
+    auto bytes = path.u8string();
+    return {reinterpret_cast<const char*>(bytes.data()), bytes.size()};
+}
 } // namespace
-int main(int argc, char** argv) try {
+#ifdef _WIN32
+int wmain(int argc, wchar_t** native) try {
+    // Open paths directly from UTF-16. Virtual names must match the UTF-8 Player API.
+    std::vector<std::string> argv;
+    for (int i = 0; i < argc; ++i)
+        argv.push_back(utf8_text(native[i]));
+#else
+int main(int argc, char** native) try {
+    auto argv = native;
+#endif
     auto usage = [] {
         std::cerr
             << "usage: vgmplay --version\n"
@@ -502,7 +558,7 @@ int main(int argc, char** argv) try {
     std::optional<uint32_t> opl4_crc;
     std::vector<std::filesystem::path> plugins;
     if (inspect)
-        plugins.emplace_back(argv[3]);
+        plugins.emplace_back(native[3]);
     for (int i = cores ? 2 : inspect ? 4 : 3; i < argc; i++) {
         std::string_view arg = argv[i];
         if (arg == "--songs" && info) {
@@ -521,13 +577,13 @@ int main(int argc, char** argv) try {
             return usage();
         std::string_view v = argv[i];
         if (arg == "--plugin" && (cores || render))
-            plugins.emplace_back(v);
+            plugins.emplace_back(native[i]);
         else if (arg == "--chip" && cores) {
             filter = chip_id(v);
             if (!filter)
                 return usage();
         } else if ((info || render) && arg == "--resource" && !v.empty() && i + 1 < argc)
-            resources.emplace_back(v, argv[++i]);
+            resources.emplace_back(v, native[++i]);
         else if (!render)
             return usage();
         else if (arg == "--song" && !(selection.fields & VGM_PROGRAM_SONG)) {
@@ -543,19 +599,19 @@ int main(int argc, char** argv) try {
         else if ((arg == "--custom-opll-melody" || arg == "--custom-vrc7-melody") &&
                  !v.empty() && melody.empty() && vrc7_melody.empty()) {
             custom = arg == "--custom-opll-melody" ? VGM_PLAYER_YM2413 : VGM_PLAYER_VRC7;
-            (custom == VGM_PLAYER_VRC7 ? vrc7_melody : melody) = v;
+            (custom == VGM_PLAYER_VRC7 ? vrc7_melody : melody) = native[i];
         } else if (!custom && arg == "--opll-melody" && !v.empty() && melody.empty())
-            melody = v;
+            melody = native[i];
         else if (!custom && arg == "--vrc7-melody" && !v.empty() && vrc7_melody.empty())
-            vrc7_melody = v;
+            vrc7_melody = native[i];
         else if (arg == "--opll-bank" && !v.empty() && combined.empty())
-            combined = v;
+            combined = native[i];
         else if (arg == "--opll-rhythm" && !v.empty() && drums.empty())
-            drums = v;
+            drums = native[i];
         else if (arg == "--opna-rhythm" && !v.empty() && rhythm.empty())
-            rhythm = v;
+            rhythm = native[i];
         else if (arg == "--opl4-rom" && !v.empty() && opl4_path.empty())
-            opl4_path = v;
+            opl4_path = native[i];
         else if ((arg == "--opna-crc32" && !options.check_crc) || (arg == "--opl4-crc32" && !opl4_crc)) {
             uint32_t value{};
             auto [end, ec] = std::from_chars(v.data(), v.data() + v.size(), value, 16);
@@ -568,11 +624,13 @@ int main(int argc, char** argv) try {
                 options.check_crc = 1;
             }
         } else if (!play && arg == "-o")
-            output = v;
+            output = native[i];
         else if (!play && arg == "--format") {
             if (v == "f32")
                 format = VGM_PLAYER_F32;
-            else if (v != "s16")
+            else if (v == "s16")
+                format = VGM_PLAYER_S16;
+            else
                 return usage();
         } else if (arg == "--rate") {
             if (!number(v, options.rate))
@@ -586,10 +644,8 @@ int main(int argc, char** argv) try {
             if (!number(v, options.fade_seconds))
                 return usage();
         } else if (arg == "--limit") {
-            double seconds{};
-            if (!number(v, seconds) || seconds * 44100 < 1 || seconds * 44100 >= double(UINT64_MAX))
+            if (!limit_ticks(v, options.limit_ticks))
                 return usage();
-            options.limit_ticks = uint64_t(seconds * 44100);
         } else if (arg == "--loops") {
             if (v == "infinite")
                 options.loop_mode = VGM_PLAYER_UNBOUNDED;
@@ -613,7 +669,7 @@ int main(int argc, char** argv) try {
             if (colon != key.npos && (!number(key.substr(colon + 1), index) || index > 1))
                 return usage();
             try {
-                player.choose({*id, index}, argv[i] + eq + 1);
+                player.choose({*id, index}, v.data() + eq + 1);
             } catch (const PlayerError& e) {
                 if (e.diagnostic().status == VGM_INVALID_ARGUMENT)
                     return usage();
@@ -644,9 +700,9 @@ int main(int argc, char** argv) try {
         if (cores || render)
             player.add_standard();
         for (auto& path : plugins) {
-            std::cerr << "Loading this plugin executes native code: " << path << '\n';
-            auto utf8 = path.u8string();
-            player.load(reinterpret_cast<const char*>(utf8.c_str()));
+            auto utf8 = utf8_text(path);
+            std::cerr << "Loading this plugin executes native code: " << std::quoted(utf8) << '\n';
+            player.load(utf8.c_str());
         }
         if (cores || inspect)
             return list(player, json, filter);
@@ -657,7 +713,7 @@ int main(int argc, char** argv) try {
         return error(d.status == VGM_UNSUPPORTED ? 3 :
                      d.status == VGM_INVALID_ARGUMENT || d.status == VGM_OVERFLOW ? 2 : 4, d.message);
     }
-    std::filesystem::path input(argv[2]);
+    std::filesystem::path input(native[2]);
     std::optional<Playlist> rows;
     uint32_t expected_format{};
     uint32_t index = 0;
@@ -797,7 +853,8 @@ int main(int argc, char** argv) try {
         bytes.resize(120);
         const auto size = bank.tellg();
         if (size != 120 || !bank.seekg(0).read(reinterpret_cast<char*>(bytes.data()), 120)) {
-            std::cerr << "missing or invalid " << (vrc7 ? "VRC7" : "YM2413") << " melody file " << bank_path
+            std::cerr << "missing or invalid " << (vrc7 ? "VRC7" : "YM2413") << " melody file "
+                      << std::quoted(utf8_text(bank_path))
                       << " (expected 120 bytes; specify "
                       << (vrc7 ? "--vrc7-melody" : "--opll-melody")
                       << ")\n";
@@ -875,7 +932,8 @@ int main(int argc, char** argv) try {
         report();
         auto d = e.diagnostic();
         if (d.has_chip && d.key.chip == VGM_CHIP_YM2413 && (!combined.empty() || !bank_path.empty()))
-            std::cerr << (vrc7 ? "VRC7" : "OPLL") << " bank file " << (combined.empty() ? bank_path : combined) << '\n';
+            std::cerr << (vrc7 ? "VRC7" : "OPLL") << " bank file "
+                      << std::quoted(utf8_text(combined.empty() ? bank_path : combined)) << '\n';
         return fail(d);
     }
     report();
@@ -899,7 +957,7 @@ int main(int argc, char** argv) try {
         return error(4, "output would overwrite OPL4 ROM");
     if (!rhythm.empty() && std::filesystem::equivalent(rhythm, output, ec))
         return error(4, "output would overwrite OPNA rhythm ROM");
-    if (std::filesystem::equivalent(argv[2], output, ec) || (rows && std::filesystem::equivalent(input, output, ec)))
+    if (std::filesystem::equivalent(native[2], output, ec) || (rows && std::filesystem::equivalent(input, output, ec)))
         return error(4, "output would overwrite input");
     for (auto& path : plugins)
         if (std::filesystem::equivalent(path, output, ec))
@@ -927,6 +985,7 @@ int main(int argc, char** argv) try {
     if (pos.peak > 1)
         std::cerr << "peak exceeds full scale: " << pos.peak << '\n';
     cout << pos.total_frames << " frames\n";
+    return 0;
 } catch (const vgm::PlayerError& e) {
     return fail(e.diagnostic());
 } catch (const std::exception& e) {

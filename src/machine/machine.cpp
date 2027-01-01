@@ -15,6 +15,30 @@ std::optional<Time> cycle_time(uint64_t cycle, uint32_t hz_num, uint32_t hz_den)
     return add_time({*seconds * 44100}, {tail / hz_num, uint32_t(((tail % hz_num) << 32) / hz_num)});
 }
 
+std::optional<ScoreTime> Machine::measure_score(size_t budget) {
+    measuring = true;
+    uint64_t cycle = 0;
+    unsigned stalled = 0;
+    while (budget--) {
+        auto result = dispatch(cycle);
+        auto* step = std::get_if<BusStep>(&result);
+        if (!step) return {};
+        if (step->write) {
+            auto time = cycle_time(cycle,num_,den_);
+            if (!time) return {};
+            used_.begin_tick(time->tick);
+            if (used_.charge(0,1,false,io_limit(),0)) return {};
+        }
+        if (!step->delay)
+            return ScoreTime{(cycle * 1000 + num_ - 1) / num_, score_faded};
+        if (*step->delay > (UINT64_MAX - num_) / 1000 - cycle) return {};
+        if (*step->delay) stalled = 0;
+        else if (++stalled > 1024) return {};
+        cycle += *step->delay;
+    }
+    return {};
+}
+
 Status Machine::restart() {
     pc.reset();
     pending_warning.reset();

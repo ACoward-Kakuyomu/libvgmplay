@@ -76,7 +76,7 @@ NSF v1 playback supports the internal APU with any combination of VRC6, VRC7, FD
 
 ## FMP
 
-Limited to PC-98 FMC formats 1–3 and PVI2. PLAY6, FMP7, PPZ8, PDZF, external display commands and driver-controlled loop fades are unsupported. Hardware equivalence has not been verified.
+Supports PC-98 FMC formats 1–3 and PVI2. Length-prefixed PVI1 supports both song-defined and bank-indexed tones for YM2608 in compatibility mode only. PPZ8 supports ordinary playback and explicit extended PDZF with named PVI2 banks and linear interpolation. PZI, the four-operand SSG 63h command, PLAY6, FMP7, Z8X playback, external display commands and driver-controlled loop fades are unsupported. Hardware equivalence has not been verified.
 
 ## Z-MUSIC (ZMD)
 
@@ -84,7 +84,13 @@ Playback covers a subset of compiled Ver.2 and Ver.3 tracks with internal FM and
 
 ## MDX
 
-MDX accepts a single 96-entry PDX bank. PCM8 requires 16 parts with E8 at the start of A. It supports long samples with 32-bit lengths, rates ED 0–4 and pan FC 0–3. Compressed input is limited to external X68000 LZX 0.42 PDX banks with a 164-byte prefix and a 188-byte trailer. The player decompresses them on registration. PCM8 volume commands FB (set), FA (decrease) and F9 (increase) take effect on the next new note. Tied notes retain their gain. The E7 01 score fade affects all parts, including held FM notes. PCM8 and single-channel ADPCM apply changes on new notes. Playback duration and the final fade (180 seconds plus 5 seconds by default) are independent of this command. Set a longer duration to hear late score events. Compressed MDX files and M3U selection are unsupported. A single trailing FF after the instrument table produces a warning in compatibility mode and an error in strict mode. Stepped FM volume is approximate. The player does not estimate the natural end time.
+The FM pitch LFO (EC) supports waveforms 0–7. Waveform 3 advances the random sequence without changing pitch when the low byte of the depth is zero. Waveform 7 does so at every depth. Amplitude LFO (EB) waveforms 3 and above are unsupported. Values 80h and 81h disable and resume modulation.
+
+In PCM8 parts, both compatibility and strict modes read the amplitude LFO settings EB 00 and EB 02 without modulating the volume. EB 01 and EB 81 remain unsupported in PCM8 parts, as does EB 00 in single-channel ADPCM parts.
+
+When no PCM8 part uses FD and bank 0 contains only zeros, compatibility mode selects a later bank with a warning only if exactly one contains all referenced samples. Strict mode never infers a bank.
+
+MDX accepts one PDX file. PCM8 with nonzero FD selections or an inferred initial bank supports up to 256 banks of 96 entries each. An attack on a missing bank fails. Otherwise, the standard index has 96 entries and compatibility mode also accepts validated shorter indexes. In single-channel compatibility mode, notes pointing to empty slots (zero offset and length) or beyond a shortened index become rests if the score also references a valid sample. In compatibility mode, PCM8 suppresses attacks on empty slots within the index and warns once. Single-bank scores must also reference a valid sample. Both modes reject PCM8 references beyond a shortened index. For a shortened index, compatibility mode also accepts a single trailing zero byte if the last waveform ends at an odd offset. PCM8 requires 16 parts with E8 at the start of A or P. Both modes also allow one E8 at the start of each other part. An E8 anywhere else, including a second consecutive E8, is rejected. PCM8 supports 32-bit sample length fields (up to 16,777,215 bytes per sample for multi-bank indexes), ADPCM (ED 00–04), 16-bit PCM (ED 05) and pan FC 0–3. ED 05 requires 15,625 Hz mono data with an even byte length. Compressed input is limited to external X68000 LZX 0.42 PDX banks with a 164-byte prefix and a trailer of 187 bytes if the end token finishes at an odd offset, or 188 bytes at an even offset. The player decompresses them on registration. PCM8 volume commands FB (set), FA (decrease) and F9 (increase) take effect on the next new note. Tied notes retain their gain. The E7 01 score fade affects all parts, including held FM notes. PCM8 and single-channel ADPCM apply changes on new notes. When the score fade stops all voices, its completion marks the measured end and the extra fade defaults to zero. Compressed MDX files and M3U selection are unsupported. A single trailing FF after the instrument table produces a warning in compatibility mode and an error in strict mode. Stepped FM volume is approximate.
 
 ## PSF1
 

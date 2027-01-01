@@ -134,7 +134,10 @@ void comments(FmpLayout& f, std::string_view text, size_t base) {
         text.remove_prefix(i);
         base += i;
     }
-    if (!text.empty()) f.pdzf = true;
+    if (!text.empty()) {
+        f.z8x_hint = uint16_t(base);
+        if (text.find("using PDZF") != text.npos) f.pdzf = true;
+    }
 }
 } // namespace
 
@@ -206,14 +209,38 @@ Result<FmpLayout> inspect_fmp(std::span<const uint8_t> data) try {
         fail(0,"ambiguous FMP input");
     return f;
 } catch (const Diagnostic& d) { return d; }
+static bool missing_tail(const FmpLayout& f, ByteReader song, ByteReader bank, size_t index) {
+    if (bank.u32(16+4*index)!=0) return false;
+    // The local table through index was bounded by the 71h command scan.
+    size_t next=0;
+    for (size_t j=0; j<index; ++j) {
+        const size_t at=f.adpcm+6*j;
+        const auto end=song.u16(at+2);
+        if (song.u16(at)!=next || end<next || !end ||
+            song.u32(at)!=bank.u32(16+4*j)) return false;
+        next=size_t(end)+1;
+    }
+    return next==f.samples[index].start;
+}
+
 Result<std::span<const uint8_t>> bind_pvi(FmpLayout& f, std::span<const uint8_t> song,
-                                          std::span<const uint8_t> bank) try {
-    constexpr size_t header = 0x210;
-    if (!bank.empty() && (bank.size() < header || bank.size() > header+0x40000 ||
-                          !std::equal(bank.begin(),bank.begin()+4,"PVI2")))
+                                          std::span<const uint8_t> bank, Status* correction) try {
+    ByteReader local{song}, external{bank};
+    const bool pvi1 = bank.size()>=4 && std::equal(bank.begin(),bank.begin()+4,"PVI1");
+    const size_t header = pvi1 ? 0x214 : 0x210;
+    if (pvi1) {
+        if (!correction)
+            fail(0,"FMP PVI1 requires compatibility mode",ErrorCode::unsupported);
+        if (bank.size()<=header || bank.size()>header+fmp_opna_ram_size ||
+            (bank.size()-header)%32 || external.u32(0x210)!=bank.size()-header)
+            fail(0,"invalid PVI1 waveform size");
+    } else if (!bank.empty() && (bank.size() < header || (!correction && bank.size()>header+fmp_opna_ram_size) ||
+                                 !std::equal(bank.begin(),bank.begin()+4,"PVI2")))
         fail(0,"invalid PVI2 header or size");
     const auto wave = bank.empty() ? bank : bank.subspan(header);
-    ByteReader local{song}, external{bank};
+    const bool oversized=wave.size()>fmp_opna_ram_size;
+    size_t missing=f.sample_refs.size();
+    bool playable=false;
     for (size_t i=0; i<f.sample_refs.size(); ++i) {
         const auto pos = f.sample_refs[i];
         if (!pos) continue;
@@ -222,22 +249,92 @@ Result<std::span<const uint8_t>> bind_pvi(FmpLayout& f, std::span<const uint8_t>
         if (i<128) {
             const size_t at = f.adpcm+6*i;
             s = {local.u16(at),local.u16(at+2),local.u16(at+4)};
+            if (!pvi1 && correction && !wave.empty() && size_t(s.start)*32==wave.size() &&
+                s.start<=s.end && s.end<8192 && missing_tail(f,local,external,i)) {
+                missing=i;
+                continue;
+            }
+            if (!pvi1 && !oversized && correction && s.end > 1 && size_t(s.end)*32 == wave.size() &&
+                external.u16(16+4*i) == s.start && external.u16(18+4*i) == s.end-1) {
+                --s.end;
+                if (!*correction)
+                    *correction = Diagnostic{ErrorCode::invalid_input,
+                        "compatibility: limiting FMP sample end to matching PVI2 waveform",
+                        FilePosition{pos,0,0},{}};
+            }
         } else {
             const size_t at = 16+4*(i-128);
             s = {external.u16(at),external.u16(at+2),external.u16(8)};
-            if (!s.start && !s.end) fail(pos,"unset PVI2 entry",ErrorCode::unsupported);
+            if (!s.start && !s.end)
+                fail(pos,pvi1 ? "unset PVI1 entry" : "unset PVI2 entry",ErrorCode::unsupported);
         }
+        if (oversized && (size_t(s.end)+1)*32>fmp_opna_ram_size)
+            fail(pos,"FMP sample exceeds YM2608 RAM");
         if (s.start>s.end || (size_t(s.end)+1)*32>wave.size())
-            fail(pos,"FMP sample outside PVI2 waveform");
+            fail(pos,pvi1 ? "FMP sample outside PVI1 waveform" : "FMP sample outside PVI2 waveform");
+        playable=true;
     }
+    if (missing<f.sample_refs.size()) {
+        const auto pos=f.sample_refs[missing];
+        if (!playable) fail(pos,"FMP sample outside PVI2 waveform");
+        f.samples[missing].suppressed=true;
+        *correction=Diagnostic{ErrorCode::invalid_input,
+            "compatibility: suppressing missing FMP PVI2 sample "+std::to_string(missing),
+            FilePosition{pos,0,0},{}};
+    }
+    if (oversized)
+        *correction=Diagnostic{ErrorCode::invalid_input,
+            "compatibility: ignoring unused PVI2 data beyond 256 KiB for YM2608",
+            FilePosition{header+fmp_opna_ram_size,0,0},{}};
+    if (pvi1)
+        *correction = Diagnostic{ErrorCode::invalid_input,
+            "compatibility: using length-prefixed PVI1 waveform for FMP OPNA",FilePosition{0x210,0,0},{}};
     return wave;
 } catch (const Diagnostic& d) { return d; }
 
-Status FmpImage::add(std::string_view name, std::span<const uint8_t> bank) {
-    if (!image.resource_count() || image.name(0)!=name || image.supplied(0))
+Result<PpzBank> inspect_ppz_pvi(std::span<const uint8_t> bank) try {
+    constexpr size_t header = 0x210;
+    if (bank.size()<header || !std::equal(bank.begin(),bank.begin()+4,"PVI2"))
+        fail(0,"invalid PPZ8 PVI2 header");
+    ByteReader r{bank};
+    PpzBank result;
+    for (size_t i=0; i<128; ++i) {
+        const size_t at=16+4*i;
+        const uint32_t start=r.u16(at), end=r.u16(at+2);
+        // Only the first entry can represent a single block at 0/0.
+        if (i && !start && !end) break;
+        if (start>end || (end+1)*32>bank.size()-header)
+            fail(at,"invalid PPZ8 PVI2 waveform range");
+        if (start*64!=result.boundary[i]) {
+            if (!i) fail(at,"invalid PPZ8 PVI2 first block");
+            break;
+        }
+        result.boundary[i+1]=(end+1)*64;
+    }
+    return result;
+} catch (const Diagnostic& d) { return d; }
+
+Status FmpImage::add(std::string_view name, std::span<const uint8_t> bank,
+                     std::vector<Diagnostic>& warnings) {
+    const bool opna=opna_index && image.name(*opna_index)==name;
+    const bool ppz=ppz_index && image.name(*ppz_index)==name;
+    if ((!opna && !ppz) || image.supplied(opna ? *opna_index : *ppz_index))
         return Diagnostic{ErrorCode::invalid_input,"unknown or duplicate FMP resource",{},{}};
-    auto wave = bind_pvi(layout,image.bytes(),bank);
-    if (auto* d = std::get_if<Diagnostic>(&wave)) return std::move(*d);
-    return image.add(name,std::get<std::span<const uint8_t>>(wave));
+    PpzBank parsed;
+    if (ppz) {
+        auto index=inspect_ppz_pvi(bank);
+        if (auto* d=std::get_if<Diagnostic>(&index)) return std::move(*d);
+        parsed=std::get<PpzBank>(index);
+    }
+    Status correction;
+    if (opna) {
+        auto wave=bind_pvi(layout,image.bytes(),bank,mode==Mode::compatibility ? &correction : nullptr);
+        if (auto* d=std::get_if<Diagnostic>(&wave)) return std::move(*d);
+        bank=std::get<std::span<const uint8_t>>(wave);
+    } else bank=bank.subspan(0x210);
+    if (auto d=image.add(name,bank)) return d;
+    if (ppz) ppz_bank=parsed;
+    if (correction) warnings.push_back(std::move(*correction));
+    return {};
 }
 } // namespace vgm

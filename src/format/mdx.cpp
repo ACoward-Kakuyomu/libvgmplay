@@ -48,7 +48,7 @@ Status scan(MdxImage& m, size_t i, size_t end, size_t& commands, size_t free) {
             charge(commands,1,at);
             auto args = r.bytes(p,arguments(r,p,op));
             p += args.size();
-            if (!m.unsupported && op == 0xe8 && !(m.pcm8 && i == 0 && at == begin))
+            if (!m.unsupported && op == 0xe8 && !(m.pcm8 && at == begin))
                 m.unsupported = Diagnostic{ErrorCode::unsupported,label+"unsupported PCM8 switch",FilePosition{at,0,0},{},op};
             if (!m.unsupported && !m.pcm8 && i >= 9 && at == begin && !(op == 0xf1 && !args[0]))
                 m.unsupported = Diagnostic{ErrorCode::unsupported,label+"requires PCM8",FilePosition{at,0,0},{},op};
@@ -57,8 +57,10 @@ Status scan(MdxImage& m, size_t i, size_t end, size_t& commands, size_t free) {
             if (op == 0xfd) {
                 if (i < 8 && !m.voice[args[0]])
                     fail(at,"undefined FM instrument");
-                if (i >= 8 && args[0] && !m.unsupported)
-                    m.unsupported = Diagnostic{ErrorCode::unsupported,label+"requires extra PDX bank",FilePosition{at,0,0},{},op};
+                if (i >= 8 && m.pcm8) {
+                    m.bank_selected = true;
+                    if (args[0]) m.multi_bank = true;
+                }
             }
             if (op == 0xf6) {
                 charge(free,sizeof(Repeat),at);
@@ -141,7 +143,9 @@ Result<MdxImage> probe_mdx(std::span<const uint8_t> data, Mode mode, const Limit
     auto result = ProgramImage::probe(data,spec,limits);
     if (auto* d = std::get_if<Diagnostic>(&result)) return *d;
     MdxImage m{std::get<ProgramImage>(std::move(result)),std::move(title),parts};
-    m.pcm8 = parts == 16 && data[offsets[1]] == 0xe8;
+    m.mode = mode;
+    // The declaration may lead the first FM part (A) or the first PCM part (P).
+    m.pcm8 = parts == 16 && (data[offsets[1]] == 0xe8 || data[offsets[9]] == 0xe8);
     if (!valid) {
         m.title.clear();
         m.warnings.push_back({ErrorCode::invalid_input,"omitting invalid MDX title",FilePosition{0,0,0},{}});
@@ -175,39 +179,73 @@ Result<MdxImage> probe_mdx(std::span<const uint8_t> data, Mode mode, const Limit
     }
     if (m.used.any() && name.empty() && !m.unsupported)
         fail(title_end+3,"missing PDX declaration");
+    // Validate the declared name even when no PCM part references a sample.
+    m.discard_unused_pdx();
     return m;
 } catch (const Diagnostic& d) { return d; }
 
-PdxIndex read_pdx(std::span<const uint8_t> data, std::bitset<96> used, bool pcm8) {
+PdxIndex read_pdx(std::span<const uint8_t> data, std::bitset<96> used, bool pcm8, Mode mode) {
     ByteReader r{data};
     PdxIndex checked{};
     const size_t header = checked.size()*8;
-    r.bytes(0,header);
+    if (mode == Mode::strict) r.bytes(0,header);
     bool long_sample = false;
     size_t first = data.size();
-    for (size_t i = 0; i < checked.size(); ++i) {
+    size_t boundary = header;
+    size_t first_empty = header;
+    bool playable = false;
+    for (size_t i = 0; i*8 < boundary; ++i) {
         size_t p = i*8;
         const auto high = be16(r,p+4);
         if (high && !pcm8) fail(p+4,"unsupported PDX index",ErrorCode::unsupported);
         const auto length = (uint32_t(high)<<16) | be16(r,p+6);
         if (!length) {
-            if (used[i]) fail(p,"empty referenced PDX sample");
+            if (used[i]) {
+                if (mode == Mode::strict || be16(r,p) || be16(r,p+2))
+                    fail(p,"empty referenced PDX sample");
+                first_empty = std::min(first_empty,p);
+            }
             continue;
         }
         uint32_t offset = (uint32_t(be16(r,p)) << 16) | be16(r,p+2);
-        if (offset < header) fail(p,"PDX sample overlaps index");
+        // The earliest sample need not be the first numbered sample.
+        if (offset < boundary) {
+            if (mode == Mode::strict || offset < p+8 || offset%8)
+                fail(p,"PDX sample overlaps index");
+            boundary = offset;
+        }
         r.bytes(offset,length);
         first = std::min(first,size_t(offset));
         long_sample |= high != 0;
         checked[i] = {offset,length};
+        playable |= used[i];
     }
+    // Unused waveforms cannot compensate for a score with only missing samples.
+    if (!playable && first_empty < header) fail(first_empty,"empty referenced PDX sample");
     if (long_sample && first != header)
         fail(header,"unsupported extended PDX layout",ErrorCode::unsupported);
+    if (boundary < header) {
+        if ((pcm8 || !playable) && (used >> (boundary/8)).any())
+            fail(boundary,"missing shortened PDX entry");
+        for (size_t p=0;p<boundary;p+=8)
+            if (!checked[p/8].length && (be16(r,p) || be16(r,p+2)))
+                fail(p,"invalid empty shortened PDX entry");
+        auto ordered=checked;
+        std::ranges::sort(ordered,{},&PdxSample::offset);
+        size_t end=boundary;
+        for (auto s : ordered) {
+            if (!s.length) continue;
+            if (s.offset!=end) fail(s.offset,"noncontiguous shortened PDX samples");
+            end+=s.length;
+        }
+        const bool padded = mode==Mode::compatibility && end%2 && data.size()-end==1 && data[end]==0;
+        if (end!=data.size() && !padded) fail(end,"trailing shortened PDX bytes");
+    }
     return checked;
 }
 
 // X68000 LZX 0.42. Control bits and payload bytes share one input cursor.
-void decode_lzx(std::span<const uint8_t> input, size_t at, std::span<uint8_t> output) {
+size_t decode_lzx(std::span<const uint8_t> input, size_t at, std::span<uint8_t> output) {
     ByteReader r{input};
     unsigned control=0, mask=0;
     auto bit = [&]() {
@@ -242,8 +280,7 @@ void decode_lzx(std::span<const uint8_t> input, size_t at, std::span<uint8_t> ou
                 const auto extra=r.u8(at++);
                 if (!extra) {
                     if (written!=output.size()) fail(token,"early LZX end");
-                    if (at!=input.size()) fail(at,"unexpected bytes after LZX end");
-                    return;
+                    return at;
                 }
                 length=1u+extra;
             }
@@ -256,39 +293,108 @@ void decode_lzx(std::span<const uint8_t> input, size_t at, std::span<uint8_t> ou
     }
 }
 
-Status MdxImage::add(std::string_view name, std::span<const uint8_t> data) try {
+namespace {
+PdxSample bank_entry(ByteReader r, size_t at) {
+    return {(uint32_t(be16(r,at))<<16) | be16(r,at+2),
+            (uint32_t(be16(r,at+4))<<16) | be16(r,at+6)};
+}
+
+size_t validate_banks(std::span<const uint8_t> data) {
+    ByteReader r{data};
+    size_t first = data.size();
+    for (size_t at=0; at<first; at+=8) {
+        if (at>=256*96*8) fail(at,"too many PDX banks");
+        const auto s = bank_entry(r,at);
+        if (!s.offset && !s.length) continue;
+        if (!s.length || s.length>0xffffff) fail(at+4,"invalid PDX bank sample length");
+        if (s.offset<at+8) fail(at,"PDX sample overlaps bank index");
+        r.bytes(s.offset,s.length);
+        first = std::min(first,size_t(s.offset));
+    }
+    if (first==data.size() || first%(96*8)) fail(first,"invalid PDX bank index");
+    return first/8;
+}
+}
+
+PdxSample MdxImage::bank_sample(unsigned index) const {
+    if (index>=bank_entries) return {};
+    return bank_entry(ByteReader{image.resource(0)},index*8);
+}
+
+Status MdxImage::add(std::string_view name, std::span<const uint8_t> data,
+                     std::vector<Diagnostic>& diagnostics) try {
     if (unsupported) return unsupported;
+    auto register_pdx = [&](std::span<const uint8_t> bytes, auto store) -> Status {
+        PdxIndex checked{};
+        size_t entries=0;
+        uint8_t selected=0;
+        Status warning;
+        constexpr size_t stride=96*8;
+        if (multi_bank) {
+            entries=validate_banks(bytes);
+        } else if (pcm8 && mode==Mode::compatibility && !bank_selected && used.any() &&
+                   bytes.size()>2*stride && std::ranges::all_of(bytes.first(stride),[](auto b){return b==0;})) {
+            entries=validate_banks(bytes);
+            // Require one bank covering every referenced note, not just the first nonempty bank.
+            for (size_t base=96; base<entries; base+=96) {
+                size_t i=0;
+                for (; i<96; ++i)
+                    if (used[i] && !bank_entry(ByteReader{bytes},(base+i)*8).length) break;
+                if (i!=96) continue;
+                if (selected) fail(0,"ambiguous initial PCM8 bank");
+                selected=uint8_t(base/96);
+            }
+            if (!selected) fail(0,"no matching initial PCM8 bank");
+            warning=Diagnostic{ErrorCode::invalid_input,"using initial PCM8 bank "+std::to_string(selected),
+                               FilePosition{0,0,0},{}};
+        } else {
+            checked=read_pdx(bytes,used,pcm8,mode);
+            auto first=std::ranges::find_if(checked,[](auto s){ return s.length && s.offset<stride; });
+            if (first!=checked.end())
+                warning=Diagnostic{ErrorCode::invalid_input,"using shortened PDX index",
+                                   FilePosition{size_t(first-checked.begin())*8,0,0},{}};
+        }
+        if (warning) diagnostics.reserve(diagnostics.size()+1);
+        if (auto d=store()) return d;
+        sample=checked;
+        bank_entries=entries;
+        multi_bank=entries!=0;
+        initial_bank=selected;
+        if (warning) diagnostics.push_back(std::move(*warning));
+        return {};
+    };
     constexpr uint8_t signature[]{0x60,0x26,0x60,0x4a,'L','Z','X',' '};
     if (data.size()<sizeof(signature) || !std::ranges::equal(data.first(sizeof(signature)),signature)) {
-        auto checked = read_pdx(data,used,pcm8);
-        if (auto d = image.add(name,data)) return d;
-        sample = checked;
-        return {};
+        return register_pdx(data,[&]{ return image.add(name,data); });
     }
-    constexpr size_t header=164, trailer=188;
+    constexpr size_t header=164, min_trailer=187;
     ByteReader r{data};
     constexpr uint8_t version[]{'0','.','4','2'};
     if (!std::ranges::equal(r.bytes(8,4),version))
         fail(8,"unsupported X68000 LZX version",ErrorCode::unsupported);
-    r.bytes(0,header+trailer);
+    r.bytes(0,header+min_trailer);
     const size_t size=(size_t(be16(r,18))<<16) | be16(r,20);
     auto slot=image.pending(name,std::max(data.size(),size));
     if (auto* d=std::get_if<Diagnostic>(&slot)) return *d;
-    const size_t end=data.size()-trailer;
-    if (size<sample.size()*8 || (size-1)/256+1>end-header)
+    const size_t end=data.size()-min_trailer;
+    if (size<(mode==Mode::strict ? sample.size()*8 : 9u) || (size-1)/256+1>end-header)
         fail(18,"invalid LZX PDX size");
     std::vector<uint8_t> expanded(size);
-    decode_lzx(data.first(end),header,expanded);
+    const auto consumed=decode_lzx(data.first(end),header,expanded);
+    // Observed 0.42 files have one extra padding byte after an even end.
+    if (data.size()-consumed != min_trailer + (consumed%2 == 0))
+        fail(consumed,"invalid LZX trailer length");
     try {
-        sample=read_pdx(expanded,used,pcm8);
+        return register_pdx(expanded,[&]() -> Status {
+            auto& entry=*std::get<ProgramImage::Resource*>(slot);
+            entry.data=std::move(expanded);
+            image.finish(entry);
+            return {};
+        });
     } catch (const Diagnostic& d) {
         auto error=d;
         error.message="expanded PDX: "+error.message;
         return error;
     }
-    auto& entry=*std::get<ProgramImage::Resource*>(slot);
-    entry.data=std::move(expanded);
-    image.finish(entry);
-    return {};
 } catch (const Diagnostic& d) { return d; }
 }

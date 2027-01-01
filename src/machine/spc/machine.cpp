@@ -126,7 +126,7 @@ Result<ProgramRender> start_spc(const SpcImage& s, const Limits& limits) {
     if (used>limits.memory || sizeof(SpcMachine)>limits.memory-used)
         return Diagnostic{ErrorCode::overflow,"SPC machine memory limit",{},{}};
     return ProgramRender{std::make_unique<SpcMachine>(s,limits.same_tick),
-        SynchronousTrack{{ChipId(VGM_PLAYER_S_DSP),0},
+        SynchronousTrack{{ChipId::s_dsp,0},
             {sizeof(vgm_pcm_format_v1),2,32000,1,{VGM_OUTPUT_LEFT,VGM_OUTPUT_RIGHT}}},0,0};
 }
 }

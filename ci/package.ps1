@@ -176,7 +176,24 @@ try {
     $bank[7] = 1
     $bank[768] = 0x21
     [IO.File]::WriteAllBytes("$unpack/B.pdx",$bank)
+    # CP932 virtual name and native paths exercise independent argument conversions.
+    $mdx = [IO.File]::ReadAllBytes("$unpack/single.mdx")
+    [IO.File]::WriteAllBytes("$unpack/曲🎵.mdx",[byte[]]($mdx[0..3] + @(0x89,0xb9) + $mdx[5..31]))
+    [IO.File]::WriteAllBytes("$unpack/é.pdx",$bank)
     foreach ($cli in 'vgmplay','vgmplay-static') {
+        $exe = "./runtime/bin/$cli$ext"
+        $jp = & $exe info 曲🎵.mdx --resource 音 B.pdx --json | ConvertFrom-Json
+        if ($jp.missing -ne 0 -or $jp.resources[0].name -cne '音' -or !$jp.resources[0].supplied) {
+            throw "Unicode resource lookup failed for $cli"
+        }
+        Set-Content "$cli-e.wav" sentinel
+        $before = (Get-FileHash "$cli-e.wav").Hash
+        $argsMdx = 'render','曲🎵.mdx','--resource','音','é.pdx','--duration','1','--fade','0','--rate','44100','--limit','0.35'
+        & $exe @argsMdx --format f32 --format s16 -o "$cli-é.wav"
+        if ((Get-FileHash "$cli-e.wav").Hash -ne $before -or
+            (Get-Item "$cli-é.wav").Length -ne (44 + 15435 * 4)) { throw "Wrong path or s16 length for $cli" }
+        & $exe @argsMdx --format s16 --format f32 -o "$cli-float.wav"
+        if ((Get-Item "$cli-float.wav").Length -ne (58 + 15435 * 8)) { throw "Wrong f32 length for $cli" }
         $info = & "./runtime/bin/$cli$ext" info single.mdx --json | ConvertFrom-Json
         if ($info.format -ne 8 -or $info.missing -ne 1 -or $info.resources[0].name -cne 'B') {
             throw "Invalid MDX resource report from $cli"
@@ -238,6 +255,33 @@ try {
     }
     if ((Get-FileHash vgmplay-fmp.wav).Hash -ne (Get-FileHash vgmplay-static-fmp.wav).Hash) {
         throw 'FMP differs between shared and static builds'
+    }
+    # PDZF on FM3 extension 1, left only, looping over 64 decoded samples.
+    $ozi = [byte[]](@(255)*102 + @(99,18,120,2,0,252,0,0,121,0,0,0,64,48,32,116,80) +
+        @(0)*15 + @(255,255,70,77,67,86) + [Text.Encoding]::ASCII.GetBytes('using PDZF'))
+    $ozi[0]=136
+    $ozi[1]=0
+    $ozi[24]=102
+    $ozi[25]=0
+    $ozi[94]=96
+    $ozi[95]=2
+    [IO.File]::WriteAllBytes("$unpack/sample.ozi",$ozi)
+    foreach ($cli in 'vgmplay','vgmplay-static') {
+        $info = & "./runtime/bin/$cli$ext" info sample.ozi --json | ConvertFrom-Json
+        if ($info.format -ne 10 -or $info.resources[0].name -cne 'P.PVI' -or
+            ($info.devices -join ',') -cne 'YM2608,PPZ8') { throw "Invalid PPZ8 report from $cli" }
+        & "./runtime/bin/$cli$ext" render sample.ozi --resource P.PVI sample.pvi --strict --duration 0.1 --fade 0 --rate 48000 --format s16 -o "$cli-ppz.wav"
+        $pcm = [IO.File]::ReadAllBytes("$unpack/$cli-ppz.wav")
+        if ($pcm.Length -ne 19244) { throw "Short PPZ8 from $cli" }
+        $audible = $false
+        for ($i=44; $i -lt $pcm.Length; $i+=4) {
+            if ($pcm[$i] -or $pcm[$i+1]) { $audible = $true }
+            if ($pcm[$i+2] -or $pcm[$i+3]) { throw "Unexpected right channel from $cli" }
+        }
+        if (!$audible) { throw "Silent PPZ8 from $cli" }
+    }
+    if ((Get-FileHash vgmplay-ppz.wav).Hash -ne (Get-FileHash vgmplay-static-ppz.wav).Hash) {
+        throw 'PPZ8 differs between shared and static builds'
     }
     # ZMD Ver.2 with one ADPCM track and a sparse ZPD index.
     [IO.File]::WriteAllBytes("$unpack/drum.zmd",[byte[]](16,90,109,117,83,105,67,32,99,66,0,255,

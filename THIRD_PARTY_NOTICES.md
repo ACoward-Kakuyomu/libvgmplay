@@ -91,7 +91,12 @@ SOFTWARE.
 [98fmplayer](https://github.com/myon98/98fmplayer/tree/4fa914e4b2b994cb3ccf92d571a20a7cdf1fe36a), BSD-2-Clause.
 The playback code in src/machine/fmp.cpp adapts fmdriver_fmp.c and fmdriver_fmp.h
 to C++ with immutable input, independent repeat state and timer scheduling.
-The PMD driver, PPZ8 and PDZF are excluded.
+The same file adapts portions of fmdriver/ppz8.c and fmdriver/ppz8.h for
+PVI2 decoding and eight-voice mixing. Changes include bounded storage,
+linear interpolation with corrected loop boundaries, and synchronized
+stereo output with per-voice metering. PDZF command routing uses the same
+timer as OPNA playback. The PMD driver, PZI loader,
+sinc table and level display library are excluded.
 
 ~~~~
 BSD 2-Clause License

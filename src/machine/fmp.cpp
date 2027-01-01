@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: BSD-2-Clause
-// Adapted from 98fmplayer fmdriver_fmp.c / .h, revision 4fa914e4b2b994cb3ccf92d571a20a7cdf1fe36a.
+// Adapted from 98fmplayer fmdriver_fmp.c / .h and ppz8.c / .h, revision 4fa914e4b2b994cb3ccf92d571a20a7cdf1fe36a.
 // C++ cycle scheduler, immutable streams, independent repeats, active slot tracking
-// and immediate FM3 mode writes. No PPZ8, PDZF, display or file services.
+// and immediate FM3 mode writes. PPZ8 uses bounded PVI2 decoding, linear
+// interpolation with sample-unit loop boundaries and a synchronous float queue.
+// PPZ8 and extended PDZF commands share the bounded OPNA timer scheduler.
 // BSD 2-Clause License
 //
 // Copyright (c) 2016, Takamichi Horikawa
@@ -30,6 +32,129 @@
 #include "fmp.hpp"
 
 namespace vgm {
+Result<std::unique_ptr<Ppz8>> Ppz8::create(const PpzBank& bank, std::span<const uint8_t> wave,
+                                            size_t budget, uint16_t gain) {
+    const size_t count=*std::ranges::max_element(bank.boundary);
+    if (!count || count/2>wave.size())
+        return Diagnostic{ErrorCode::invalid_input,"missing PPZ8 waveform data",{},{}};
+    if (budget<sizeof(Ppz8) || wave.size()>budget-sizeof(Ppz8) ||
+        count>(budget-sizeof(Ppz8)-wave.size())/sizeof(int16_t))
+        return Diagnostic{ErrorCode::overflow,"PPZ8 memory limit",{},{}};
+    return std::unique_ptr<Ppz8>(new Ppz8(bank,wave,count,gain));
+}
+
+Ppz8::Ppz8(const PpzBank& index, std::span<const uint8_t> wave, size_t count, uint16_t scale)
+    : StereoVoices({"1","2","3","4","5","6","7","8"}),bank(index),decoded(count),gain(scale) {
+    constexpr int factor[]{57,57,57,57,77,102,128,153};
+    for (size_t i=0;i<128 && bank.boundary[i+1];++i) {
+        int predictor=0,step=127;
+        for (size_t n=bank.boundary[i];n<bank.boundary[i+1];++n) {
+            const int code=(wave[n/2] >> (n%2 ? 0 : 4))&15;
+            const int delta=(2*(code&7)+1)*step/8;
+            predictor=std::clamp(predictor+(code&8 ? -delta : delta),-32768,32767);
+            decoded[n]=int16_t(predictor);
+            step=std::clamp(step*factor[code&7]/64,127,24576);
+        }
+    }
+}
+
+void Ppz8::reset() {
+    voices={};
+    frame=queued=0;
+    reset_frames();
+}
+
+Status Ppz8::start(unsigned id, uint8_t instrument, uint32_t loop, uint32_t end) {
+    if (instrument>=128 || !bank.boundary[instrument+1])
+        return Diagnostic{ErrorCode::unsupported,"unregistered PPZ8 waveform",{},{}};
+    const auto length=bank.boundary[instrument+1]-bank.boundary[instrument];
+    if (end==UINT32_MAX) end=length;
+    if (loop!=UINT32_MAX && (loop>=end || end>length))
+        return Diagnostic{ErrorCode::invalid_input,"invalid PPZ8 loop",{},{}};
+    auto& v=voices[id];
+    v.instrument=instrument;
+    v.phase=0;
+    v.loop=loop;
+    v.end=loop==UINT32_MAX ? length : end;
+    return {};
+}
+
+void Ppz8::speed(unsigned id, uint32_t value) {
+    voices[id].step=uint64_t(value)*15974*2/62400;
+}
+
+vgm_voice_state_v1 Ppz8::state(uint32_t id) const {
+    const auto& v=voices[id];
+    const auto now=*cycle_time(frame,62400,1);
+    vgm_voice_state_v1 s{};
+    s.struct_size=sizeof(s);
+    s.time={now.tick,now.frac,0};
+    s.kind=VGM_VOICE_PCM;
+    s.valid_fields=VGM_VOICE_ACTIVE|VGM_VOICE_LEVEL|VGM_VOICE_PAN;
+    s.active=v.end!=0;
+    s.level=v.volume;
+    s.pan_mask=(v.pan && v.pan<9 ? 1u : 0u) | (v.pan>1 ? 2u : 0u);
+    if (s.active) {
+        s.valid_fields|=VGM_VOICE_INSTRUMENT|VGM_VOICE_POSITION;
+        s.instrument=v.instrument;
+        s.sample_position=v.phase>>16;
+    }
+    return s;
+}
+
+bool Ppz8::generate(uint64_t end) {
+    if (end>frame && end-frame>ppz_capacity-queued) return false;
+    while (frame<end) {
+        auto* peaks=next_frame();
+        if (peaks) *peaks={};
+        int left=0,right=0;
+        for (unsigned i=0;i<voices.size();++i) {
+            auto& v=voices[i];
+            if (!v.end) continue;
+            if (v.volume && v.pan) {
+                const auto base=bank.boundary[v.instrument];
+                const auto pos=uint32_t(v.phase>>16);
+                const auto next=pos+1==v.end ? v.loop : pos+1;
+                const int a=decoded[base+pos], b=next==UINT32_MAX ? 0 : decoded[base+next];
+                const int frac=int(v.phase&65535);
+                int value=(a*(65536-frac)+b*frac)>>16;
+                value>>=7-v.volume/2;
+                if (!(v.volume&1)) value=(value*0xb505)>>16;
+                value=(value*gain)>>15;
+                const int l=(value*std::min(4,9-v.pan))>>2;
+                const int r=(value*std::min(4,v.pan-1))>>2;
+                if (peaks) (*peaks)[i]={l,r};
+                if (!(muted&(1u<<i))) { left+=l; right+=r; }
+            }
+            v.phase+=v.step;
+            const auto limit=uint64_t(v.end)<<16;
+            if (v.phase>=limit) {
+                if (v.loop==UINT32_MAX) v.end=0;
+                else {
+                    const auto begin=uint64_t(v.loop)<<16;
+                    v.phase=begin+(v.phase-limit)%(limit-begin);
+                }
+            }
+        }
+        samples[2*queued]=left/32768.f;
+        samples[2*queued+1]=right/32768.f;
+        ++queued;
+        ++frame;
+    }
+    return true;
+}
+
+size_t Ppz8::drain(std::span<float> out) {
+    const size_t frames=out.size()/2;
+    if (out.size()%2 || frames>ppz_capacity) return 0;
+    if (frames>queued && !generate(frame+(frames-queued))) return 0;
+    std::copy_n(samples.begin(),out.size(),out.begin());
+    queued-=frames;
+    consume(frames,queued);
+    if (frames && queued) std::move(samples.begin()+out.size(),samples.begin()+out.size()+2*queued,samples.begin());
+    return out.size();
+}
+
 namespace {
 struct Lfo {
     uint8_t delay{}, speed{}, depth{}, shape{}, wait{}, step{}, left{};
@@ -82,7 +207,36 @@ struct Lfo {
         return result;
     }
 };
+uint32_t ppz_pitch(unsigned note, int64_t diff=0) {
+    constexpr unsigned base[]{0x8000,0x87a6,0x8fb3,0x9838,0xa146,0xaade,
+                              0xb4ff,0xbfcc,0xcb34,0xd747,0xe418,0xf1a5};
+    int oct=int(note/12);
+    auto speed=oct>4 ? base[note%12]<<(oct-4) : base[note%12]>>(4-oct);
+    return uint32_t(speed+diff*64+(oct>5 ? diff*(1<<(oct-5)) : diff>>(5-oct)));
+}
+
+enum class Route { opna, ordinary, pdzf };
 struct Part {
+    Route route{};
+    uint8_t voice{}, instrument{}, tone{}, balance{5};
+    uint32_t loop=UINT32_MAX, end=UINT32_MAX;
+    int64_t slide{}, vibrato{};
+    enum { silent, attack, decay, release } stage{};
+    uint8_t countdown{};
+    int attenuation{};
+    void loop_points(const uint8_t* data) {
+        if (route!=Route::pdzf) return;
+        const unsigned a=data[0]*256u+data[1], b=data[2]*256u+data[3];
+        switch (lfo[2].depth) {
+        case 0:
+            loop=a==65535 ? UINT32_MAX : a;
+            end=b==65535 ? UINT32_MAX : b;
+            break;
+        case 1: loop=(a<<16)|b; break;
+        case 2: end=(a<<16)|b; break;
+        }
+    }
+    unsigned laps{};
     Lfo amp, wave;
     std::array<Lfo,3> lfo{};
     uint8_t hw_count{}, hw_delay{}, hw_freq{}, sensitivity{};
@@ -97,7 +251,7 @@ struct Part {
     uint8_t delay{}, onset{}, volume{26}, level{26}, pan{0xc0}, carriers{};
     uint16_t pitch{}, previous{};
     int detune{};
-    bool waiting{}, tie{}, slur{}, held{}, rest{true}, keyed{}, trigger{};
+    bool needs_bank{}, waiting{}, tie{}, slur{}, held{}, rest{true}, keyed{}, trigger{};
     std::array<uint8_t,4> tl{}, relative{};
     std::vector<uint8_t> repeats;
 };
@@ -105,6 +259,12 @@ struct Part {
 class FmpMachine final : public Machine {
     const FmpLayout layout;
     const std::vector<uint8_t> bytes, wave;
+    std::unique_ptr<Ppz8> pcm;
+    struct Drum {
+        bool enabled{};
+        uint8_t low{}, high{}, pan{}, note{};
+    };
+    std::array<Drum,2> groups{};
     FmpProgress progress;
     std::array<Part,14> parts;
     // File order is different from driver service order, especially on format 1.
@@ -119,6 +279,9 @@ class FmpMachine final : public Machine {
     uint64_t period{};
     int rhythm_level{};
     uint8_t mixer{}, random{};
+    const bool defer_ppz, mute_disabled_ssg;
+    std::array<uint8_t,3> ssg_level{};
+    unsigned muted_ssg{};
     std::array<uint8_t,6> drums{};
     bool small() const { return layout.version <= 0x29; }
     bool fm3() const { return slot == 2 || slot >= 11; }
@@ -149,10 +312,28 @@ class FmpMachine final : public Machine {
             emit(0x28,keys | 2);
         } else emit(0x28,p.channel | (on ? 0xf0 : 0));
     }
+    void route(Part& p) {
+        if (!pcm) return;
+        Route next=Route::opna;
+        if (kind()==FmpKind::ssg) {
+            unsigned both=9u<<p.channel;
+            if ((mixer&both)==both) next=Route::ordinary;
+            else if (layout.pdzf && !p.env[0] && !p.env[1]) next=Route::pdzf;
+        } else if (slot>=11 && layout.pdzf && p.mask==255) next=Route::pdzf;
+        if (next==p.route) return;
+        if (p.route!=Route::opna) pcm->stop(p.voice);
+        else if (kind()==FmpKind::ssg) emit(8+p.channel,0);
+        p.stage=Part::silent;
+        p.keyed=p.held=false;
+        p.previous=0;
+        p.amplitude=0;
+        p.route=next;
+    }
     void slots(Part& p, uint8_t mask) {
         const bool enable = mask != 0xff;
         if (!enable) key(p,false);
         p.mask = mask;
+        route(p);
         if (enable != split) {
             split = enable;
             emit(0x27,split ? 0x6a : 0x2a);
@@ -227,7 +408,20 @@ class FmpMachine final : public Machine {
         if (kind()==FmpKind::adpcm) emit(0x10b,p.volume);
     }
     void off(Part& p, bool gate) {
-        if (kind()==FmpKind::fm) key(p,false);
+        if (p.route==Route::ordinary) {
+            if (gate) pcm->volume(p.voice,0);
+        } else if (p.route==Route::pdzf) {
+            uint8_t release=uint8_t(p.lfo[1].delay-2);
+            if (p.lfo[1].enabled && release && p.stage!=Part::silent) {
+                if (p.stage!=Part::release) {
+                    p.stage=Part::release;
+                    p.countdown=release;
+                }
+            } else {
+                pcm->stop(p.voice);
+                p.stage=Part::silent;
+            }
+        } else if (kind()==FmpKind::fm) key(p,false);
         if (kind()==FmpKind::adpcm && gate) { emit(0x100,0); emit(0x100,1); }
         if (kind()==FmpKind::ssg && !p.env[5]) p.amplitude=0;
         p.keyed = p.held = p.trigger = false;
@@ -259,7 +453,9 @@ class FmpMachine final : public Machine {
             }
             if (p.phase==2) p.amplitude = std::max(0,p.amplitude-p.env[4]);
         }
-        emit(8+p.channel,unsigned(p.amplitude*p.volume)>>8);
+        const auto level=uint8_t(unsigned(p.amplitude*p.volume)>>8);
+        ssg_level[p.channel]=level;
+        emit(8+p.channel,(muted_ssg & (1u<<p.channel)) ? 0 : level);
         auto value = uint16_t(unsigned(p.pitch)>>(p.note/12));
         if (value!=p.previous) {
             emit(2u*p.channel,value);
@@ -274,15 +470,71 @@ class FmpMachine final : public Machine {
             0x49ba,0x527e,0x5bc8,0x65a0,0x700d,0x7b19,0x86cc,0x9336,0xa057,0xae42,0xbd01,0xcca2,
             0xc8b4,0xc9cc,0xcaf5,0xcc30,0xcd7e,0xcedf,0xd056,0xd1e3,0xd387,0xd544,0xd71c,0xd911
         };
-        emit(0x100,0); emit(0x100,1); emit(0x101,p.pan|2);
+        emit(0x100,0); emit(0x100,1);
+        if (p.sample->suppressed) return;
+        emit(0x101,p.pan|2);
         emit(0x102,p.sample->start); emit(0x103,p.sample->start>>8);
         emit(0x104,p.sample->end); emit(0x105,p.sample->end>>8);
         unsigned det = uint16_t(p.detune);
         unsigned hz = p.sample->delta+delta[(p.note+12)%48]+(det>>8)+(det<<8);
         emit(0x109,hz); emit(0x10a,hz>>8); emit(0x100,0xa0);
     }
-    void update(Part& p) {
-        if (kind()==FmpKind::rhythm) return;
+    Status update_pcm(Part& p) {
+        const auto id=p.voice;
+        const bool pdzf=p.route==Route::pdzf;
+        auto& q=p.lfo[1];
+        if (p.trigger && (!pdzf || !p.keyed)) {
+            auto d=pdzf ? pcm->start(id,p.instrument,p.loop,p.end) : pcm->start(id,p.tone);
+            if (d) return error(d->message.c_str(),d->code);
+            p.stage=Part::attack;
+            p.countdown=q.depth;
+            p.attenuation=0;
+        }
+        if (p.trigger) {
+            pcm->pan(id,pdzf ? p.balance : 5);
+            p.keyed=true;
+            p.slide=p.vibrato=0;
+            p.trigger=false;
+        }
+        // Only P modulates PDZF pitch. Q controls the envelope and R the patch.
+        if (pdzf) {
+            p.vibrato+=p.lfo[0].movement(random);
+            pcm->speed(id,ppz_pitch(p.note,p.detune+p.slide+p.vibrato));
+            if (q.enabled) {
+                if (p.stage==Part::attack && !p.countdown--) {
+                    p.attenuation=q.rate;
+                    p.stage=Part::decay;
+                    p.countdown=q.speed;
+                } else if ((p.stage==Part::release || (p.stage==Part::decay && q.speed))
+                           && !--p.countdown) {
+                    --p.attenuation;
+                    p.countdown=p.stage==Part::release ? uint8_t(q.delay-2) : q.speed;
+                }
+                if (p.attenuation<=-15) {
+                    pcm->stop(id);
+                    p.stage=Part::silent;
+                }
+            }
+        } else {
+            if (!p.keyed) return {};
+            unsigned octave=p.note/12;
+            if (octave) {
+                unsigned value=p.pitch;
+                value=octave>4 ? value<<(octave-4) : value>>(4-octave);
+                pcm->speed(id,value+uint32_t(p.detune*64));
+            }
+        }
+        int level=kind()==FmpKind::ssg ? p.volume-1 : (127-p.volume)&15;
+        pcm->volume(id,uint8_t(std::clamp(level+(pdzf && q.enabled ? p.attenuation : 0),0,15)));
+        return {};
+    }
+    Status update(Part& p) {
+        if (kind()==FmpKind::rhythm) return {};
+        if (p.needs_bank) {
+            if (p.trigger) return error("unsupported FMP PPZ8 channel");
+            return {};
+        }
+        if (p.route!=Route::opna) return update_pcm(p);
         if (p.trigger) p.keyed=true;
         if (kind()==FmpKind::fm) {
             pitch(p);
@@ -291,10 +543,11 @@ class FmpMachine final : public Machine {
         else if (p.trigger && !p.held) sample(p);
         p.trigger=false;
         modulate(p);
+        return {};
     }
     void reset_lfo(Part& p) {
         for (auto& l : p.lfo) l.reset(true);
-        if (kind()!=FmpKind::fm) return;
+        if (kind()!=FmpKind::fm || p.route!=Route::opna) return;
         if (p.wave.enabled && (p.wave.shape&128)) {
             p.wave.reset(false);
             for (unsigned i=0; i<4; ++i)
@@ -342,6 +595,17 @@ class FmpMachine final : public Machine {
         p.bend_count=p.bend_speed;
         if (!p.bend_rate) return;
         const bool ssg = kind()==FmpKind::ssg;
+        if (p.route==Route::pdzf) {
+            const int rate=ssg ? -p.bend_rate : p.bend_rate;
+            p.slide+=rate;
+            auto next=ppz_pitch(p.note,p.slide);
+            if (rate>0 ? next>ppz_pitch(p.target) : next<ppz_pitch(p.target)) {
+                p.note=p.target;
+                p.slide=0;
+                p.bending=false;
+            }
+            return;
+        }
         auto next=uint16_t(p.pitch+p.bend_rate);
         int value=next>>(ssg ? p.note/12 : 0);
         int target=ssg ? ssg_pitch(p,p.target)>>(p.target/12) : frequency(p.target);
@@ -354,12 +618,16 @@ class FmpMachine final : public Machine {
     }
     Status reset() override {
         parts = {};
+        groups={};
+        if (pcm) pcm->reset();
         progress = FmpProgress(layout);
         cursor = slot = source = read = count = 0;
         period = 0;
         random=0;
         rhythm_level=60;
         mixer=0x38;
+        muted_ssg=0;
+        ssg_level={};
         drums.fill(0xdc);
         split = done = false;
         boot = begin = true;
@@ -374,7 +642,11 @@ class FmpMachine final : public Machine {
             p.pos = p.last = spec.start;
             p.length = layout.bar/4;
             p.channel = uint8_t(i>=11 ? 2 : spec.kind==FmpKind::ssg ? i-(small()?3:6) : i>=3 ? i+1 : i);
-            if (i>=11) p.mask = 0xff;
+            if (i>=11) {
+                p.mask=0xff;
+                p.voice=uint8_t(i-8);
+                if (pcm && layout.pdzf) p.route=Route::pdzf;
+            } else if (spec.kind==FmpKind::ssg) p.voice=p.channel;
             if (spec.kind==FmpKind::ssg) p.volume=14;
             if (spec.kind==FmpKind::adpcm) { p.volume=128; p.gate=0; }
             // Only the count byte of each repeat is mutated, independently per stream.
@@ -393,7 +665,9 @@ class FmpMachine final : public Machine {
     void advance() { ++cursor; begin = true; }
     Status command(Part& p);
     Status service(Part& p);
-    Result<BusStep> dispatch(uint64_t) override {
+    Result<BusStep> dispatch(uint64_t cycle) override {
+        if (pcm && !pcm->advance_to(cycle))
+            return error("PPZ8 queue overflow",ErrorCode::overflow);
         if (read < count) return BusStep{0,pending[read++],0};
         read = count = 0;
         if (done) return BusStep{};
@@ -402,6 +676,9 @@ class FmpMachine final : public Machine {
             boot = false;
             cursor = order.size();
         } else if (cursor == order.size()) {
+            if (measuring && std::ranges::all_of(order,[&](size_t i) {
+                    return !progress.playing(i) || parts[i].laps >= 2;
+                })) return BusStep{};
             if ((control & 0x0a) != 0x0a) return error("FMP Timer B stopped");
             if (std::none_of(order.begin(),order.end(),[&](size_t i) {
                     return progress.playing(i) && !parts[i].waiting;
@@ -422,11 +699,15 @@ class FmpMachine final : public Machine {
         return BusStep{0,{},1};
     }
 public:
+    SynchronousVoices* monitor() override { return pcm.get(); }
+    size_t drain(std::span<float> out) override { return pcm ? pcm->drain(out) : 0; }
     std::span<const uint8_t> opna_ram() const override { return wave; }
     FmpMachine(FmpLayout f, std::span<const uint8_t> data, const Limits& limits,
-               std::span<const uint8_t> ram)
+               std::span<const uint8_t> ram, std::unique_ptr<Ppz8> device, Mode playback_mode)
         : Machine(7987200,1,{10,0,limits.same_tick}),layout(std::move(f)),
-          bytes(data.begin(),data.end()),wave(ram.begin(),ram.end()),progress(layout) { reset(); }
+          bytes(data.begin(),data.end()),wave(ram.begin(),ram.end()),pcm(std::move(device)),progress(layout),
+          defer_ppz(!small() && playback_mode==Mode::compatibility && layout.ppz.empty() && (layout.flags&2)),
+          mute_disabled_ssg(small() && playback_mode==Mode::compatibility) { reset(); }
 };
 
 Status FmpMachine::service(Part& p) {
@@ -440,7 +721,7 @@ Status FmpMachine::service(Part& p) {
             }
             bend(p);
             if (--p.left) {
-                update(p);
+                if (auto d=update(p)) return d;
                 advance();
                 return {};
             }
@@ -463,10 +744,17 @@ Status FmpMachine::command(Part& p) {
     const auto& spec = layout.parts[slot];
     if (op==(rhythm ? 0x93 : 0x74)) {
         done = progress.finish(slot)==FmpProgress::stopped;
-        if (progress.playing(slot)) p.pos = spec.loop;
+        if (progress.playing(slot)) {
+            if (measuring) ++p.laps;
+            p.pos = spec.loop;
+        }
         else {
             if (!rhythm) off(p,false);
-            if (ssg) emit(8+p.channel,0);
+            if (p.route!=Route::opna) pcm->stop(p.voice);
+            if (ssg) {
+                ssg_level[p.channel]=0;
+                emit(8+p.channel,0);
+            }
             advance();
         }
         return {};
@@ -489,6 +777,17 @@ Status FmpMachine::command(Part& p) {
     if (rhythm) {
         if (op<128) {
             emit(0x10,op&63);
+            if (pcm && layout.pdzf) for (unsigned i=0;i<6;++i) {
+                const auto& g=groups[i&1];
+                if (!(op&(1u<<i)) || (drums[i]&0xc0) || !g.enabled) continue;
+                // Both groups share one channel. The lowest eligible drum wins.
+                if (auto d=pcm->start(6,drums[i]&16 ? g.high : g.low))
+                    return error(d->message.c_str(),d->code);
+                pcm->pan(6,g.pan);
+                pcm->speed(6,ppz_pitch(g.note));
+                pcm->volume(6,drums[i]&15);
+                break;
+            }
             p.left = op&64 ? p.length : byte();
             if (!p.left) p.left=256;
             advance();
@@ -516,20 +815,24 @@ Status FmpMachine::command(Part& p) {
             p.tie=false;
             p.onset=0;
         } else {
+            // FM3 expansion parts already start with all slots masked.
+            if (layout.z8x_hint && !layout.pdzf && fm_part && p.mask==0xff)
+                return error("unsupported FMP Z8X note");
             uint8_t note = uint8_t((op&127)+p.transpose);
             if (!p.held || note!=p.note) {
                 if (p.held && p.slur) off(p,false);
                 p.note = note;
                 p.held = false;
                 if (fm_part) p.pitch = frequency(note);
-                if (ssg) p.pitch = ssg_pitch(p,note);
+                if (ssg) p.pitch = p.route==Route::ordinary
+                    ? uint16_t(ppz_pitch(48+note%12)+uint32_t(p.detune)) : ssg_pitch(p,note);
                 reset_lfo(p);
             }
             if (!fm_part && !ssg && !p.sample) return error("missing FMP ADPCM tone");
             p.onset = p.delay;
             if (!p.onset) start_note(p);
         }
-        update(p);
+        if (auto d=update(p)) return d;
         advance();
         return {};
     }
@@ -538,10 +841,36 @@ Status FmpMachine::command(Part& p) {
     case 0x63:
         if (ssg) {
             auto mask = byte();
-            if (!(mask&128)) return error("unsupported FMP PPZ8 command");
+            if (!(mask&128)) {
+                if (!measuring || layout.ppz.empty()) return error("unsupported FMP PPZ8 command");
+                p.pos+=3; // Validated PPZ8 parameters have no timing effect.
+                break;
+            }
             mixer = uint8_t((mixer&mask)|byte());
             auto both = 9u<<p.channel;
-            if ((mixer&both)==both) return error("unsupported FMP PPZ8 channel");
+            if (defer_ppz) {
+                // An unused SSG part can disable both sources without requesting a sample.
+                const bool need=(mixer&both)==both;
+                if (need!=p.needs_bank) {
+                    if (need) emit(8+p.channel,0);
+                    p.keyed=p.held=false;
+                    p.previous=0;
+                    p.amplitude=0;
+                    p.needs_bank=need;
+                }
+            } else if (!small() && (mixer&both)==both && !pcm && (!measuring || layout.ppz.empty()))
+                return error("unsupported FMP PPZ8 channel");
+            if (mute_disabled_ssg) {
+                // Format 1 has no PPZ8 bank. Keep the envelope running behind the mixer.
+                const unsigned disabled=mixer & (mixer>>3) & 7u;
+                for (unsigned ch=0; ch<3; ++ch) {
+                    const unsigned bit=1u<<ch;
+                    if ((disabled^muted_ssg)&bit)
+                        emit(8+ch,(disabled&bit) ? 0 : ssg_level[ch]);
+                }
+                muted_ssg=disabled;
+            }
+            route(p);
             emit(7,mixer);
         } else volume(p,byte());
         break;
@@ -576,7 +905,11 @@ Status FmpMachine::command(Part& p) {
             if ((v&0x8f)!=0x0a) return error("unsupported FMP timer control");
             split = (v&64)!=0;
         }
-        if (reg==7) mixer=uint8_t(v);
+        if (reg==7) {
+            mixer=uint8_t(v);
+            muted_ssg=0; // Direct mixer writes supersede the 63h command.
+        }
+        if (reg>=8 && reg<=10) ssg_level[reg-8]=uint8_t(v);
         emit(reg,v);
         break;
     }
@@ -594,7 +927,9 @@ Status FmpMachine::command(Part& p) {
     case 0x70: p.waiting=true; advance(); break;
     case 0x71: {
         unsigned index = byte();
-        if (fm_part) tone(p,index);
+        if (fm_part) {
+            if (p.route==Route::opna) tone(p,index);
+        }
         else if (!ssg) p.sample = &layout.samples[index];
         break;
     }
@@ -608,6 +943,7 @@ Status FmpMachine::command(Part& p) {
             if (value&1) p.retrigger=enable;
             if (value&5) p.amp.enabled=enable;
             if (!enable) {
+                p.vibrato=0;
                 p.pitch=ssg ? ssg_pitch(p,p.note) : frequency(p.note);
                 p.previous=0;
             }
@@ -631,6 +967,11 @@ Status FmpMachine::command(Part& p) {
         auto& l=p.lfo[op-0x76];
         l.enabled=true;
         l.delay=byte(); l.speed=byte(); l.rate=int8_t(byte()); l.depth=byte(); l.shape=byte();
+        if (layout.pdzf && op==0x78 && (p.route!=Route::pdzf || !l.depth)) {
+            p.instrument=l.speed;
+            if (p.route!=Route::pdzf || l.delay==2) p.balance=uint8_t(5+std::clamp(l.rate,-4,4));
+            else if (l.delay>2 && l.delay<12) p.balance=uint8_t(l.delay-2);
+        }
         if (l.shape>6) return error("unsupported FMP LFO waveform");
         if (l.shape==6) {
             l.rate=uint8_t(l.rate)*l.depth;
@@ -640,12 +981,17 @@ Status FmpMachine::command(Part& p) {
         break;
     }
     case 0x79:
-        if (ssg) for (auto& v : p.env) v=byte();
+        if (ssg) {
+            for (auto& v : p.env) v=byte();
+            route(p);
+            p.loop_points(p.env.data()+2);
+        }
         else {
             p.retrigger=false;
             p.amp.enabled=true;
             p.amp.delay=byte(); p.amp.speed=byte(); p.amp.rate=int8_t(byte()); p.amp.depth=byte();
             p.amp.reset(false);
+            p.loop_points(bytes.data()+p.pos-4);
         }
         break;
     case 0x7b: {
@@ -656,7 +1002,10 @@ Status FmpMachine::command(Part& p) {
     case 0x7c: {
         auto value = byte();
         if (ssg) {
+            p.tone=value;
             std::copy_n(bytes.begin()+layout.ssg+6*value,6,p.env.begin());
+            route(p);
+            p.loop_points(p.env.data()+2);
             break;
         }
         if (!fm_part) { p.pan=value&0xc0; emit(0x101,p.pan|2); break; }
@@ -679,6 +1028,8 @@ Status FmpMachine::command(Part& p) {
             w.enabled=true;
             w.delay=byte(); w.speed=byte(); w.rate=int8_t(byte()); w.depth=byte(); w.shape=byte();
             w.reset(false);
+            if (layout.pdzf && slot>=12)
+                groups[slot-12]={true,w.delay,w.speed,uint8_t(5+std::clamp(w.rate,-4,4)),w.depth};
             break;
         }
         if (value&4) slots(p,byte());
@@ -717,24 +1068,39 @@ Status FmpMachine::command(Part& p) {
 } // namespace
 
 static Result<std::unique_ptr<Machine>> launch(FmpLayout f, std::span<const uint8_t> data,
-                                               const Limits& limits, std::span<const uint8_t> ram) {
-    if (f.pdzf || (f.flags&2))
+                                               const Limits& limits, std::span<const uint8_t> ram, Mode mode,
+                                               bool scan=false, const FmpImage* score=nullptr) {
+    if ((!f.ppz.empty() && !scan && !score) || (f.ppz.empty() && f.pdzf) ||
+        (f.z8x_hint && !f.pdzf && mode==Mode::strict))
         return Diagnostic{ErrorCode::unsupported,"unsupported FMP PDZF or PPZ8",{},{}};
-    size_t used = ram.size()+sizeof(FmpMachine)+data.size()+f.pvi.size();
+    size_t used = ram.size()+sizeof(FmpMachine)+data.size()+f.pvi.size()+f.ppz.size();
     for (auto& line : f.comments) used += line.size();
     for (auto& part : f.parts)
         if (part.start!=0xffff) used += part.end-part.start;
     if (data.size()>limits.input || used>limits.memory)
         return Diagnostic{ErrorCode::overflow,"FMP memory limit",{},{}};
-    return std::make_unique<FmpMachine>(std::move(f),data,limits,ram);
+    std::unique_ptr<Ppz8> pcm;
+    if (score && score->ppz_index && !scan) {
+        auto created=Ppz8::create(score->ppz_bank,score->image.resource(*score->ppz_index),
+                                  limits.memory-used,32768);
+        if (auto d=std::get_if<Diagnostic>(&created)) return std::move(*d);
+        pcm=std::get<std::unique_ptr<Ppz8>>(std::move(created));
+    }
+    return std::make_unique<FmpMachine>(std::move(f),data,limits,ram,std::move(pcm),mode);
 }
 
-Result<std::unique_ptr<Machine>> start_fmp(const FmpImage& source, const Limits& limits) {
+Result<std::unique_ptr<Machine>> start_fmp(const FmpImage& source, const Limits& limits, bool scan) {
     const auto& image = source.image;
-    if (image.missing())
-        return Diagnostic{ErrorCode::invalid_input,"missing FMP resource: "+std::string(image.name(0)),{},{}};
-    return launch(source.layout,image.bytes(),limits,
-                  image.resource_count() ? image.resource(0) : std::span<const uint8_t>{});
+    if (!scan) for (size_t i=0; i<image.resource_count(); ++i)
+        if (!image.supplied(i))
+            return Diagnostic{ErrorCode::invalid_input,"missing FMP resource: "+std::string(image.name(i)),{},{}};
+    // A shared PPZ8 bank may need bytes beyond the validated OPNA address range.
+    std::span<const uint8_t> ram;
+    if (!scan && source.opna_index) {
+        const auto wave=image.resource(*source.opna_index);
+        ram=wave.first(std::min(wave.size(),fmp_opna_ram_size));
+    }
+    return launch(source.layout,image.bytes(),limits,ram,source.mode,scan,&source);
 }
 
 Result<std::unique_ptr<Machine>> start_fmp(std::span<const uint8_t> data, const Limits& limits,
@@ -746,6 +1112,6 @@ Result<std::unique_ptr<Machine>> start_fmp(std::span<const uint8_t> data, const 
         return Diagnostic{ErrorCode::overflow,"FMP input limit",{},{}};
     auto bound = bind_pvi(f,data,pvi);
     if (auto* d = std::get_if<Diagnostic>(&bound)) return std::move(*d);
-    return launch(std::move(f),data,limits,std::get<std::span<const uint8_t>>(bound));
+    return launch(std::move(f),data,limits,std::get<std::span<const uint8_t>>(bound),Mode::strict);
 }
 } // namespace vgm

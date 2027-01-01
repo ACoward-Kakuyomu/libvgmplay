@@ -16,7 +16,7 @@ extern "C" {
 #endif
 #define VGM_PLAYER_MAJOR UINT32_C(1)
 /* Player C ABI 1.6. 1.5 adds S98, 1.6 adds program negotiation. */
-#define VGM_PLAYER_MINOR UINT32_C(6)
+#define VGM_PLAYER_MINOR UINT32_C(7)
 #define VGM_PLAYER_FORMAT_VGM UINT32_C(1)
 #define VGM_PLAYER_FORMAT_S98 UINT32_C(2)
 #define VGM_PLAYER_FORMAT_KSS UINT32_C(3)
@@ -27,12 +27,20 @@ extern "C" {
 #define VGM_PLAYER_FORMAT_MDX UINT32_C(8)
 #define VGM_PLAYER_FORMAT_FMP UINT32_C(10)
 #define VGM_PLAYER_FORMAT_ZMD UINT32_C(11)
-/* Player 1.6 MDX PCM8 track only, instance 0. Not a plugin chip ID. */
-#define VGM_PLAYER_PCM8 UINT32_C(0xf2)
-/* Player 1.6 PSF1 track only, instance 0. Not a plugin chip ID. */
-#define VGM_PLAYER_SPU UINT32_C(0xf1)
-/* Player 1.6 SPC track only, instance 0. Not a plugin chip ID. */
-#define VGM_PLAYER_S_DSP UINT32_C(0xf0)
+/* Player 1.6 handles use these legacy IDs even with a newer library.
+   Player 1.7 reserves 0..255 for VGM. Use the IDs matching the creating table. */
+#define VGM_PLAYER_1_6_S_DSP UINT32_C(0xf0)
+#define VGM_PLAYER_1_6_SPU UINT32_C(0xf1)
+#define VGM_PLAYER_1_6_PCM8 UINT32_C(0xf2)
+#define VGM_PLAYER_1_6_PPZ8 UINT32_C(0xf3)
+/* Player 1.7 MDX PCM8 track only, instance 0. Not a plugin chip ID. */
+#define VGM_PLAYER_PCM8 UINT32_C(0x102)
+/* Player 1.7 FMP PPZ8 track only, instance 0. Not a plugin chip ID. */
+#define VGM_PLAYER_PPZ8 UINT32_C(0x103)
+/* Player 1.7 PSF1 track only, instance 0. Not a plugin chip ID. */
+#define VGM_PLAYER_SPU UINT32_C(0x101)
+/* Player 1.7 SPC track only, instance 0. Not a plugin chip ID. */
+#define VGM_PLAYER_S_DSP UINT32_C(0x100)
 /* Player-only PCM formats for synchronous tracks. Not plugin format IDs. */
 #define VGM_PLAYER_PCM_SPC_BRR UINT32_C(6)
 #define VGM_PLAYER_PCM_PSX_ADPCM UINT32_C(7)
@@ -73,7 +81,8 @@ typedef struct vgm_player_options {
 
 /* Since 1.6. KSS, HES and NSF selectors are driver values. */
 enum { VGM_PROGRAM_SONG = 1, VGM_PROGRAM_DURATION = 2, VGM_PROGRAM_FADE = 4 };
-enum { VGM_TIME_ABSENT, VGM_TIME_DEFAULT, VGM_TIME_TAG, VGM_TIME_EXPLICIT, VGM_TIME_PLAYLIST };
+enum { VGM_TIME_ABSENT, VGM_TIME_DEFAULT, VGM_TIME_TAG, VGM_TIME_EXPLICIT, VGM_TIME_PLAYLIST,
+       VGM_TIME_MEASURED };
 typedef struct vgm_player_program_options {
     uint32_t struct_size, fields, song, reserved;
     uint64_t duration_ms, fade_ms;

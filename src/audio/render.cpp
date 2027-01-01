@@ -223,6 +223,7 @@ struct Track {
     std::vector<uint8_t> melody, opll_rhythm;
     bool custom_melody{}, default_rhythm{};
     bool s98_opna{};
+    bool fmp_opna{};
     std::span<const uint8_t> opna_ram;
     bool mdx_opm{};
     uint8_t ay_pan{};
@@ -240,11 +241,10 @@ struct Track {
             vgm_write_v1 mode{sizeof(mode), VGM_WRITE_PORT, 0, 0x29, 0x9f, 8, 0, 0};
             if (core.factory.api->write(core.instance.get(), &mode) != VGM_OK)
                 return Diagnostic{ErrorCode::core_failure, "S98 OPNA initialization failed", {}, key};
-#ifdef VGM_CORE_YAMAHA
-            enable_s98_opna_retrigger(core);
-#endif
         }
 #ifdef VGM_CORE_YAMAHA
+        if (s98_opna || fmp_opna)
+            enable_s98_opna_retrigger(core);
         if (mdx_opm)
             enable_mdx_opm_retrigger(core);
 #endif
@@ -1323,7 +1323,7 @@ Result<Renderer> Renderer::open_impl(const Song& song, const Registry& registry,
         const std::string_view core_id = descriptor.core_id;
         const bool builtin_opn = !core.factory.module && (core_id == "ymfm.opn" || core_id == "ymfm.opna");
         const double paired_level = builtin_opn
-            ? builtin_paired_level(song.mode, key.id, main_level, file_paired)
+            ? builtin_paired_level(song, key.id, main_level, file_paired)
             : file_paired;
         if (!std::isfinite(file_paired) || !std::isfinite(gain * main_level) ||
             !std::isfinite(gain * paired_level))
@@ -1332,7 +1332,8 @@ Result<Renderer> Renderer::open_impl(const Song& song, const Registry& registry,
         if (paired_level != file_paired)
             warnings.push_back({ErrorCode::unsupported,
                                 main_level == 0 ? "compatibility: preserving SSG-only level with main muted"
-                                                : "compatibility: setting built-in SSG gain to 50% of main",
+                                : paired_level == main_level * 0.25 ? "compatibility: setting built-in SSG gain to 25% of main"
+                                                                   : "compatibility: setting built-in SSG gain to 50% of main",
                                 {}, key});
         warnings.insert(warnings.end(), core.warnings.begin(), core.warnings.end());
 #ifdef VGM_CORE_OKIM6258
@@ -1431,6 +1432,7 @@ Result<Renderer> Renderer::open_impl(const Song& song, const Registry& registry,
             track.custom_melody = bank.empty() || o.custom_melody;
         }
         track.s98_opna = song.s98 && key.id == ChipId::ym2608;
+        track.fmp_opna = program && program->fmp_opna && key.id == ChipId::ym2608;
         track.opna_ram = ram;
         track.mdx_opm = program && program->mdx_opm_retrigger && key.id == ChipId::ym2151;
         if (auto err = track.restore(key, r.state->rhythm, r.state->opl4_rom))
